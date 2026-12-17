@@ -154,7 +154,7 @@ pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证�
 - `Intl` 是 en-US 基线实现，不包含完整 CLDR 数据；非 en-US 的复杂格式可能
   与真实浏览器不同（`DateTimeFormat` 的 format / formatToParts / formatRange / formatRangeToParts 使用实例解析后的 locale，但仍受基线数据限制）；
 - `vm` 为了过滤宿主栈帧仍安装 `Error.prepareStackTrace`（不可枚举、已 native 伪装）；`quickjs` 已不安装它，但 `Error.prototype` 仍保留 QuickJS 的 `stack` 访问器；
-- 宿主侧错误描述、QuickJS 结果 / 日志 / 定时器排空与 vm 异步栈检查现已只读取数据描述符（`Proxy` 直接拒绝、不触发 guest getter；dump 见 `runtime/dump.ts`），超时判定要求原生 Error 且宿主单调耗时达到 `timeoutMs`；但 quickjs-wasi 的 `JSException` 在解包 guest 异常时仍会读取 `name` / `message` / `stack`，被拒绝 / 抛出的 guest 对象若在这些字段上安装 getter，仍可能在第三方库内执行。`vm` 的 `unhandledRejection` 通过 guest realm 标记 / 拒绝原因归属过滤，宿主 rejection 不再被存活沙箱吸收；guest 实际耗尽超时预算后再伪造 timeout code 仍可能保守报告为超时；
+- 宿主侧错误描述、QuickJS 结果 / 日志 / 定时器排空与 vm 异步栈检查现已只读取数据描述符（`Proxy` 直接拒绝、不触发 guest getter；dump 见 `runtime/dump.ts`），超时判定要求原生 Error 且宿主单调耗时达到 `timeoutMs - min(5, timeoutMs * 0.1)` ms（容忍 watchdog 毫秒计时器提前触发）；但 quickjs-wasi 的 `JSException` 在解包 guest 异常时仍会读取 `name` / `message` / `stack`，被拒绝 / 抛出的 guest 对象若在这些字段上安装 getter，仍可能在第三方库内执行。`vm` 的 `unhandledRejection` 通过 guest realm 标记 / 拒绝原因归属过滤，宿主 rejection 不再被存活沙箱吸收；guest 实际耗尽超时预算后再伪造 timeout code 仍可能保守报告为超时；
 - 定时器是虚拟时钟，不会真实等待；依赖真实时间流逝的检测可观察到差异
   （可切换到 `clock.mode = "real"`，但会失去确定性）；
 - WebSocket / Worker / Request / Response 的部分字段是实例自有属性，而不是 WebIDL 原型访问器；
