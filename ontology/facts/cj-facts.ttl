@@ -2718,6 +2718,11 @@ cj:reconstructionClosedScopeDoc a cj:Document ;
     rdfs:comment "重构能力的封闭可验证范围、逐能力守卫、oracle 与未决风险。"@zh ;
     cj:sourceFile "docs/reconstruction-closed-scope.md" .
 
+cj:reconstructionInverseDoc a cj:Document ;
+    rdfs:label "docs/reconstruction-inverse-problem.md"@en ;
+    rdfs:comment "成对语料逆问题的规范形、独立 oracle、证书与基准定义。"@zh ;
+    cj:sourceFile "docs/reconstruction-inverse-problem.md" .
+
 cj:analysisReconstructionPlanDoc a cj:Document ;
     rdfs:label "docs/analysis-reconstruction-maximization-plan.md"@en ;
     rdfs:comment "只读分析与可证重建的分阶段规划及放行条件。"@zh ;
@@ -2898,4 +2903,72 @@ cj:wave7TestSuite a cj:TestSuite ;
     rdfs:comment "第七轮并行加固的接受 / 拒绝回归：CLI、scripts、core、engine、restore、analysis 与 V&V。"@zh ;
     cj:sourceFile "packages/verification/src/wave7-core-globals.test.ts" ;
     cj:evidence "packages/verification/src/cli/wave7-cli.test.ts, wave7-analysis-ir.test.ts, wave7-analysis-taint-call.test.ts, wave7-core-globals.test.ts, wave7-core-shared.test.ts, wave7-engine-runtime.test.ts, wave7-engine-shim.test.ts, wave7-restore-expression.test.ts, wave7-restore-families.test.ts, wave7-restore-inline.test.ts, wave7-restore-statements.test.ts, wave7-scripts.test.ts, wave7-verification-recon.test.ts, wave7-vv-gates.test.ts and wave7-vv-harness.test.ts cover seventh-round acceptance and refusal" ;
+    cj:coveredBy cj:vvSuite .
+
+
+# ---------------------------------------------------------------------------
+# Parallel hardening round 8
+# ---------------------------------------------------------------------------
+
+cj:vvHardeningEighthComponent a cj:Component ;
+    rdfs:label "V&V acceptance / manifest / harness eighth-round hardening"@en ;
+    rdfs:comment "V&V 配置固定 schemaVersion=1、正整数 coverage floors、非空唯一 lanes、有序 upstream 子集、受保护 criterion 禁止 waiver；manifest schema 与 git/worktree/contentHash 绑定、genesis/chain 摘要、路径逃逸与基线漂移 / 删除 case 失败关闭；skip / 缺失 stage / requirement / lane 不再视为通过；standalone confirm/accept 加载 manifest 并持久化产物与摘要；execute/environment/simulation/reconstruction validate 失败关闭。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/stages/accept.ts" ;
+    cj:evidence "packages/verification/src/wave8-vv-acceptance.test.ts, wave8-vv-orchestration.test.ts and wave8-vv-harness-residual.test.ts cover acceptance, binding, coverage floors, path containment and harness bounds" ;
+    cj:documentedIn cj:verificationValidationDoc .
+
+cj:reconstructionHardeningEighthComponent a cj:Component ;
+    rdfs:label "reconstruction oracle / certificate / benchmark eighth-round hardening"@en ;
+    rdfs:comment "oracle 分类 timedOut/droppedLogs/asyncError 并拒绝错误匹配；expression-core 白名单与安全整数；certificate 校验规则、假设、元数据、边界与重证明；benchmark 校验参数、provenance、证书链、original-canonical oracle、N/A oracle 方向与 indirect pass 非空心证据；generator / case module 拒绝不安全 seed/index；real corpus 哈希绑定校验元数据、failures、limit 与配置。"@zh ;
+    cj:sourceFile "packages/verification/src/reconstruction/benchmark.ts" ;
+    cj:evidence "packages/verification/src/wave8-reconstruction-oracle.test.ts and wave8-reconstruction-real.test.ts cover oracle, certificate, benchmark and real-corpus bounds" ;
+    cj:documentedIn cj:reconstructionInverseDoc , cj:realBundleMetricsDoc .
+
+cj:restoreHardeningEighthComponent a cj:Component ;
+    rdfs:label "restore runtime / decoder / model eighth-round hardening"@en ;
+    rdfs:comment "contract 以 Program 作用域收集提升声明与 CJS 导出别名并拒绝内部绑定导出 / 动态读 / 宿主观察；decoder 成员来源、参数新鲜度、确定性内建白名单、函数 / Error 来源与静态初始化 this 守卫；clean 强制 dynamicEval:false 并绑定 evidenceBinding；runtime-instrument / fuzz 防止探针篡改并披露未插桩代码；output-lint 固定环境与配置哈希；decision / reduction-observability 证据哈希与隐藏 accessor 追踪。"@zh ;
+    cj:sourceFile "packages/restore/src/model/contract.ts" ;
+    cj:evidence "packages/verification/src/wave8-restore-decoder-model.test.ts and wave8-restore-runtime.test.ts cover contract, decoder, clean, instrumentation and observability acceptance/refusal" ;
+    cj:documentedIn cj:restoreSpecDoc .
+
+cj:engineRuntimeHardeningEighthComponent a cj:EngineRuntimeComponent ;
+    rdfs:label "engine runtime / equivalence eighth-round hardening"@en ;
+    rdfs:comment "运行时 limits/normalize/dump/serialize/result 实用上限、指数子树 / 超大 bigint / 截断与日志预算；QuickJS/VM advance/drain 输入校验、异步错误截断分类与异步 rejection 归因；closed/equivalence 区分 asyncOnlyTruncated；quickjs-wasi 加载失败重试、VM 释放与 sandbox 缓存淘汰预算。"@zh ;
+    cj:sourceFile "packages/engine/src/runtime/quickjs.ts" ;
+    cj:evidence "packages/verification/src/wave8-engine-runtime.test.ts and wave8-engine-quickjs-vm.test.ts cover limits, serialization, async failures, retry and closed equivalence" ;
+    cj:documentedIn cj:engineVerificationDoc .
+
+cj:engineShimProbeHardeningEighthComponent a cj:EngineRuntimeComponent ;
+    rdfs:label "engine shim / probe state eighth-round hardening"@en ;
+    rdfs:comment "shim installers 校验 guest 值 / descriptor、限制网络与媒体形状并在失败后恢复；probe runner 绑定定义哈希、拒绝畸形 outcome / 抛出、描述容器内容并校验 seeded entropy / locale；probe state controller 拆为自包含 guest helper 以恢复 timer、cookie、storage、内建与窗口状态。"@zh ;
+    cj:sourceFile "packages/engine/src/verify/probes/state.ts" ;
+    cj:evidence "packages/verification/src/wave8-engine-shim-probes.test.ts covers state restoration, probe hashing, value evidence, locale/crypto/config probes and Web API accessors" ;
+    cj:documentedIn cj:engineVerificationDoc .
+
+cj:coreHardeningEighthComponent a cj:Component ;
+    rdfs:label "core globals / dominators / fs eighth-round hardening"@en ;
+    rdfs:comment "descriptor 别名稳定性、条件 / 逻辑 / 可选调用内建解析、全局对象成员原型别名、getter 本地值与 spread 通配、边界值含 -0、支配者工作预算按首前驱与交集跳计费、路径冲突逐路径大小写检查与模块 direct eval 绑定写。"@zh ;
+    cj:sourceFile "packages/core/src/shared/dominators.ts" ;
+    cj:evidence "packages/verification/src/wave8-core-hardening.test.ts covers descriptor aliases, optional calls, getters, spreads, boundary values, dominator budgets, path collisions and eval writes" ;
+    cj:documentedIn cj:programAnalysisDoc .
+
+cj:analysisHardeningEighthComponent a cj:Component ;
+    rdfs:label "analysis integrity eighth-round hardening"@en ;
+    rdfs:comment "taint 空 / 畸形 reachable 集合失败关闭；dataflow complete 覆盖全部 limitations；CPG lossy CDG / callgraph 与 verifier exotic 实例 / 切片类型校验；symbolic / abstract 缺失节点标记；isFeasible 空 / 畸形返回 unknown；symbolic __proto__ 自有属性；type-system 显式 complete；probe / cross-validate / fuzz / dynamic / insight judgement / restore-evidence 完整性失败关闭。"@zh ;
+    cj:sourceFile "packages/analysis/src/dataflow.ts" ;
+    cj:evidence "packages/verification/src/wave8-analysis-integrity.test.ts covers 14 fail-closed analysis integrity cases" ;
+    cj:documentedIn cj:programAnalysisDoc , cj:cpgDoc .
+
+cj:cliScriptsHardeningEighthComponent a cj:Component ;
+    rdfs:label "CLI / scripts eighth-round hardening"@en ;
+    rdfs:comment "CLI 支持多参数回调 writer、evidenceBinding 审计字段、--no-strict 合法 rejection 证据与大动态证据预检；构建 / 清理脚本回滚保留 dist、锁处理与 symlink 检查；语料抓取严格选项、合并未选中条目与历史 failures、原子写入与响应体 / 临时文件边界。"@zh ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
+    cj:evidence "packages/verification/src/wave8-scripts-cli.test.ts covers writer arities, audit continuity, dynamic evidence bounds, lock handling, rollback, option parsing and atomic writes" ;
+    cj:documentedIn cj:cliDoc , cj:realBundleMetricsDoc .
+
+cj:wave8TestSuite a cj:TestSuite ;
+    rdfs:label "wave8 hardening suites"@en ;
+    rdfs:comment "第八轮并行加固的接受 / 拒绝回归：V&V、reconstruction、restore、engine、core、analysis 与 scripts/CLI。"@zh ;
+    cj:sourceFile "packages/verification/src/wave8-vv-acceptance.test.ts" ;
+    cj:evidence "packages/verification/src/wave8-vv-acceptance.test.ts, wave8-vv-orchestration.test.ts, wave8-vv-harness-residual.test.ts, wave8-reconstruction-oracle.test.ts, wave8-reconstruction-real.test.ts, wave8-restore-decoder-model.test.ts, wave8-restore-runtime.test.ts, wave8-engine-runtime.test.ts, wave8-engine-quickjs-vm.test.ts, wave8-engine-shim-probes.test.ts, wave8-core-hardening.test.ts, wave8-analysis-integrity.test.ts and wave8-scripts-cli.test.ts cover eighth-round acceptance and refusal" ;
     cj:coveredBy cj:vvSuite .
