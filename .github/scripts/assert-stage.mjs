@@ -93,6 +93,15 @@ function verifyChain(runDir, stage) {
     fail(`Malformed V&V manifest: ${manifestPath}`);
   }
 
+  if (
+    typeof manifest.configHash !== "string" ||
+    typeof manifest.corpusHash !== "string" ||
+    !HASH_PATTERN.test(manifest.configHash) ||
+    !HASH_PATTERN.test(manifest.corpusHash)
+  ) {
+    fail(`Malformed V&V manifest hashes: ${manifestPath}`);
+  }
+
   const genesis = sha256(
     `cj-vv/v1:${manifest.configHash}:${manifest.corpusHash}:${hashJson(manifest)}`
   );
