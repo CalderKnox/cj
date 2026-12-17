@@ -174,9 +174,14 @@ export const reconstructionLane = {
           ? entry.capabilityOpen === true ||
             entry.capabilityMetricPassed === true
           : true;
+        const oracleApplicable = {
+          obfuscation: entry.oracleApplicable?.obfuscation !== false,
+          reconstruction: entry.oracleApplicable?.reconstruction !== false,
+        };
         const oracleOk =
-          entry.obfuscationOracle === true &&
-          entry.reconstructionOracle === true;
+          (!oracleApplicable.obfuscation || entry.obfuscationOracle === true) &&
+          (!oracleApplicable.reconstruction ||
+            entry.reconstructionOracle === true);
         const passed =
           expressionOk &&
           indirectOk &&

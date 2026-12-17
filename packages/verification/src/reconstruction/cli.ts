@@ -46,6 +46,12 @@ Options:
   -h, --help      Show this help
 `;
 
+const RESTORE_CLI_LIMITS = Object.freeze({
+  maxCount: 10_000,
+  maxSeed: 2_147_483_647,
+  maxBound: 1_000_000_000,
+});
+
 const FAMILY_FLAGS = {
   "--cff": "includeCff",
   "--native-source": "includeNativeSource",
@@ -133,12 +139,20 @@ function parseArgs(argv: readonly string[]) {
 
     switch (argument) {
       case "--count": {
-        options.count = positiveInteger(argv[++index], argument);
+        options.count = positiveInteger(
+          argv[++index],
+          argument,
+          RESTORE_CLI_LIMITS.maxCount
+        );
         break;
       }
 
       case "--seed": {
-        options.seed = positiveInteger(argv[++index], argument);
+        options.seed = positiveInteger(
+          argv[++index],
+          argument,
+          RESTORE_CLI_LIMITS.maxSeed
+        );
         break;
       }
 
@@ -149,7 +163,11 @@ function parseArgs(argv: readonly string[]) {
       }
 
       case "--bound": {
-        options.bound = positiveInteger(argv[++index], argument);
+        options.bound = positiveInteger(
+          argv[++index],
+          argument,
+          RESTORE_CLI_LIMITS.maxBound
+        );
         break;
       }
 
@@ -188,11 +206,23 @@ function parseArgs(argv: readonly string[]) {
   return options;
 }
 
-function positiveInteger(value: string | undefined, option: string) {
+function positiveInteger(
+  value: string | undefined,
+  option: string,
+  maximum: number
+) {
+  if (value === undefined || value.trim().length === 0) {
+    throw new Error(`${option} requires a positive integer`);
+  }
+
   const number = Number(value);
 
-  if (!Number.isInteger(number) || number <= 0) {
+  if (!Number.isSafeInteger(number) || number <= 0) {
     throw new Error(`${option} requires a positive integer`);
+  }
+
+  if (number > maximum) {
+    throw new Error(`${option} requires a positive integer <= ${maximum}`);
   }
 
   return number;
@@ -225,9 +255,15 @@ function renderTable(report: BenchmarkReport) {
               : "differ";
     const raw = entry.rawExact ? "exact" : "differ";
     const oracle =
-      entry.obfuscationOracle && entry.reconstructionOracle
-        ? "match"
-        : "mismatch";
+      entry.oracleApplicable?.obfuscation === false &&
+      entry.oracleApplicable?.reconstruction === false
+        ? "n/a"
+        : (entry.oracleApplicable?.obfuscation === false ||
+              entry.obfuscationOracle === true) &&
+            (entry.oracleApplicable?.reconstruction === false ||
+              entry.reconstructionOracle === true)
+          ? "match"
+          : "mismatch";
     const certs = `${entry.certificatesVerified}/${entry.certificates}`;
 
     return [
