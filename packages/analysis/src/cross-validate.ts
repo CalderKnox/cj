@@ -342,6 +342,14 @@ function parseAbstractResult(value: AbstractResult | undefined) {
   let malformed = typeof value.complete !== "boolean";
   const feasibility = new Map<number, BranchVerdict>();
 
+  if (value.branchFeasibility === undefined) {
+    return {
+      feasibility,
+      complete: value.complete === true && !malformed,
+      malformed,
+    };
+  }
+
   if (value.branchFeasibility instanceof Map) {
     for (const [nodeId, verdict] of value.branchFeasibility) {
       if (!Number.isInteger(nodeId) || !isBranchVerdict(verdict)) {
@@ -374,7 +382,7 @@ function parseSymbolicResult(value: SymbolicResult | undefined) {
   let malformed = typeof value.complete !== "boolean";
   const raw = value.prunedBranches;
 
-  if (!Array.isArray(raw)) {
+  if (raw !== undefined && !Array.isArray(raw)) {
     malformed = true;
   }
 
@@ -413,6 +421,25 @@ function prunedByNode(prunedBranches: readonly SymbolicPrunedBranch[]) {
       malformed = true;
       continue;
     }
+
+    const pathId = entry.pathId;
+    const visit = entry.visit;
+    const validPathId =
+      pathId === undefined ||
+      pathId === null ||
+      typeof pathId === "string" ||
+      (typeof pathId === "number" && Number.isFinite(pathId));
+
+    if (
+      !validPathId ||
+      (visit !== undefined &&
+        visit !== null &&
+        !(typeof visit === "number" && Number.isInteger(visit)))
+    ) {
+      malformed = true;
+      continue;
+    }
+
     let groups = byNode.get(entry.nodeId);
     if (!groups) {
       groups = new Map<string, Set<BranchDirection>>();
