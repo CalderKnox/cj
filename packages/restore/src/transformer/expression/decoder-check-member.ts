@@ -9,7 +9,6 @@ import { isScopeInside } from "@cj/core/utils/scope.js";
 import { getMemberChain } from "./decoder-member-chain.js";
 import {
   FORBIDDEN_MEMBER_NAMES,
-  SAFE_CALL_GLOBALS,
   SAFE_GLOBAL_OBJECTS,
 } from "./decoder-safety-constants.js";
 import type {
@@ -108,7 +107,7 @@ function mergeProvenance(left: ValueProvenance, right: ValueProvenance) {
 }
 
 function hasProvenance(value: ValueProvenance) {
-  return value.fn || value.err || value.errCtor;
+  return value.fn || value.err || value.errCtor || Boolean(value.container);
 }
 
 interface ProvenanceSeen {
@@ -131,7 +130,9 @@ function provenanceOfIdentifier(
     return ERROR_CTOR_PROVENANCE;
   }
 
-  return SAFE_CALL_GLOBALS.has(node.name) ? FUNCTION_PROVENANCE : NO_PROVENANCE;
+  return SAFE_GLOBAL_OBJECTS.has(node.name)
+    ? FUNCTION_PROVENANCE
+    : NO_PROVENANCE;
 }
 
 function provenanceOfBinding(binding: Binding, seen: ProvenanceSeen) {
@@ -151,13 +152,14 @@ function provenanceOfBinding(binding: Binding, seen: ProvenanceSeen) {
 
   if (path.isCatchClause()) {
     declared = ERROR_PROVENANCE;
-  } else if (
-    path.isFunctionDeclaration() ||
-    path.isFunctionExpression() ||
-    path.isClassDeclaration() ||
-    path.isClassExpression()
-  ) {
+  } else if (path.isFunctionDeclaration() || path.isFunctionExpression()) {
     declared = FUNCTION_PROVENANCE;
+  } else if (path.isClassDeclaration() || path.isClassExpression()) {
+    const superClass = path.node.superClass;
+    declared =
+      superClass && provenanceOfNode(superClass, path.scope, nextSeen).errCtor
+        ? ERROR_CTOR_PROVENANCE
+        : FUNCTION_PROVENANCE;
   } else if (path.isVariableDeclarator() && path.node.init) {
     declared = provenanceOfNode(path.node.init, path.scope, nextSeen);
   }
@@ -181,7 +183,7 @@ function provenanceOfBinding(binding: Binding, seen: ProvenanceSeen) {
         nextSeen
       );
 
-      if (hasProvenance(value)) {
+      if (value.fn || value.err || value.errCtor) {
         assigned = mergeProvenance(assigned, value);
       } else {
         hasNonFunctionWrite = true;
@@ -195,13 +197,16 @@ function provenanceOfBinding(binding: Binding, seen: ProvenanceSeen) {
     return NO_PROVENANCE;
   }
 
-  const result = mergeProvenance(declared, assigned);
+  const base = mergeProvenance(declared, assigned);
+  const stored = containerStoreProvenance(binding, nextSeen);
 
-  if (hasProvenance(result)) {
-    return result;
+  if (!(stored.fn || stored.err || stored.errCtor)) {
+    return hasProvenance(base) ? base : NO_PROVENANCE;
   }
 
-  return asContainerProvenance(containerStoreProvenance(binding, nextSeen));
+  const result = mergeProvenance(base, stored);
+
+  return stored.container ? asContainerProvenance(result) : result;
 }
 
 function assignmentOfViolation(violation: NodePath) {
@@ -229,6 +234,7 @@ function assignmentTargetContainsName(
 
 function containerStoreProvenance(binding: Binding, seen: ProvenanceSeen) {
   let result = NO_PROVENANCE;
+  let sawStore = false;
 
   for (const reference of binding.referencePaths) {
     const parent = reference.parentPath;
@@ -237,23 +243,38 @@ function containerStoreProvenance(binding: Binding, seen: ProvenanceSeen) {
       continue;
     }
 
+    if (findMemberStoreAssignment(reference, parent)) {
+      sawStore = true;
+    }
+
     result = mergeProvenance(
       result,
       memberAssignmentStoreProvenance(reference, parent, seen)
     );
 
+    if (hasBuiltinStoreReference(reference, parent)) {
+      sawStore = true;
+    }
+
     result = mergeProvenance(
       result,
       builtinStoreProvenance(reference, parent, seen)
     );
-
-    if (hasProvenance(result)) {
-      return asContainerProvenance(result);
-    }
   }
 
-  return NO_PROVENANCE;
+  if (hasProvenance(result)) {
+    return asContainerProvenance(result);
+  }
+
+  return sawStore ? UNKNOWN_CONTAINER_PROVENANCE : NO_PROVENANCE;
 }
+
+const UNKNOWN_CONTAINER_PROVENANCE: ValueProvenance = Object.freeze({
+  fn: false,
+  err: false,
+  errCtor: false,
+  container: true,
+});
 
 function asContainerProvenance(value: ValueProvenance) {
   if (!hasProvenance(value)) {
@@ -268,38 +289,119 @@ function asContainerProvenance(value: ValueProvenance) {
   };
 }
 
+function findMemberStoreAssignment(reference: NodePath, parent: NodePath) {
+  if (
+    (!parent.isMemberExpression() && !parent.isOptionalMemberExpression()) ||
+    parent.node.object !== reference.node
+  ) {
+    return null;
+  }
+
+  let target: NodePath = parent;
+
+  while (target.parentPath) {
+    const parentPath: NodePath = target.parentPath;
+
+    if (
+      (parentPath.isMemberExpression() ||
+        parentPath.isOptionalMemberExpression()) &&
+      parentPath.node.object === target.node
+    ) {
+      target = parentPath;
+      continue;
+    }
+
+    if (
+      parentPath.isArrayPattern() ||
+      parentPath.isObjectPattern() ||
+      parentPath.isAssignmentPattern() ||
+      parentPath.isRestElement() ||
+      (parentPath.isObjectProperty() && parentPath.node.value === target.node)
+    ) {
+      target = parentPath;
+      continue;
+    }
+
+    if (
+      parentPath.isAssignmentExpression() &&
+      parentPath.node.left === target.node
+    ) {
+      return parentPath;
+    }
+
+    if (
+      (parentPath.isForInStatement() || parentPath.isForOfStatement()) &&
+      parentPath.node.left === target.node
+    ) {
+      return parentPath;
+    }
+
+    return null;
+  }
+
+  return null;
+}
+
 function memberAssignmentStoreProvenance(
   reference: NodePath,
   parent: NodePath,
   seen: ProvenanceSeen
 ) {
-  if (
-    (!parent.isMemberExpression() && !parent.isOptionalMemberExpression()) ||
-    parent.node.object !== reference.node
-  ) {
+  const assignment = findMemberStoreAssignment(reference, parent);
+
+  if (!assignment) {
     return NO_PROVENANCE;
   }
 
-  let top = parent;
-
-  while (
-    (top.parentPath?.isMemberExpression() ||
-      top.parentPath?.isOptionalMemberExpression()) &&
-    top.parentPath.node.object === top.node
-  ) {
-    top = top.parentPath;
+  if (assignment.isAssignmentExpression()) {
+    return provenanceOfNode(assignment.node.right, assignment.scope, seen);
   }
 
-  const assignment = top.parentPath;
+  if (assignment.isForOfStatement()) {
+    return provenanceOfNode(assignment.node.right, assignment.scope, seen);
+  }
+
+  return NO_PROVENANCE;
+}
+
+function hasBuiltinStoreReference(reference: NodePath, parent: NodePath) {
+  if (parent.isMemberExpression() || parent.isOptionalMemberExpression()) {
+    if (parent.node.object !== reference.node) {
+      return false;
+    }
+
+    const call = parent.parentPath;
+    const method = staticPropertyName(parent.node);
+
+    return Boolean(
+      call &&
+      (call.isCallExpression() || call.isOptionalCallExpression()) &&
+      call.node.callee === parent.node &&
+      (method === "push" ||
+        method === "unshift" ||
+        method === "splice" ||
+        method === "fill")
+    );
+  }
 
   if (
-    !assignment?.isAssignmentExpression() ||
-    assignment.node.left !== top.node
+    (!parent.isCallExpression() && !parent.isOptionalCallExpression()) ||
+    !parent.node.arguments.some((argument) => argument === reference.node)
   ) {
-    return NO_PROVENANCE;
+    return false;
   }
 
-  return provenanceOfNode(assignment.node.right, assignment.scope, seen);
+  return (
+    isBuiltinStoreMethod(parent.node.callee, parent.scope, "Object", [
+      "assign",
+      "defineProperty",
+      "defineProperties",
+    ]) ||
+    isBuiltinStoreMethod(parent.node.callee, parent.scope, "Reflect", [
+      "set",
+      "defineProperty",
+    ])
+  );
 }
 
 function builtinStoreProvenance(
@@ -347,11 +449,21 @@ function builtinStoreProvenance(
   if (
     isBuiltinStoreMethod(parent.node.callee, parent.scope, "Object", [
       "defineProperty",
-      "defineProperties",
     ])
   ) {
     return provenanceOfArguments(
       parent.node.arguments.slice(2),
+      parent.scope,
+      seen
+    );
+  }
+  if (
+    isBuiltinStoreMethod(parent.node.callee, parent.scope, "Object", [
+      "defineProperties",
+    ])
+  ) {
+    return provenanceOfArguments(
+      parent.node.arguments.slice(1),
       parent.scope,
       seen
     );
@@ -444,12 +556,16 @@ const provenanceOfNode: (
     depth: seen.depth + 1,
   };
 
-  if (
-    t.isFunctionExpression(node) ||
-    t.isArrowFunctionExpression(node) ||
-    t.isClassExpression(node)
-  ) {
+  if (t.isFunctionExpression(node) || t.isArrowFunctionExpression(node)) {
     return FUNCTION_PROVENANCE;
+  }
+
+  if (t.isClassExpression(node)) {
+    const superClass = node.superClass;
+
+    return superClass && provenanceOfNode(superClass, scope, nextSeen).errCtor
+      ? ERROR_CTOR_PROVENANCE
+      : FUNCTION_PROVENANCE;
   }
 
   if (t.isIdentifier(node)) {
@@ -510,15 +626,11 @@ const provenanceOfNode: (
   }
 
   if (t.isNewExpression(node)) {
-    const callee = provenanceOfNode(node.callee, scope, nextSeen);
-
-    return callee.errCtor ? ERROR_PROVENANCE : NO_PROVENANCE;
+    return callResultProvenance(node, scope, nextSeen);
   }
 
   if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
-    const callee = provenanceOfNode(node.callee, scope, nextSeen);
-
-    return callee.errCtor ? ERROR_PROVENANCE : NO_PROVENANCE;
+    return callResultProvenance(node, scope, nextSeen);
   }
 
   if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
@@ -539,6 +651,10 @@ const provenanceOfNode: (
       (node.computed && t.isIdentifier(node.property)) ||
       FUNCTION_SOURCE_MEMBERS.has(property)
     ) {
+      return object;
+    }
+
+    if (isUnboundSafeGlobalRoot(node.object, scope)) {
       return object;
     }
 
@@ -571,6 +687,36 @@ const provenanceOfNode: (
 
   return NO_PROVENANCE;
 };
+
+function callResultProvenance(
+  node: t.NewExpression | t.CallExpression | t.OptionalCallExpression,
+  scope: Scope,
+  seen: ProvenanceSeen
+) {
+  const callee = provenanceOfNode(node.callee, scope, seen);
+
+  return callee.errCtor ? ERROR_PROVENANCE : NO_PROVENANCE;
+}
+
+function isUnboundSafeGlobalRoot(
+  node: t.Node | null | undefined,
+  scope: Scope
+) {
+  let current = node;
+
+  while (
+    t.isMemberExpression(current) ||
+    t.isOptionalMemberExpression(current)
+  ) {
+    current = current.object;
+  }
+
+  return Boolean(
+    t.isIdentifier(current) &&
+    SAFE_GLOBAL_OBJECTS.has(current.name) &&
+    !scope.getBinding(current.name)
+  );
+}
 
 /** 表达式是否可能持有函数或 Error（含对象 / 数组存储传播）。 */
 export function valueProvenance(path: NodePath<t.Node>) {
