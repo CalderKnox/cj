@@ -15,6 +15,7 @@ import type {
   CapabilitySummary,
   InsightVerb,
 } from "./insight-taxonomy.js";
+import type { buildUnderstanding } from "./insight-understanding.js";
 import type { PatternScanResult } from "./patterns.js";
 import type { createProbePlan } from "./probe-plan.js";
 import type { TraceCrossValidation, TraceRecord } from "./trace.js";
@@ -122,6 +123,9 @@ export interface BranchInsight {
   readonly limitations: readonly string[];
 }
 
+/** Read-only projection built from the same analysis run. */
+export type InsightUnderstanding = ReturnType<typeof buildUnderstanding>;
+
 /** Public `insight` tuning object. */
 export interface InsightTuningOptions {
   readonly cpg?: boolean;
@@ -130,7 +134,9 @@ export interface InsightTuningOptions {
   readonly maxProbes?: number;
   readonly maxSeeds?: number;
   readonly maxFuzzCases?: number;
+  readonly maxOrigins?: number;
   readonly branches?: boolean;
+  readonly understanding?: boolean;
   readonly includeReport?: boolean;
   readonly mlir?: boolean;
 }
@@ -147,6 +153,7 @@ export type InsightBudgetKey =
   | "maxDeductions"
   | "maxProbes"
   | "maxSeeds"
+  | "maxOrigins"
   | "maxFuzzCases";
 
 /** Control-flow analysis result. */
@@ -233,6 +240,7 @@ export interface InvestigationResult {
   readonly capabilities: CapabilitySummary[];
   readonly model: InsightModel;
   readonly branches?: BranchInsight[];
+  readonly understanding?: InsightUnderstanding;
   readonly insights: Insight[];
   readonly probePlan: ProbePlanResult;
   readonly fuzz: FuzzResult;

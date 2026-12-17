@@ -58,6 +58,7 @@ import type {
   TraceReport,
   TypeSystemResult,
 } from "./insight-types.js";
+import { buildUnderstanding } from "./insight-understanding.js";
 import { scanPatterns } from "./patterns.js";
 import { createProbePlan } from "./probe-plan.js";
 import type { ProbeFinding } from "./probe-plan.js";
@@ -83,12 +84,14 @@ const INSIGHT_BUDGET_KEYS: readonly InsightBudgetKey[] = Object.freeze([
   "maxProbes",
   "maxSeeds",
   "maxFuzzCases",
+  "maxOrigins",
 ]);
 
 const INSIGHT_BOOLEAN_KEYS = Object.freeze([
   "cpg",
   "includeReport",
   "branches",
+  "understanding",
   "mlir",
 ] as const);
 
@@ -114,6 +117,8 @@ const MAX_CPG_DIAGNOSTIC_INSIGHTS = 20;
  *     maxSeeds?: number,
  *     includeReport?: boolean,
  *     branches?: boolean,
+ *     understanding?: boolean,
+ *     maxOrigins?: number,
  *     mlir?: boolean,
  *   },
  * }} [options]
@@ -223,15 +228,27 @@ export const investigate: Investigate = (input, options = {}) => {
     fuzz,
     trace: traceReport,
   });
-  const branches = tuning.branches
-    ? synthesizeBranches(internals, probePlan)
-    : undefined;
+  const branches =
+    tuning.branches || tuning.understanding
+      ? synthesizeBranches(internals, probePlan)
+      : undefined;
+  const understanding =
+    tuning.understanding && branches
+      ? buildUnderstanding(
+          internals,
+          insights,
+          branches,
+          probePlan,
+          tuning.maxOrigins ?? 500
+        )
+      : undefined;
   const diagnosticsTruncated =
     cpg != null &&
     Array.isArray(cpg.diagnostics) &&
     cpg.diagnostics.length > MAX_CPG_DIAGNOSTIC_INSIGHTS;
   const limitations = uniqueSorted([
     ...(diagnosticsTruncated ? ["cpg-diagnostics-truncated"] : []),
+    ...(understanding?.limitations ?? []),
     ...report.limitations,
     ...cfa.limitations,
     ...types.limitations,
@@ -287,6 +304,7 @@ export const investigate: Investigate = (input, options = {}) => {
     },
     insights,
     ...(branches ? { branches } : {}),
+    ...(understanding ? { understanding } : {}),
     probePlan,
     fuzz,
     ...(traceReport ? { trace: traceReport } : {}),
@@ -300,7 +318,10 @@ export const investigate: Investigate = (input, options = {}) => {
       limitations: report.limitations.length,
     },
     ...(tuning.includeReport === true ? { report } : {}),
-    complete: judgement.complete && report.complete,
+    complete:
+      judgement.complete &&
+      report.complete &&
+      understanding?.complete !== false,
     errors: report.errors,
     limitations,
   } satisfies InvestigationResult;

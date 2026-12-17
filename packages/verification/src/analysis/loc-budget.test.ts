@@ -156,7 +156,9 @@ const ANALYSIS = path.resolve(
 // round, 46,006 after) with acceptance/refusal tests.
 // Branch synthesis (2026-12-17): opt-in probe evidence, shared dynamic
 // location matching and typed output; measured +192 (46,006 to 46,198).
-const BASELINE = 46198;
+// Understanding (2026-12-17): definition lineage, shared origins and
+// falsifiable branch hypotheses; measured +219 (46,198 to 46,417).
+const BASELINE = 46417;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));
