@@ -142,7 +142,12 @@ const ANALYSIS = path.resolve(
 // abstract/symbolic/constraints/CPG/insight/evidence fail-closed guards; measured +3,948 lines
 // (39,152 before round, 43,100 after) plus +284 lines extracted helpers to satisfy the
 // complexity hard gates, measured 43,384, with acceptance/refusal tests.
-const BASELINE = 43384;
+// Hardening round 7 (2026-12-17): taint/callgraph pattern normalization, edge/target
+// validation and entry-state hardening, IR lift/print/digest validation, lattice neighbor
+// validation, DUG binding flow identity, op-ast conservative object classification and
+// effect-model category updates; measured +2,412 lines (43,384 before round, 45,796 after)
+// with acceptance/refusal tests.
+const BASELINE = 45796;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));

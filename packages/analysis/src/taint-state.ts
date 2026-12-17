@@ -391,8 +391,151 @@ export function lookupRead(
   return info;
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary validation accepts untrusted entry-state fields
+function isSetLike(value: unknown) {
+  if (value instanceof Set) {
+    return true;
+  }
+
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.prototype.toString.call(value) === "[object Set]" &&
+    typeof Reflect.get(value, "has") === "function" &&
+    typeof Reflect.get(value, Symbol.iterator) === "function"
+  );
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary validation accepts untrusted entry-state fields
+function readSources(value: unknown, accessPath: string) {
+  if (!isSetLike(value)) {
+    throw new TypeError(
+      `normalizeEntryState() entry ${accessPath} must use a Set for sources`
+    );
+  }
+
+  // SAFETY: isSetLike() verified a callable iterator on a Set-like value.
+  const iterable = value as Iterable<unknown>;
+  const sources = new Set<string>();
+
+  for (const source of iterable) {
+    if (typeof source !== "string" || source.length === 0) {
+      throw new TypeError(
+        `normalizeEntryState() entry ${accessPath} has a malformed source id`
+      );
+    }
+
+    sources.add(source);
+  }
+
+  return sources;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary validation accepts untrusted entry-state fields
+function readProvenance(value: unknown, accessPath: string) {
+  if (!Array.isArray(value)) {
+    throw new TypeError(
+      `normalizeEntryState() entry ${accessPath} must use an array for provenance`
+    );
+  }
+
+  const provenance: TaintProvenance[] = [];
+
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new TypeError(
+        `normalizeEntryState() entry ${accessPath} has a malformed provenance step`
+      );
+    }
+
+    const nodeId = Reflect.get(raw, "nodeId");
+    const stepPath = Reflect.get(raw, "accessPath");
+    const kind = Reflect.get(raw, "kind");
+
+    if (
+      typeof nodeId !== "number" ||
+      !Number.isFinite(nodeId) ||
+      typeof stepPath !== "string" ||
+      stepPath.length === 0 ||
+      (kind !== "source" && kind !== "propagate")
+    ) {
+      throw new TypeError(
+        `normalizeEntryState() entry ${accessPath} has a malformed provenance step`
+      );
+    }
+
+    provenance.push({ nodeId, accessPath: stepPath, kind });
+  }
+
+  return provenance;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary validation accepts untrusted entry-state fields
+function readBoolean(value: unknown, fallback: boolean, label: string) {
+  if (value === undefined) {
+    return fallback;
+  }
+
+  if (typeof value !== "boolean") {
+    throw new TypeError(
+      `normalizeEntryState() entry ${label} must be a boolean`
+    );
+  }
+
+  return value;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary validation accepts untrusted entry-state fields
+function normalizeEntryValue(accessPath: string, raw: unknown) {
+  if (typeof accessPath !== "string" || accessPath.length === 0) {
+    throw new TypeError(
+      "normalizeEntryState() keys must be non-empty access paths"
+    );
+  }
+
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new TypeError(
+      `normalizeEntryState() entry ${accessPath} must be a taint value`
+    );
+  }
+
+  const sources = readSources(Reflect.get(raw, "sources"), accessPath);
+  const provenance = readProvenance(Reflect.get(raw, "provenance"), accessPath);
+  const unknown = readBoolean(
+    Reflect.get(raw, "unknown"),
+    false,
+    `${accessPath}.unknown`
+  );
+  const sanitized = readBoolean(
+    Reflect.get(raw, "sanitized"),
+    false,
+    `${accessPath}.sanitized`
+  );
+
+  return { sources, provenance, unknown, sanitized };
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary validation accepts untrusted entry-state fields
+function mapEntriesOf(value: unknown) {
+  if (value instanceof Map) {
+    return value.entries();
+  }
+
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    Object.prototype.toString.call(value) === "[object Map]" &&
+    typeof Reflect.get(value, "entries") === "function"
+  ) {
+    // SAFETY: the Map tag and callable entries() probe establish the contract.
+    return (value as { readonly entries: () => Iterable<unknown> }).entries();
+  }
+
+  return null;
+}
+
 /**
- * 归一化调用方提供的入口污点（`Map` 或普通对象）。
+ * 归一化调用方提供的入口污点（`Map` 或普通对象）；畸形输入显式拒绝。
  *
  */
 export function normalizeEntryState(
@@ -403,27 +546,52 @@ export function normalizeEntryState(
 ) {
   const state = new Map<string, TaintInfo>();
 
-  if (value instanceof Map) {
-    for (const [accessPath, info] of value) {
-      if (info && info.sources instanceof Set) {
-        state.set(accessPath, cloneInfo(info));
+  if (value === undefined || value === null) {
+    return state;
+  }
+
+  const entries = mapEntriesOf(value);
+
+  if (entries) {
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length !== 2) {
+        throw new TypeError(
+          "normalizeEntryState() map entries must be [accessPath, value] pairs"
+        );
       }
+
+      const accessPath = entry[0];
+
+      if (typeof accessPath !== "string") {
+        throw new TypeError(
+          "normalizeEntryState() map keys must be access path strings"
+        );
+      }
+
+      state.set(accessPath, normalizeEntryValue(accessPath, entry[1]));
     }
 
     return state;
   }
 
-  if (value && !(value instanceof Map)) {
-    // SAFETY: the normalized entry-state contract is exactly Map or a plain record.
-    const record = value as Readonly<Record<string, TaintInfo>>;
+  if (
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.prototype.toString.call(value) !== "[object Object]"
+  ) {
+    throw new TypeError(
+      "normalizeEntryState() expects a Map or a plain entry-state object"
+    );
+  }
 
-    for (const accessPath of Object.keys(record)) {
-      const info = record[accessPath];
+  // SAFETY: the object/tag checks above establish a plain record shape.
+  const record = value as object;
 
-      if (info && info.sources instanceof Set) {
-        state.set(accessPath, cloneInfo(info));
-      }
-    }
+  for (const accessPath of Object.keys(record)) {
+    state.set(
+      accessPath,
+      normalizeEntryValue(accessPath, Reflect.get(record, accessPath))
+    );
   }
 
   return state;

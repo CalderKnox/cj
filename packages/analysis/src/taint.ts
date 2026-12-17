@@ -15,12 +15,14 @@ import {
   resolveReferences,
 } from "./taint-interprocedural.js";
 import { createTaintSpec } from "./taint-spec.js";
-import { compareText, normalizeEntryState } from "./taint-state.js";
+import { compareText, joinState, normalizeEntryState } from "./taint-state.js";
 import type {
   MutableTaintSharedContext,
   TaintAnalysisOptions,
   TaintAnalysisRecord,
   TaintAnalysisReport,
+  TaintCallEdge,
+  TaintCallGraphInput,
   TaintCallGraphResolution,
   TaintFunctionCFG,
   TaintInfo,
@@ -171,6 +173,13 @@ function analyzeInterprocedural(
     limitations.push("unresolved-calls");
   }
 
+  const validated = validateCallGraphEdges(options.callGraph, graph);
+
+  if (validated.invalid) {
+    complete = false;
+    limitations.push("callgraph-incomplete");
+  }
+
   for (const extra of graph.cfgs) {
     if (records.has(extra)) {
       continue;
@@ -196,7 +205,7 @@ function analyzeInterprocedural(
   for (let round = 0; round < maxRounds; round++) {
     // SAFETY: computeInterprocedural() returns the documented seeds/overrides contract.
     const flow = computeInterprocedural(
-      options.callGraph,
+      validated.callGraph,
       graph,
       records,
       cfg
@@ -245,6 +254,62 @@ function analyzeInterprocedural(
   return { records, mainRecord, complete, converged: stable, limitations };
 }
 
+function validateCallGraphEdges(
+  callGraph: TaintCallGraphInput,
+  graph: TaintCallGraphResolution
+) {
+  const rawEdges: unknown = callGraph.edges;
+
+  if (rawEdges == null) {
+    return { callGraph, invalid: false };
+  }
+
+  let values: unknown[];
+
+  if (Array.isArray(rawEdges)) {
+    values = rawEdges;
+  } else if (rawEdges instanceof Map) {
+    values = [...rawEdges.values()];
+  } else {
+    return {
+      callGraph: { ...callGraph, edges: [] },
+      invalid: true,
+    };
+  }
+
+  const unresolvedDeclared = (callGraph.unresolvedCalls ?? []).length > 0;
+  const valid: TaintCallEdge[] = [];
+  let invalid = false;
+
+  for (const raw of values) {
+    if (!raw || typeof raw !== "object") {
+      invalid = true;
+      continue;
+    }
+
+    // SAFETY: the object guard above establishes a structural edge descriptor.
+    const edge = raw as TaintCallEdge;
+    const callerKey = edge.caller ?? edge.callerId ?? edge.from;
+    const calleeKey = edge.callee ?? edge.calleeId ?? edge.to;
+    const callerValid = callerKey != null && graph.byKey.has(callerKey);
+    const calleeValid =
+      calleeKey == null
+        ? Reflect.get(edge, "kind") === "unresolved" && unresolvedDeclared
+        : graph.byKey.has(calleeKey);
+
+    if (callerValid && calleeValid) {
+      valid.push(edge);
+    } else {
+      invalid = true;
+    }
+  }
+
+  return {
+    callGraph: invalid ? { ...callGraph, edges: valid } : callGraph,
+    invalid,
+  };
+}
+
 function advanceInterproceduralRecords(
   records: Map<TaintFunctionCFG, TaintAnalysisRecord>,
   flow: TaintInterproceduralFlow,
@@ -256,8 +321,13 @@ function advanceInterproceduralRecords(
   const next = new Map<TaintFunctionCFG, TaintAnalysisRecord>();
 
   for (const [target, record] of records) {
+    const seeds = flow.seeds.get(target);
     const seed: ReadonlyMap<string, TaintInfo> =
-      target === cfg ? entryState : (flow.seeds.get(target) ?? new Map());
+      target === cfg
+        ? seeds
+          ? joinState(entryState, seeds)
+          : entryState
+        : (seeds ?? new Map());
 
     next.set(target, analyzeOne(target, record.refs, shared, seed, limits));
   }
@@ -359,14 +429,22 @@ export function summarizeTaint(report: TaintAnalysisReport) {
     message: finding.message,
   }));
 
-  const confidence: Record<TaintFindingConfidence, number> = {
-    high: 0,
-    medium: 0,
-    low: 0,
-  };
+  const confidence = new Map<string, number>([
+    ["high", 0],
+    ["medium", 0],
+    ["low", 0],
+  ]);
 
   for (const finding of findings) {
-    confidence[finding.confidence] += 1;
+    const key: unknown = finding.confidence;
+
+    if (typeof key !== "string" || !confidence.has(key)) {
+      throw new TypeError(
+        "summarizeTaint() received a finding with unknown confidence"
+      );
+    }
+
+    confidence.set(key, (confidence.get(key) ?? 0) + 1);
   }
 
   const stateAtExit = [...(report.stateAtExit ?? new Map()).entries()]
@@ -383,16 +461,16 @@ export function summarizeTaint(report: TaintAnalysisReport) {
     converged: report.converged,
     iterations: report.iterations,
     findingCount: findings.length,
-    confidence,
+    confidence: {
+      high: confidence.get("high") ?? 0,
+      medium: confidence.get("medium") ?? 0,
+      low: confidence.get("low") ?? 0,
+    },
     limitations: [...report.limitations],
     findings,
     stateAtExit,
   };
 }
-
-type TaintFindingConfidence =
-  | TaintAnalysisRecord["findings"][number]["confidence"]
-  | "low";
 
 function analyzeOne(
   cfg: TaintFunctionCFG,

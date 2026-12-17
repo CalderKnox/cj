@@ -35,6 +35,14 @@ const CALL_RESOLUTION_KINDS = [
 /** 调用点解析类别。 */
 export type CallResolutionKind = (typeof CALL_RESOLUTION_KINDS)[number];
 
+const CALL_RESOLUTIONS: ReadonlyMap<string, CallResolutionKind> = new Map(
+  CALL_RESOLUTION_KINDS.map((kind) => [kind, kind])
+);
+
+function resolutionKindOf(value: string) {
+  return CALL_RESOLUTIONS.get(value) ?? "unresolved";
+}
+
 /** 调用点及其保守解析结果。 */
 export interface CallGraphCall {
   readonly id: string;
@@ -131,10 +139,7 @@ export function buildCallGraph(
   }
 
   const { program } = programCFG;
-  const maxOps =
-    options.maxCalls !== undefined && Number.isInteger(options.maxCalls)
-      ? Math.max(0, options.maxCalls)
-      : undefined;
+  const maxOps = normalizeMaxCalls(options.maxCalls);
   const ir =
     options.ir ??
     buildProgramIR(programCFG, {
@@ -168,6 +173,8 @@ export function buildCallGraph(
   const calls: CallGraphCall[] = [];
   const edges: CallGraphEdge[] = [];
   const callsByCaller = new Map<string, CallGraphCall[]>();
+  const knownFunctionIds = new Set(functions.map((entry) => entry.id));
+  let danglingTarget = false;
 
   for (let index = 0; index < selected.length; index++) {
     const op = selected[index];
@@ -184,6 +191,14 @@ export function buildCallGraph(
     }
 
     const fields = callGraphFieldsOf(op);
+    const targetResult = validateTargets(op.targets, knownFunctionIds);
+    danglingTarget = danglingTarget || targetResult.dangling;
+    const resolution: CallResolutionKind =
+      targetResult.dangling &&
+      targetResult.hadTargets &&
+      targetResult.targets.length === 0
+        ? "unresolved"
+        : resolutionKindOf(op.resolution);
 
     const callRecord = {
       id: callId,
@@ -192,9 +207,8 @@ export function buildCallGraph(
       cfgId: op.cfgId,
       name: fields.name,
       accessPath: fields.accessPath,
-      resolved: op.targets,
-      // SAFETY: call-op resolution values are emitted through call-resolve's stable union.
-      resolution: op.resolution as CallResolutionKind,
+      resolved: targetResult.targets,
+      resolution,
       reason: op.reason,
       argumentAccessPaths: [...fields.argumentAccessPaths],
       loc: fields.loc,
@@ -202,10 +216,10 @@ export function buildCallGraph(
 
     calls.push(callRecord);
 
-    if (op.targets.length === 0) {
+    if (targetResult.targets.length === 0) {
       edges.push({ caller, callee: null, callId, kind: "unresolved" });
     } else {
-      for (const target of op.targets) {
+      for (const target of targetResult.targets) {
         edges.push({
           caller,
           callee: target,
@@ -243,6 +257,10 @@ export function buildCallGraph(
     limitations.push(code);
   }
 
+  if (danglingTarget) {
+    limitations.push("dangling-target");
+  }
+
   if (!program.path.isProgram()) {
     throw new TypeError("call graph requires a Program NodePath");
   }
@@ -276,6 +294,43 @@ export function buildCallGraph(
       resolved: calls.filter((call) => call.resolved.length > 0).length,
       unresolved: unresolvedCalls.length,
     },
+  };
+}
+
+/** 计算函数名在共享绑定表中的 key；无法确定时返回 null。 */
+function normalizeMaxCalls(value: number | undefined) {
+  if (
+    value !== undefined &&
+    (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
+  ) {
+    throw new TypeError(
+      "buildCallGraph() option maxCalls must be a positive integer"
+    );
+  }
+
+  return value;
+}
+
+function validateTargets(
+  targets: readonly string[] | null | undefined,
+  knownFunctionIds: ReadonlySet<string>
+) {
+  const values = Array.isArray(targets) ? targets : [];
+  const valid: string[] = [];
+  let dangling = Array.isArray(targets) ? false : targets != null;
+
+  for (const target of values) {
+    if (typeof target === "string" && knownFunctionIds.has(target)) {
+      valid.push(target);
+    } else {
+      dangling = true;
+    }
+  }
+
+  return {
+    targets: valid,
+    dangling,
+    hadTargets: values.length > 0,
   };
 }
 
