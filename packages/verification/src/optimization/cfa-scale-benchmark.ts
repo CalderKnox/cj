@@ -644,6 +644,22 @@ async function main() {
       continue;
     }
 
+    if (
+      parsed.legacy !== legacy ||
+      parsed.requestedNodes !== size ||
+      parsed.repeat !== repeat
+    ) {
+      rows.push(
+        invalidChildRow(
+          legacy,
+          size,
+          child,
+          new Error("child measurement identity mismatch")
+        )
+      );
+      continue;
+    }
+
     rows.push(parsed);
   }
 
