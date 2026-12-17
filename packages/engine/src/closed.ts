@@ -260,11 +260,25 @@ export async function createClosedRuntime(options: ClosedRuntimeOptions = {}) {
       : null;
     const stateAsyncError =
       sandbox.takeAsyncError() ?? stateResult?.asyncError ?? null;
-    const resultAsyncError = result.asyncError ?? null;
-    const settleAsyncTruncated =
-      settleResults.some((part) => part.asyncError != null) ||
-      (drainAsyncError !== null && drainAsyncError !== resultAsyncError) ||
-      (stateAsyncError !== null && stateAsyncError !== resultAsyncError);
+    const asyncErrorSignals: (ThrownDescription | null | undefined)[] = [
+      result.asyncError,
+      ...settleResults.map((part) => part.asyncError),
+      stateResult?.asyncError,
+      drainAsyncError,
+      stateAsyncError,
+    ];
+    const uniqueAsyncErrors = new Map<string, ThrownDescription>();
+
+    for (const signal of asyncErrorSignals) {
+      if (signal) {
+        uniqueAsyncErrors.set(
+          `${signal.name}\0${signal.message}\0${signal.code ?? ""}`,
+          signal
+        );
+      }
+    }
+
+    const multipleAsyncErrors = uniqueAsyncErrors.size > 1;
     const stateUnavailable = !stateResult || !stateResult.ok;
     const state = stateResult?.ok ? asDecodedRecord(stateResult.value) : null;
     const stateTruncated = Boolean(stateResult?.truncated);
@@ -301,7 +315,7 @@ export async function createClosedRuntime(options: ClosedRuntimeOptions = {}) {
             part.asyncOnlyTruncated !== true) ||
           part.timedOut
       ) ||
-      (drainAsyncError !== null && drainAsyncError !== resultAsyncError) ||
+      multipleAsyncErrors ||
       stateUnavailable ||
       Boolean(stateResult?.timedOut) ||
       stateTruncated ||
@@ -310,11 +324,9 @@ export async function createClosedRuntime(options: ClosedRuntimeOptions = {}) {
       logTruncated;
     const asyncOnlyTruncated =
       !hardTruncated &&
-      (result.asyncOnlyTruncated === true ||
-        settleResults.some((part) => part.asyncOnlyTruncated === true) ||
-        resultAsyncError !== null ||
-        settleAsyncTruncated ||
-        (stateAsyncError !== null && stateAsyncError !== resultAsyncError));
+      (uniqueAsyncErrors.size > 0 ||
+        result.asyncOnlyTruncated === true ||
+        settleResults.some((part) => part.asyncOnlyTruncated === true));
 
     return {
       fingerprint: fingerprintResult(
