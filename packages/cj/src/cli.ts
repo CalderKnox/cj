@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -9,6 +8,7 @@ import {
   lstatSync,
   openSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   statSync,
@@ -51,7 +51,6 @@ import type {
 import { HELP, parseArgs } from "./cli/options.js";
 
 export { HELP, parseArgs };
-
 interface ResolvedCliIO {
   stdout: CliOutput;
   stderr: CliOutput;
@@ -78,7 +77,7 @@ export interface VerificationResult {
 }
 
 const KNOWN_AUDIT_FIELDS: ReadonlySet<string> = new Set(
-  "schemaVersion engine tool mode status rejection inputHash outputHash inputContractHash sourceType resolvedSourceType rounds stopReason converged idempotent transforms refusals adjudication proofs contract effects limitations guarantees analysis insight runtime equivalence reduction runtimeTrace fuzz rebuild clean restoreEquivalence prepare".split(
+  "schemaVersion engine tool mode status rejection inputHash outputHash inputContractHash sourceType resolvedSourceType rounds stopReason converged idempotent transforms refusals adjudication proofs contract effects limitations guarantees analysis insight runtime equivalence reduction runtimeTrace fuzz rebuild clean restoreEquivalence prepare evidenceBinding".split(
     " "
   )
 );
@@ -108,7 +107,6 @@ function readPackageVersion() {
   if (typeof manifest.version !== "string") {
     throw new Error("package.json version must be a string");
   }
-
   return manifest.version;
 }
 
@@ -116,7 +114,11 @@ type StreamErrorListener = (error: Error | null) => void;
 type StreamWriteResult = undefined | boolean | PromiseLike<void>;
 
 interface EventStream extends CliOutput {
-  write: (chunk: string, callback?: StreamErrorListener) => StreamWriteResult;
+  write: (
+    chunk: string,
+    encodingOrCallback?: undefined | StreamErrorListener,
+    callback?: StreamErrorListener
+  ) => StreamWriteResult;
   once: (event: string, listener: StreamErrorListener) => void;
   removeListener?: (event: string, listener: StreamErrorListener) => void;
   off?: (event: string, listener: StreamErrorListener) => void;
@@ -139,7 +141,6 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
 
     return 1;
   }
-
   if ("help" in parsed) {
     return writeStdout(streams, HELP);
   }
@@ -160,12 +161,10 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
 
     return writeStdout(streams, `${version}\n`);
   }
-
   const { input, output, mode } = parsed;
 
   if (!input) {
     await writeErr(streams, "cj: Missing input file\n");
-
     return 1;
   }
 
@@ -180,7 +179,6 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
 
     return 1;
   }
-
   let code;
 
   try {
@@ -209,7 +207,6 @@ export async function runCli(argv: readonly string[], io: CliIO = {}) {
       return 1;
     }
   }
-
   switch (mode) {
     case "analyze": {
       return runAnalyzeCli(code, output, parsed, streams);
@@ -248,7 +245,6 @@ function serializeJsonText(
     jsonReplacer,
     space
   );
-
   if (typeof serialized !== "string") {
     throw new Error("value is not JSON-serializable");
   }
@@ -256,10 +252,7 @@ function serializeJsonText(
   return `${serialized}\n`;
 }
 
-function isPromiseLike(
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- arbitrary writer results are inspected at the stream boundary
-  value: unknown
-): value is PromiseLike<unknown> {
+function isPromiseLike<T>(value: T): value is T & PromiseLike<unknown> {
   return (
     value !== null &&
     (typeof value === "object" || typeof value === "function") &&
@@ -283,7 +276,6 @@ function asEventStream(output: CliOutput) {
     // from CliOutput and accepts injected chunks.
     return candidate as EventStream;
   }
-
   return null;
 }
 
@@ -324,11 +316,22 @@ async function settleStreamPromise(
   }
 }
 
-function writeWithSettlement(
-  stream: EventStream,
-  text: string,
-  withCallback: boolean
-) {
+function usesTerminalCallback(stream: EventStream) {
+  try {
+    const source = Function.prototype.toString.call(stream.write);
+    const close = source.indexOf(")");
+    const header = close === -1 ? source : source.slice(0, close);
+
+    return (
+      header.includes("...") ||
+      (stream.write.length === 0 && /\barguments\b/u.test(source))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function writeWithSettlement(stream: EventStream, text: string) {
   // oxlint-disable-next-line promise/avoid-new -- stream completion is bridged from Node events/callbacks into a promise
   return new Promise<void>((resolve, reject) => {
     let settled = false;
@@ -341,7 +344,6 @@ function writeWithSettlement(
       }
 
       settled = true;
-
       if (keepListener) {
         setImmediate(() => {
           removeErrorListener(stream, onError);
@@ -358,17 +360,27 @@ function writeWithSettlement(
     };
 
     stream.once("error", onError);
+    const callback = (error?: Error | null) =>
+      finish(error ?? null, Boolean(error));
 
     try {
-      const result = withCallback
-        ? stream.write(text, (error?: Error | null) =>
-            finish(error ?? null, Boolean(error))
-          )
-        : stream.write(text);
+      let waitForCallback = true;
+      let result: StreamWriteResult;
 
+      if (isNodeWritable(stream)) {
+        result = stream.write(text, callback);
+      } else if (stream.write.length >= 3) {
+        result = stream.write(text, undefined, callback);
+      } else if (stream.write.length === 2) {
+        result = stream.write(text, callback);
+      } else {
+        result = stream.write(text, callback, callback);
+        waitForCallback =
+          typeof result === "boolean" || usesTerminalCallback(stream);
+      }
       if (isPromiseLike(result)) {
         void settleStreamPromise(result, finish);
-      } else if (!withCallback) {
+      } else if (!waitForCallback) {
         setImmediate(() => finish());
       }
     } catch (error) {
@@ -393,12 +405,7 @@ async function writeChunk(output: CliOutput, text: string) {
 
     return;
   }
-
-  const callbackStyle = isNodeWritable(stream)
-    ? true
-    : Reflect.get(stream.write, "length") >= 2;
-
-  await writeWithSettlement(stream, text, callbackStyle);
+  await writeWithSettlement(stream, text);
 }
 
 /** 集中式 stderr 写入：任何流错误都不会逃逸出 runCli。 */
@@ -418,7 +425,6 @@ async function writeErr(io: ResolvedCliIO, message: string) {
 async function writeStdout(io: ResolvedCliIO, text: string) {
   try {
     await writeChunk(io.stdout, text);
-
     return 0;
   } catch (error) {
     await writeErr(io, `cj: cannot write stdout: ${errorMessage(error)}\n`);
@@ -445,7 +451,6 @@ async function runAnalyzeCli(
         io,
         `cj: cannot read ${options.analysis.dynamicPath}: ${errorMessage(error)}\n`
       );
-
       return 1;
     }
   }
@@ -466,7 +471,6 @@ async function runAnalyzeCli(
   }
 
   let text: string;
-
   try {
     text = serializeJsonText(report, options.format.compact ? 0 : 2);
   } catch (error) {
@@ -489,7 +493,6 @@ async function runAnalyzeCli(
 
     return 1;
   }
-
   return 0;
 }
 
@@ -513,10 +516,8 @@ async function runDeobfuscateCli(
       io,
       "cj: cannot serialize deobfuscate output: result is not a string\n"
     );
-
     return 1;
   }
-
   if (!options.output) {
     return writeStdout(io, result);
   }
@@ -552,7 +553,6 @@ function auditStatusOf(status: string) {
   ) {
     return status;
   }
-
   return null;
 }
 
@@ -587,7 +587,6 @@ function validateRejection(
       `${kind} returned a rejection without a non-empty string code`
     );
   }
-
   if (typeof message !== "string" || message.trim().length === 0) {
     return auditFailure(
       `${kind} returned a rejection without a non-empty string message`
@@ -615,13 +614,11 @@ function validateAuditResult(audit: AuditResult, kind: string) {
       `${kind} returned an audit with unknown field: ${unknown}`
     );
   }
-
   const rawRejection = Reflect.get(audit, "rejection");
   const hasRejection =
     Object.hasOwn(audit, "rejection") &&
     rawRejection !== null &&
     rawRejection !== undefined;
-
   if (status === "verified") {
     if (hasRejection) {
       return auditFailure(
@@ -633,15 +630,14 @@ function validateAuditResult(audit: AuditResult, kind: string) {
   }
 
   if (!hasRejection) {
-    if (status === "reverted") {
-      return auditFailure(`${kind} reverted without rejection evidence`);
-    }
-
-    return { ok: true as const, status, rejection: null };
+    return auditFailure(
+      status === "reverted"
+        ? `${kind} reverted without rejection evidence`
+        : `${kind} unverified without rejection evidence`
+    );
   }
 
   const rejection = validateRejection(rawRejection, kind);
-
   if (!rejection.ok) {
     return auditFailure(rejection.message);
   }
@@ -672,7 +668,6 @@ async function runVerifiedCli(
 
   if (!result || typeof result.code !== "string") {
     await writeErr(io, `cj: ${kind} returned a malformed result\n`);
-
     return 1;
   }
 
@@ -690,13 +685,11 @@ async function runVerifiedCli(
   }
 
   const validation = validateAuditResult(audit, kind);
-
   if (!validation.ok) {
     await writeErr(io, `cj: ${validation.message}\n`);
 
     return 1;
   }
-
   const { status, rejection } = validation;
   let auditText: string | null = null;
 
@@ -712,7 +705,6 @@ async function runVerifiedCli(
       return 1;
     }
   }
-
   if (status === "reverted") {
     await writeAuditIfRequested(io, auditPath, auditText);
 
@@ -736,7 +728,6 @@ async function runVerifiedCli(
         ? `cj: ${kind} refused an unverified result (--clean is always strict)\n`
         : `cj: ${kind} refused an unverified result without --no-strict\n`
     );
-
     return 1;
   }
 
@@ -756,7 +747,6 @@ async function runVerifiedCli(
 
         return 1;
       }
-
       const stdoutCode = await writeStdout(io, result.code);
 
       if (stdoutCode !== 0) {
@@ -764,12 +754,10 @@ async function runVerifiedCli(
 
         return 1;
       }
-
       const failure = publishStagedArtifact(auditStage.path, auditPath);
 
       if (failure) {
         await reportArtifactFailure(io, failure);
-
         return 1;
       }
 
@@ -789,7 +777,6 @@ async function runVerifiedCli(
 
     if (failure) {
       await reportArtifactFailure(io, failure);
-
       return 1;
     }
 
@@ -821,7 +808,6 @@ interface RollbackFailure {
 type StageResult =
   | { ok: true; path: string }
   | { ok: false; failure: ArtifactFailure };
-
 let artifactSequence = 0;
 
 function resolvedSiblingTarget(targetPath: string) {
@@ -837,7 +823,6 @@ function resolvedSiblingTarget(targetPath: string) {
     return path.join(realpathSync.native(parent), base);
   } catch (error) {
     void error;
-
     return absolute;
   }
 }
@@ -846,7 +831,6 @@ function siblingTempPath(targetPath: string, kind: string) {
   const resolved = resolvedSiblingTarget(targetPath);
   const base = path.basename(resolved).slice(0, MAX_TEMP_BASENAME);
   const suffix = `${process.pid}.${(artifactSequence++).toString(36)}.${randomBytes(8).toString("hex")}`;
-
   return path.join(path.dirname(resolved), `.${base}.${suffix}.${kind}`);
 }
 
@@ -887,7 +871,6 @@ function ensureAbsent(filePath: string, label: string) {
 
     throw statError;
   }
-
   throw new Error(`${label} destination already exists: ${filePath}`);
 }
 
@@ -928,7 +911,6 @@ function writeStageFile(
   try {
     handle = openSync(stagePath, "wx", mode ?? 0o666);
     created = true;
-
     writeFileSync(handle, contents, "utf8");
     fsyncSync(handle);
     closeSync(handle);
@@ -963,10 +945,8 @@ function backupExistingAudit(auditPath: string) {
     if (errorCode(statError) === "ENOENT") {
       return null;
     }
-
     throw statError;
   }
-
   if (stats.isDirectory()) {
     return null;
   }
@@ -981,7 +961,6 @@ function backupExistingAudit(auditPath: string) {
 
 function fsyncFile(filePath: string) {
   const handle = openSync(filePath, "r+");
-
   try {
     fsyncSync(handle);
   } finally {
@@ -1015,7 +994,6 @@ function restoreBackup(backupPath: string | null, auditPath: string) {
           void chmodError;
         }
       }
-
       fsyncFile(restoreStage);
       renameSync(restoreStage, auditPath);
       removeFileQuietly(backupPath);
@@ -1047,14 +1025,12 @@ function publishStagedArtifact(stagePath: string, targetPath: string) {
 
     return { path: targetPath, error };
   }
-
   try {
     renameSync(stagePath, targetPath);
   } catch (error) {
     const rollback = restoreBackup(backup, targetPath);
 
     removeFileQuietly(stagePath);
-
     return artifactFailure(targetPath, error, rollback);
   }
 
@@ -1071,7 +1047,6 @@ async function writeAuditIfRequested(
   if (!auditPath || auditText === null) {
     return;
   }
-
   const staged = stageArtifact(auditPath, auditText);
   const failure = staged.ok
     ? publishStagedArtifact(staged.path, auditPath)
@@ -1112,7 +1087,6 @@ function publishStagedArtifacts(
     renameSync(auditStage, auditPath);
   } catch (error) {
     const rollback = restoreBackup(backup, auditPath);
-
     removeFileQuietly(auditStage);
     removeFileQuietly(outputStage);
 
@@ -1127,7 +1101,6 @@ function publishStagedArtifacts(
     const rollback = restoreBackup(backup, auditPath);
 
     removeFileQuietly(outputStage);
-
     return artifactFailure(outputPath, error, rollback);
   }
 
@@ -1144,13 +1117,11 @@ function writeVerifiedArtifacts(
   auditContents: string
 ) {
   const auditStage = stageArtifact(auditPath, auditContents);
-
   if (!auditStage.ok) {
     return auditStage.failure;
   }
 
   const outputStage = stageArtifact(outputPath, outputContents);
-
   if (!outputStage.ok) {
     removeFileQuietly(auditStage.path);
 
@@ -1197,7 +1168,6 @@ function errorMessage(error: unknown) {
   ) {
     return error.message;
   }
-
   return String(error);
 }
 
@@ -1214,15 +1184,50 @@ interface JsonTreeState {
   nodes: number;
 }
 
-function parseEvidenceObject(filePath: string, rootMessage: string) {
-  const raw = readTextFile(filePath);
+function readBoundedEvidenceText(filePath: string) {
+  const info = statSync(filePath);
 
-  if (Buffer.byteLength(raw, "utf8") > MAX_EVIDENCE_JSON_BYTES) {
+  if (!info.isFile()) {
+    throw new Error(`${filePath} is not a regular file`);
+  }
+
+  if (info.size > MAX_EVIDENCE_JSON_BYTES) {
     throw new Error(`JSON input exceeds ${MAX_EVIDENCE_JSON_BYTES} bytes`);
   }
 
-  const parsed: unknown = JSON.parse(raw);
+  const handle = openSync(filePath, "r");
+  const buffer = Buffer.alloc(MAX_EVIDENCE_JSON_BYTES + 1);
+  let total = 0;
+  try {
+    for (;;) {
+      const read = readSync(handle, buffer, total, buffer.length - total, null);
 
+      if (read === 0) {
+        break;
+      }
+
+      total += read;
+
+      if (total > MAX_EVIDENCE_JSON_BYTES) {
+        throw new Error(`JSON input exceeds ${MAX_EVIDENCE_JSON_BYTES} bytes`);
+      }
+    }
+  } finally {
+    closeSync(handle);
+  }
+
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      buffer.subarray(0, total)
+    );
+  } catch (error) {
+    throw new Error(`${filePath} is not valid UTF-8`, { cause: error });
+  }
+}
+
+function parseEvidenceObject(filePath: string, rootMessage: string) {
+  const raw = readBoundedEvidenceText(filePath);
+  const parsed: unknown = JSON.parse(raw);
   if (!isJsonObject(parsed)) {
     throw new Error(rootMessage);
   }
@@ -1247,7 +1252,6 @@ function validateJsonTree(value: unknown, depth: number, state: JsonTreeState) {
       `JSON input exceeds maximum node count ${MAX_EVIDENCE_JSON_NODES}`
     );
   }
-
   if (value === null || typeof value !== "object") {
     return;
   }
