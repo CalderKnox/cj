@@ -23,6 +23,12 @@ import { childEntries } from "./generator.js";
  */
 export const CERTIFICATE_SCHEMA_VERSION = 1;
 
+const ASSUMPTION_SEMANTICS = "integer-arithmetic";
+const ASSUMPTION_ENVIRONMENT = "predefined-primitive-identifiers";
+const ASSUMPTION_PURITY = "no-calls-no-members-no-writes";
+const EVIDENCE_SOLVER = "z3";
+const EVIDENCE_RESULT = "unsat";
+
 const COMPARISON_OPERATORS = new Set([
   "===",
   "!==",
@@ -74,21 +80,19 @@ export const RULES: readonly RewriteRule[] = Object.freeze([
     matches: (node) =>
       node.type === "BinaryExpression" &&
       ["+", "-", "*"].includes(node.operator) &&
-      node.left.type === "NumericLiteral" &&
-      node.right.type === "NumericLiteral",
+      isSafeNumericLiteral(node.left) &&
+      isSafeNumericLiteral(node.right) &&
+      foldNumericBinary(node) !== null,
     rewrite: (node) => {
       if (node.type !== "BinaryExpression") {
         return node;
       }
 
-      const left = numericLiteralValue(node.left);
-      const right = numericLiteralValue(node.right);
-      const value =
-        node.operator === "+"
-          ? left + right
-          : node.operator === "-"
-            ? left - right
-            : left * right;
+      const value = foldNumericBinary(node);
+
+      if (value === null) {
+        throw new Error("numeric fold exceeds safe integer range");
+      }
 
       return numberNode(value);
     },
@@ -98,8 +102,8 @@ export const RULES: readonly RewriteRule[] = Object.freeze([
     matches: (node) =>
       node.type === "BinaryExpression" &&
       COMPARISON_OPERATORS.has(node.operator) &&
-      node.left.type === "NumericLiteral" &&
-      node.right.type === "NumericLiteral",
+      isSafeNumericLiteral(node.left) &&
+      isSafeNumericLiteral(node.right),
     rewrite: (node) =>
       t.booleanLiteral(
         node.type === "BinaryExpression" ? compareNumbers(node) : false
@@ -293,6 +297,30 @@ function compareNumbers(node: BinaryExpression) {
   }
 }
 
+function isSafeNumericLiteral(node: Expression | PrivateName) {
+  return node.type === "NumericLiteral" && Number.isSafeInteger(node.value);
+}
+
+function foldNumericBinary(node: BinaryExpression) {
+  const left = numericLiteralValue(node.left);
+  const right = numericLiteralValue(node.right);
+
+  if (!Number.isSafeInteger(left) || !Number.isSafeInteger(right)) {
+    return null;
+  }
+
+  const value =
+    node.operator === "+"
+      ? left + right
+      : node.operator === "-"
+        ? left - right
+        : node.operator === "*"
+          ? left * right
+          : null;
+
+  return value !== null && Number.isSafeInteger(value) ? value : null;
+}
+
 function isLiteral(node: Expression | null | undefined) {
   return node?.type === "NumericLiteral" || node?.type === "BooleanLiteral";
 }
@@ -415,20 +443,22 @@ export async function proveRewrite(
         normalized: normalizeExpression(afterAst),
       },
       assumptions: {
-        semantics: "integer-arithmetic",
+        semantics: ASSUMPTION_SEMANTICS,
         bound,
-        environment: "predefined-primitive-identifiers",
-        purity: "no-calls-no-members-no-writes",
+        environment: ASSUMPTION_ENVIRONMENT,
+        purity: ASSUMPTION_PURITY,
       },
       evidence: {
-        solver: "z3",
-        result: "unsat",
+        solver: EVIDENCE_SOLVER,
+        result: EVIDENCE_RESULT,
         sort: proof.sort,
         variables: proof.variables,
       },
     } satisfies Certificate,
   };
 }
+
+const RULE_IDS = new Set(RULES.map((rule) => rule.id));
 
 /** 独立校验证书：重解析、重规范化、重证明。 */
 export async function checkCertificate(
@@ -437,32 +467,72 @@ export async function checkCertificate(
 ) {
   if (
     !certificate ||
+    typeof certificate !== "object" ||
     certificate.schemaVersion !== CERTIFICATE_SCHEMA_VERSION
   ) {
     return { ok: false, reason: "schema-version" };
   }
 
-  let before;
-  let after;
+  if (
+    !isCertificateSide(certificate.before) ||
+    !isCertificateSide(certificate.after)
+  ) {
+    return { ok: false, reason: "invalid-certificate" };
+  }
 
-  try {
-    before = parseCoreExpression(certificate.before?.source);
-    after = parseCoreExpression(certificate.after?.source);
-  } catch (error) {
-    return { ok: false, reason: messageOf(error) || "parse-error" };
+  const assumptions = certificate.assumptions;
+
+  if (
+    !assumptions ||
+    typeof assumptions !== "object" ||
+    Array.isArray(assumptions) ||
+    assumptions.semantics !== ASSUMPTION_SEMANTICS ||
+    assumptions.environment !== ASSUMPTION_ENVIRONMENT ||
+    assumptions.purity !== ASSUMPTION_PURITY
+  ) {
+    return { ok: false, reason: "invalid-assumptions" };
+  }
+
+  const certificateBound = assumptions.bound;
+
+  if (!Number.isSafeInteger(certificateBound) || certificateBound <= 0) {
+    return { ok: false, reason: "invalid-bound" };
   }
 
   if (
-    stableStringify(normalizeExpression(before)) !==
-    stableStringify(certificate.before.normalized)
+    options.bound !== undefined &&
+    (!Number.isSafeInteger(options.bound) || options.bound <= 0)
   ) {
+    return { ok: false, reason: "invalid-bound" };
+  }
+
+  if (options.bound !== undefined && certificateBound > options.bound) {
+    return { ok: false, reason: "invalid-bound" };
+  }
+
+  let before: Expression;
+  let after: Expression;
+  let beforeKey: string;
+  let afterKey: string;
+  let claimedBeforeKey: string;
+  let claimedAfterKey: string;
+
+  try {
+    before = parseCoreExpression(certificate.before.source);
+    after = parseCoreExpression(certificate.after.source);
+    beforeKey = stableStringify(normalizeExpression(before));
+    afterKey = stableStringify(normalizeExpression(after));
+    claimedBeforeKey = stableStringify(certificate.before.normalized);
+    claimedAfterKey = stableStringify(certificate.after.normalized);
+  } catch {
+    return { ok: false, reason: "invalid-certificate" };
+  }
+
+  if (beforeKey !== claimedBeforeKey) {
     return { ok: false, reason: "before-normalized-mismatch" };
   }
 
-  if (
-    stableStringify(normalizeExpression(after)) !==
-    stableStringify(certificate.after.normalized)
-  ) {
+  if (afterKey !== claimedAfterKey) {
     return { ok: false, reason: "after-normalized-mismatch" };
   }
 
@@ -472,42 +542,142 @@ export async function checkCertificate(
     throw new Error("checkCertificate() requires a z3 context");
   }
 
-  const assumptions = certificate.assumptions;
+  const evidence = certificate.evidence;
 
   if (
-    !assumptions ||
-    typeof assumptions !== "object" ||
-    assumptions.semantics !== "integer-arithmetic"
+    !evidence ||
+    typeof evidence !== "object" ||
+    Array.isArray(evidence) ||
+    typeof evidence.solver !== "string" ||
+    typeof evidence.result !== "string" ||
+    (evidence.sort !== null &&
+      evidence.sort !== "int" &&
+      evidence.sort !== "bool") ||
+    !isStringArray(evidence.variables)
   ) {
-    return { ok: false, reason: "invalid-assumptions" };
+    return { ok: false, reason: "invalid-evidence" };
   }
 
-  const certificateBound = assumptions.bound;
+  let proof: Awaited<ReturnType<typeof proveExpressionEquivalence>>;
 
-  if (!Number.isInteger(certificateBound) || certificateBound <= 0) {
-    return { ok: false, reason: "invalid-bound" };
+  try {
+    proof = await proveExpressionEquivalence(context, before, after, {
+      bound: certificateBound,
+    });
+  } catch {
+    return { ok: false, reason: "invalid-certificate" };
   }
-
-  if (
-    options.bound !== undefined &&
-    (!Number.isInteger(options.bound) || options.bound <= 0)
-  ) {
-    return { ok: false, reason: "invalid-bound" };
-  }
-
-  const effectiveBound =
-    options.bound === undefined
-      ? certificateBound
-      : Math.max(certificateBound, options.bound);
-  const proof = await proveExpressionEquivalence(context, before, after, {
-    bound: effectiveBound,
-  });
 
   if (proof.status !== "proved") {
     return { ok: false, reason: "proof-failed", proof };
   }
 
+  if (typeof certificate.rule !== "string" || !RULE_IDS.has(certificate.rule)) {
+    return { ok: false, reason: "invalid-rule" };
+  }
+
+  if (
+    evidence.solver !== EVIDENCE_SOLVER ||
+    evidence.result !== EVIDENCE_RESULT ||
+    evidence.sort !== proof.sort ||
+    !sameVariables(evidence.variables, proof.variables)
+  ) {
+    return { ok: false, reason: "invalid-evidence" };
+  }
+
   return { ok: true, reason: null, proof };
+}
+
+function isCertificateSide(value: CertificateSide | null | undefined) {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof value.source === "string" &&
+    isNormalizedExpression(value.normalized)
+  );
+}
+
+const isNormalizedExpression: (
+  value: NormalizedExpression | null | undefined
+) => boolean = (value) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  switch (value.type) {
+    case "number":
+    case "string": {
+      return typeof value.value === "string";
+    }
+
+    case "boolean": {
+      return typeof value.value === "boolean";
+    }
+
+    case "null": {
+      return true;
+    }
+
+    case "identifier": {
+      return typeof value.name === "string";
+    }
+
+    case "unary": {
+      return (
+        typeof value.operator === "string" &&
+        isNormalizedExpression(value.argument)
+      );
+    }
+
+    case "binary": {
+      return (
+        typeof value.operator === "string" &&
+        isNormalizedExpression(value.left) &&
+        isNormalizedExpression(value.right)
+      );
+    }
+
+    case "conditional": {
+      return (
+        isNormalizedExpression(value.test) &&
+        isNormalizedExpression(value.consequent) &&
+        isNormalizedExpression(value.alternate)
+      );
+    }
+
+    case "sequence": {
+      return (
+        Array.isArray(value.expressions) &&
+        value.expressions.length > 0 &&
+        value.expressions.every((entry) => isNormalizedExpression(entry))
+      );
+    }
+
+    default: {
+      return false;
+    }
+  }
+};
+
+function isStringArray(value: readonly string[] | null | undefined) {
+  return (
+    Array.isArray(value) && value.every((entry) => typeof entry === "string")
+  );
+}
+
+function sameVariables(
+  value: readonly string[] | null | undefined,
+  expected: readonly string[]
+) {
+  if (!isStringArray(value)) {
+    return false;
+  }
+
+  return (
+    value.length === expected.length &&
+    value.every((entry, index) => entry === expected[index])
+  );
 }
 
 /**
@@ -529,13 +699,15 @@ export async function reconstructExpression(
   const bound = options.bound ?? 1_048_576;
   const maxRounds = options.maxRounds ?? 64;
 
-  if (!Number.isInteger(bound) || bound <= 0) {
-    throw new Error("reconstructExpression() bound must be a positive integer");
+  if (!Number.isSafeInteger(bound) || bound <= 0) {
+    throw new Error(
+      "reconstructExpression() bound must be a positive integer and safe integer"
+    );
   }
 
-  if (!Number.isInteger(maxRounds) || maxRounds < 0) {
+  if (!Number.isSafeInteger(maxRounds) || maxRounds < 0) {
     throw new Error(
-      "reconstructExpression() maxRounds must be a non-negative integer"
+      "reconstructExpression() maxRounds must be a non-negative integer and safe integer"
     );
   }
 
@@ -631,16 +803,4 @@ function setChild(
   } else {
     Reflect.set(parent, entry.key, replacement);
   }
-}
-
-function messageOf<T>(error: T) {
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = error.message;
-
-    if (message !== undefined && message !== null) {
-      return String(message);
-    }
-  }
-
-  return String(error);
 }
