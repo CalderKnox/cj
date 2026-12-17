@@ -378,6 +378,17 @@ function isJsonSafe(
     return false;
   }
 
+  const prototype = Object.getPrototypeOf(value);
+
+  if (
+    (Array.isArray(value) && prototype !== Array.prototype) ||
+    (!Array.isArray(value) &&
+      prototype !== Object.prototype &&
+      prototype !== null)
+  ) {
+    return false;
+  }
+
   if (seen.has(value)) {
     return false;
   }
