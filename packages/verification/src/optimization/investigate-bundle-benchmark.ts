@@ -48,6 +48,9 @@ const DEFAULT_MODULE = fileURLToPath(
 );
 const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_OLD_SPACE_MB = 4_096;
+const MAX_BENCHMARK_REPEAT = 1_000;
+const MAX_BENCHMARK_TIMEOUT_MS = 86_400_000;
+const MAX_BENCHMARK_OLD_SPACE_MB = 1_048_576;
 
 interface ChildLimits {
   timeoutMs: number;
@@ -68,9 +71,12 @@ interface ChildFailure {
 
 interface InvestigateRow {
   label: string;
-  module?: string | null;
+  file: string;
+  module: string;
   config: string;
+  sha256: string;
   bytes: number;
+  repeat: number;
   medianMs: number;
   peakRssKb: number;
   functions: number;
@@ -97,6 +103,10 @@ interface BenchmarkArgs {
 interface CfaRow {
   label: string;
   legacy: boolean;
+  file: string;
+  sha256: string;
+  bytes: number;
+  repeat: number;
   totalNodes: number;
   maxFunctionNodes: number;
   medianMs: number;
@@ -119,11 +129,18 @@ function sampleAt(samples: number[], index: number) {
   return value;
 }
 
-function sha256(file: string) {
-  return crypto
-    .createHash("sha256")
-    .update(fs.readFileSync(file))
-    .digest("hex");
+function digestBytes(bytes: Uint8Array) {
+  return crypto.createHash("sha256").update(bytes).digest("hex");
+}
+
+function readSourceFile(file: string) {
+  const raw = fs.readFileSync(file);
+
+  return {
+    code: raw.toString("utf8"),
+    sha256: digestBytes(raw),
+    bytes: raw.length,
+  };
 }
 
 function summarize(samples: number[]) {
@@ -175,7 +192,8 @@ function measureInvestigate(
   investigate: Investigate,
   modulePath: string
 ) {
-  const code = fs.readFileSync(file, "utf8");
+  const source = readSourceFile(file);
+  const code = source.code;
   const options = resolveConfig(configName);
   const samples: number[] = [];
   let last: InvestigationResult | null = null;
@@ -196,8 +214,8 @@ function measureInvestigate(
     module: modulePath,
     config: configName,
     file,
-    sha256: sha256(file),
-    bytes: Buffer.byteLength(code),
+    sha256: source.sha256,
+    bytes: source.bytes,
     repeat,
     durations: samples.map(round),
     ...summarize(samples),
@@ -219,7 +237,8 @@ function measureInvestigate(
  * 子进程：测量同一 bundle 的 CFA 阶段。
  */
 async function measureCfa(file: string, legacy: boolean, repeat: number) {
-  const code = fs.readFileSync(file, "utf8");
+  const source = readSourceFile(file);
+  const code = source.code;
   const fixture = buildFixture(code, { sourceType: "script" });
   const callgraph = buildCallGraph(fixture);
   const analyze: AnalyzeControlFlow = await loadAnalyzer(legacy);
@@ -242,8 +261,8 @@ async function measureCfa(file: string, legacy: boolean, repeat: number) {
     mode: "cfa",
     legacy,
     file,
-    sha256: sha256(file),
-    bytes: Buffer.byteLength(code),
+    sha256: source.sha256,
+    bytes: source.bytes,
     repeat,
     durations: samples.map(round),
     ...summarize(samples),
@@ -279,15 +298,23 @@ function readValue(argv: readonly string[], index: number, option: string) {
   return value;
 }
 
-function positiveInteger(value: string | undefined, option: string) {
+function positiveInteger(
+  value: string | undefined,
+  option: string,
+  maximum: number
+) {
   if (value === undefined || value.trim().length === 0) {
     throw new Error(`${option} requires a positive integer`);
   }
 
   const number = Number(value);
 
-  if (!Number.isInteger(number) || number <= 0) {
+  if (!Number.isSafeInteger(number) || number <= 0) {
     throw new Error(`${option} requires a positive integer`);
+  }
+
+  if (number > maximum) {
+    throw new Error(`${option} requires a positive integer <= ${maximum}`);
   }
 
   return number;
@@ -346,17 +373,25 @@ export function parseArgs(argv: readonly string[]) {
       }
 
       case "--repeat": {
-        repeat = positiveInteger(argv[++index], argument);
+        repeat = positiveInteger(argv[++index], argument, MAX_BENCHMARK_REPEAT);
         break;
       }
 
       case "--timeout-ms": {
-        timeoutMs = positiveInteger(argv[++index], argument);
+        timeoutMs = positiveInteger(
+          argv[++index],
+          argument,
+          MAX_BENCHMARK_TIMEOUT_MS
+        );
         break;
       }
 
       case "--max-old-space-mb": {
-        maxOldSpaceMb = positiveInteger(argv[++index], argument);
+        maxOldSpaceMb = positiveInteger(
+          argv[++index],
+          argument,
+          MAX_BENCHMARK_OLD_SPACE_MB
+        );
         break;
       }
 
@@ -438,6 +473,22 @@ function stringArrayField(object: object, key: string) {
   );
 }
 
+// oxlint-disable-next-line anti-slop/no-object-parameters -- Reflect reads fields from JSON-parsed payloads
+function hexDigestField(object: object, key: string) {
+  const value = Reflect.get(object, key);
+
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+// oxlint-disable-next-line anti-slop/no-object-parameters -- Reflect reads fields from JSON-parsed payloads
+function integerField(object: object, key: string, minimum: number) {
+  const value = Reflect.get(object, key);
+
+  return (
+    typeof value === "number" && Number.isSafeInteger(value) && value >= minimum
+  );
+}
+
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validates JSON.parse output
 function isInvestigateRow(value: unknown): value is InvestigateRow {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -446,8 +497,12 @@ function isInvestigateRow(value: unknown): value is InvestigateRow {
 
   return (
     Reflect.get(value, "mode") === "investigate" &&
+    typeof Reflect.get(value, "file") === "string" &&
+    typeof Reflect.get(value, "module") === "string" &&
     typeof Reflect.get(value, "config") === "string" &&
-    numberField(value, "bytes") &&
+    hexDigestField(value, "sha256") &&
+    integerField(value, "bytes", 0) &&
+    integerField(value, "repeat", 1) &&
     numberField(value, "medianMs") &&
     numberField(value, "peakRssKb") &&
     numberField(value, "functions") &&
@@ -465,6 +520,10 @@ function isCfaRow(value: unknown): value is CfaRow {
   return (
     Reflect.get(value, "mode") === "cfa" &&
     booleanField(value, "legacy") &&
+    typeof Reflect.get(value, "file") === "string" &&
+    hexDigestField(value, "sha256") &&
+    integerField(value, "bytes", 0) &&
+    integerField(value, "repeat", 1) &&
     numberField(value, "totalNodes") &&
     numberField(value, "maxFunctionNodes") &&
     numberField(value, "medianMs") &&
@@ -473,22 +532,94 @@ function isCfaRow(value: unknown): value is CfaRow {
   );
 }
 
-function parseInvestigateOutput(stdout: string) {
+/** Expected identity fields bound to an investigate child row. */
+export interface InvestigateExpectation {
+  file: string;
+  module: string;
+  config: string;
+  sha256: string;
+  bytes: number;
+  repeat: number;
+}
+
+/** Expected identity fields bound to a CFA child row. */
+export interface CfaExpectation {
+  file: string;
+  sha256: string;
+  bytes: number;
+  repeat: number;
+  legacy: boolean;
+}
+
+// oxlint-disable-next-line anti-slop/no-object-parameters -- identity binding compares named request fields
+function assertInvestigateIdentity(
+  row: InvestigateRow,
+  expected: InvestigateExpectation
+) {
+  const mismatches: string[] = [];
+
+  if (row.file !== expected.file) mismatches.push("file");
+  if (row.module !== expected.module) mismatches.push("module");
+  if (row.config !== expected.config) mismatches.push("config");
+  if (row.sha256 !== expected.sha256) mismatches.push("sha256");
+  if (row.bytes !== expected.bytes) mismatches.push("bytes");
+  if (row.repeat !== expected.repeat) mismatches.push("repeat");
+
+  if (mismatches.length > 0) {
+    throw new Error(
+      `child investigate row identity mismatch: ${mismatches.join(", ")}`
+    );
+  }
+}
+
+// oxlint-disable-next-line anti-slop/no-object-parameters -- identity binding compares named request fields
+function assertCfaIdentity(row: CfaRow, expected: CfaExpectation) {
+  const mismatches: string[] = [];
+
+  if (row.file !== expected.file) mismatches.push("file");
+  if (row.legacy !== expected.legacy) mismatches.push("legacy");
+  if (row.sha256 !== expected.sha256) mismatches.push("sha256");
+  if (row.bytes !== expected.bytes) mismatches.push("bytes");
+  if (row.repeat !== expected.repeat) mismatches.push("repeat");
+
+  if (mismatches.length > 0) {
+    throw new Error(
+      `child CFA row identity mismatch: ${mismatches.join(", ")}`
+    );
+  }
+}
+
+/**
+ * Parse an investigate child row and bind it to the request identity.
+ */
+// oxlint-disable-next-line anti-slop/no-object-parameters -- expected identity is a named request contract
+export function parseInvestigateOutput(
+  stdout: string,
+  expected: InvestigateExpectation
+) {
   const parsed: unknown = JSON.parse(stdout.trim());
 
   if (!isInvestigateRow(parsed)) {
     throw new Error("child returned an invalid investigate row");
   }
 
+  assertInvestigateIdentity(parsed, expected);
+
   return parsed;
 }
 
-function parseCfaOutput(stdout: string) {
+/**
+ * Parse a CFA child row and bind it to the request identity.
+ */
+// oxlint-disable-next-line anti-slop/no-object-parameters -- expected identity is a named request contract
+export function parseCfaOutput(stdout: string, expected: CfaExpectation) {
   const parsed: unknown = JSON.parse(stdout.trim());
 
   if (!isCfaRow(parsed)) {
     throw new Error("child returned an invalid CFA row");
   }
+
+  assertCfaIdentity(parsed, expected);
 
   return parsed;
 }
@@ -629,6 +760,14 @@ function requireFile(file: string) {
   }
 }
 
+function isDegradedRow(row: InvestigateRow | CfaRow | ChildFailure) {
+  if (row.failed === true) {
+    return true;
+  }
+
+  return !row.complete;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const {
@@ -667,6 +806,7 @@ async function main() {
     return;
   }
 
+  const source = readSourceFile(file);
   const groups = [{ label: "current", module: modulePath }];
 
   if (baselineModule) {
@@ -681,7 +821,15 @@ async function main() {
       const row = runChild(
         childArgs(file, "investigate", name, repeat, false, group.module),
         limits,
-        parseInvestigateOutput
+        (stdout) =>
+          parseInvestigateOutput(stdout, {
+            file,
+            module: group.module,
+            config: name,
+            sha256: source.sha256,
+            bytes: source.bytes,
+            repeat,
+          })
       );
 
       row.label = group.label;
@@ -691,26 +839,29 @@ async function main() {
   }
 
   if (withCfa) {
-    const currentRow = runChild(
-      childArgs(file, "cfa", "default", repeat, false, null),
-      limits,
-      parseCfaOutput
-    );
-    const legacyRow = runChild(
-      childArgs(file, "cfa", "default", repeat, true, null),
-      limits,
-      parseCfaOutput
-    );
+    for (const legacyValue of [false, true]) {
+      const row = runChild(
+        childArgs(file, "cfa", "default", repeat, legacyValue, null),
+        limits,
+        (stdout) =>
+          parseCfaOutput(stdout, {
+            file,
+            sha256: source.sha256,
+            bytes: source.bytes,
+            repeat,
+            legacy: legacyValue,
+          })
+      );
 
-    currentRow.label = "current";
-    legacyRow.label = "legacy";
-    cfaRows.push(currentRow, legacyRow);
+      row.label = legacyValue ? "legacy" : "current";
+      cfaRows.push(row);
+    }
   }
 
   const result = {
     file,
-    sha256: sha256(file),
-    bytes: fs.statSync(file).size,
+    sha256: source.sha256,
+    bytes: source.bytes,
     repeat,
     environment: {
       node: process.version,
@@ -722,10 +873,7 @@ async function main() {
     cfa: cfaRows,
   };
 
-  if (
-    investigateRows.some((row) => row.failed === true) ||
-    cfaRows.some((row) => row.failed === true)
-  ) {
+  if (investigateRows.some(isDegradedRow) || cfaRows.some(isDegradedRow)) {
     process.exitCode = 1;
   }
 

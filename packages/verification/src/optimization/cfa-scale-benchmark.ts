@@ -33,6 +33,8 @@ const DEFAULT_SIZES = [1000, 10000, 50000, 100000];
 const DEFAULT_REPEAT = 3;
 const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_OLD_SPACE_MB = 4_096;
+const MAX_BENCHMARK_NODES = 1_000_000;
+const MAX_BENCHMARK_REPEAT = 1_000;
 
 interface DiamondNode {
   id: number;
@@ -254,6 +256,10 @@ function measure(
     throw new Error("repeat must be a positive integer");
   }
 
+  if (last.functions.length === 0) {
+    throw new Error("analyzer returned no CFA functions");
+  }
+
   return {
     legacy,
     requestedNodes: nodes,
@@ -299,31 +305,40 @@ function sampleAt(samples: number[], index: number) {
   return value;
 }
 
-function positiveInteger(raw: string | undefined, option: string) {
+function positiveInteger(
+  raw: string | undefined,
+  option: string,
+  maximum: number
+) {
   if (raw === undefined || raw.trim().length === 0) {
     throw new Error(`${option} requires a positive integer`);
   }
 
   const value = Number(raw);
 
-  if (!Number.isInteger(value) || value <= 0) {
+  if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`${option} requires a positive integer`);
+  }
+
+  if (value > maximum) {
+    throw new Error(`${option} requires a positive integer <= ${maximum}`);
   }
 
   return value;
 }
 
-/** 解析 `--sizes`；每个 token 必须是正整数，非法输入直接失败。 */
-export function parseSizes(argv: readonly string[]) {
-  const index = argv.indexOf("--sizes");
-
-  if (index === -1) {
-    return DEFAULT_SIZES;
-  }
-
-  const raw = argv[index + 1];
+function readToken(argv: readonly string[], index: number, option: string) {
+  const raw = argv[index];
 
   if (raw === undefined || raw.trim().length === 0) {
+    throw new Error(`${option} requires a positive integer`);
+  }
+
+  return raw;
+}
+
+function parseSizeList(raw: string) {
+  if (raw.trim().length === 0) {
     throw new Error(
       "--sizes requires a comma-separated list of positive integers"
     );
@@ -331,29 +346,83 @@ export function parseSizes(argv: readonly string[]) {
 
   return raw
     .split(",")
-    .map((token) => positiveInteger(token.trim(), "--sizes"));
+    .map((token) =>
+      positiveInteger(token.trim(), "--sizes", MAX_BENCHMARK_NODES)
+    );
+}
+
+function parseCliOptions(argv: readonly string[]) {
+  let legacy = false;
+  let sizes: number[] | null = null;
+  let repeat: number | null = null;
+  let childSize: number | null = null;
+
+  for (let index = 0; index < argv.length; index++) {
+    const argument = argv[index];
+
+    switch (argument) {
+      case "--legacy": {
+        legacy = true;
+        break;
+      }
+
+      case "--sizes": {
+        if (sizes !== null) {
+          throw new Error("--sizes may only be specified once");
+        }
+
+        sizes = parseSizeList(readToken(argv, ++index, argument));
+        break;
+      }
+
+      case "--repeat": {
+        if (repeat !== null) {
+          throw new Error("--repeat may only be specified once");
+        }
+
+        repeat = positiveInteger(
+          readToken(argv, ++index, argument),
+          argument,
+          MAX_BENCHMARK_REPEAT
+        );
+        break;
+      }
+
+      case "--child": {
+        if (childSize !== null) {
+          throw new Error("--child may only be specified once");
+        }
+
+        childSize = positiveInteger(
+          readToken(argv, ++index, argument),
+          argument,
+          MAX_BENCHMARK_NODES
+        );
+        break;
+      }
+
+      default: {
+        throw new Error(`unknown argument: ${String(argument)}`);
+      }
+    }
+  }
+
+  return { legacy, sizes, repeat, childSize };
+}
+
+/** 解析 `--sizes`；每个 token 必须是正整数，非法输入直接失败。 */
+export function parseSizes(argv: readonly string[]) {
+  return parseCliOptions(argv).sizes ?? DEFAULT_SIZES;
 }
 
 /** 解析 `--repeat`；缺省返回默认值，非法值直接失败。 */
 export function parseRepeat(argv: readonly string[]) {
-  const index = argv.indexOf("--repeat");
-
-  if (index === -1) {
-    return DEFAULT_REPEAT;
-  }
-
-  return positiveInteger(argv[index + 1], "--repeat");
+  return parseCliOptions(argv).repeat ?? DEFAULT_REPEAT;
 }
 
 /** 解析 `--child <size>`；未处于子进程模式时返回 null。 */
 export function parseChildSize(argv: readonly string[]) {
-  const index = argv.indexOf("--child");
-
-  if (index === -1) {
-    return null;
-  }
-
-  return positiveInteger(argv[index + 1], "--child");
+  return parseCliOptions(argv).childSize;
 }
 
 // oxlint-disable-next-line anti-slop/no-object-parameters -- Reflect reads fields from JSON-parsed payloads
@@ -445,11 +514,15 @@ export async function loadAnalyzer(legacy: boolean) {
     execFileSync("git", ["show", "HEAD:packages/analysis/src/cfa.ts"], {
       encoding: "utf8",
     });
-  const file = path.join(os.tmpdir(), `cj-legacy-cfa-${process.pid}.mjs`);
-
-  fs.writeFileSync(file, source, "utf8");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cj-legacy-cfa-"));
+  const file = path.join(directory, "cfa.mjs");
 
   try {
+    fs.writeFileSync(file, source, {
+      encoding: "utf8",
+      flag: "wx",
+      mode: 0o600,
+    });
     const module: { analyzeControlFlow?: AnalyzeControlFlow } = await import(
       pathToFileURL(file).href
     );
@@ -460,7 +533,7 @@ export async function loadAnalyzer(legacy: boolean) {
 
     return module.analyzeControlFlow;
   } finally {
-    fs.rmSync(file, { force: true });
+    fs.rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -476,12 +549,21 @@ function format(row: Measurement) {
   ].join("  ");
 }
 
+function isDegraded(row: Row) {
+  if (row.failed === true) {
+    return true;
+  }
+
+  return !row.completed || !row.converged;
+}
+
 async function main() {
-  const argv = process.argv;
-  const legacy = argv.includes("--legacy");
-  const childSize = parseChildSize(argv);
-  const sizes = childSize === null ? parseSizes(argv) : [];
-  const repeat = parseRepeat(argv);
+  const argv = process.argv.slice(2);
+  const options = parseCliOptions(argv);
+  const legacy = options.legacy;
+  const childSize = options.childSize;
+  const sizes = childSize === null ? (options.sizes ?? DEFAULT_SIZES) : [];
+  const repeat = options.repeat ?? DEFAULT_REPEAT;
   const analyzer = await loadAnalyzer(legacy);
 
   if (childSize !== null) {
@@ -565,7 +647,7 @@ async function main() {
     rows.push(parsed);
   }
 
-  if (rows.some((row) => row.failed === true)) {
+  if (rows.some(isDegraded)) {
     process.exitCode = 1;
   }
 
