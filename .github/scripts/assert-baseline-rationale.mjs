@@ -19,6 +19,7 @@
 import fs from "node:fs";
 
 const GUARDED = [
+  /^packages\/verification\/src\/analysis\/loc-budget\.test\.ts$/u,
   /^packages\/verification\/src\/vv\/baselines\//u,
   /^packages\/verification\/src\/vv\/config\.json$/u,
   /^packages\/verification\/src\/vv\/config\.ts$/u,

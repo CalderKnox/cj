@@ -70,6 +70,31 @@ describe("assert-baseline-rationale", () => {
     expect(result.status, result.stderr).toBe(0);
   });
 
+  it("guards the analysis LOC budget baseline", () => {
+    const result = assertRationale(
+      "packages/verification/src/analysis/loc-budget.test.ts\n",
+      "## Summary\n\nRoutine refactor.\n"
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/loc-budget\.test\.ts/u);
+  });
+
+  it("accepts a rationale for the analysis LOC budget baseline", () => {
+    const result = assertRationale(
+      "packages/verification/src/analysis/loc-budget.test.ts\n",
+      [
+        "## Summary",
+        "",
+        "### Baseline change: analysis LOC budget",
+        "",
+        "The analysis LOC budget moved because the new guard adds explicit rejection paths; no analysis logic was relaxed.",
+      ].join("\n")
+    );
+
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it("does not count template comments or unchecked checkboxes", () => {
     const result = assertRationale(
       baseline,
