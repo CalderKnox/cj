@@ -408,7 +408,7 @@ node packages/verification/dist/vv/cli.js detect --update-baseline
 { "detect": { "baseline": { "failOnDrift": true } } }
 ```
 
-CI 的 `.github/scripts/assert-baseline-rationale.mjs` 在 PR 改动基线或阈值文件时要求描述中包含基线 / 阈值说明小节；受保护路径包括 `packages/verification/src/vv/baselines/`、`packages/verification/src/vv/config.json` 与 `packages/verification/src/vv/config.ts`（`DEFAULT_CONFIG` 阈值）。
+CI 的 `.github/scripts/assert-baseline-rationale.mjs` 在 PR 改动基线或阈值文件时要求描述中包含基线 / 阈值说明小节；受保护路径包括 `packages/verification/src/vv/baselines/`、`packages/verification/src/vv/config.json`、`packages/verification/src/vv/config.ts`（`DEFAULT_CONFIG` 阈值）以及分析 LOC 基线 `packages/verification/src/analysis/loc-budget.test.ts`。
 
 ## 9. CI 集成
 
@@ -419,7 +419,7 @@ node packages/verification/dist/vv/cli.js all --json > vv-summary.json
 
 退出码直接作为 CI 门禁。证据目录默认位于 `.vv/reports/<run-id>/`，可作为构建产物上传；`summary.md` 适合直接贴到 PR / 发布记录。
 
-逐阶段 CI 门禁由 `.github/scripts/assert-stage.mjs` 执行：脚本读取 `run-manifest.json` 与 `packages/verification/src/vv/stage-order.json`，独立重算 genesis 以及目标阶段之前每份上游产物的 payload / chain 哈希，并校验 `evidence` 元数据（schemaVersion / stage / artifact / 哈希格式）与 `meta.configHash` / `meta.corpusHash` 绑定；manifest 缺失、上游产物缺失、证据畸形、哈希或绑定不匹配都会失败。
+逐阶段 CI 门禁由 `.github/scripts/assert-stage.mjs` 执行：脚本读取 `run-manifest.json` 与 `packages/verification/src/vv/stage-order.json`，独立重算 genesis 以及目标阶段之前每份上游产物的 payload / chain 哈希，并校验 `evidence` 元数据（schemaVersion / stage / artifact / 哈希格式）与 `meta.configHash` / `meta.corpusHash`（必须为 64 位小写十六进制 SHA-256）绑定；哈希使用键排序后的规范 JSON，manifest 缺失、上游产物缺失、证据畸形、哈希类型错误、哈希或绑定不匹配都会失败。
 
 如果只需要快速反馈：
 

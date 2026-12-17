@@ -145,8 +145,8 @@ jobs:
       - name: Assert ${{ matrix.stage }} stage
         run: node .trusted/.github/scripts/assert-stage.mjs ${{ matrix.stage }}
 
-  # 基线与阈值只能因有意的变化而移动。改动 baselines、config.json 或 config.ts 的 PR
-  # 必须在描述里写明原因；脚本从 base 提交读取，PR 不能改写它来自证通过。
+  # 基线与阈值只能因有意的变化而移动。改动 baselines、config.json、config.ts
+  # 或 analysis/loc-budget.test.ts 的 PR 必须在描述里写明原因；脚本从 base 提交读取，PR 不能改写它来自证通过。
   baseline-rationale:
     name: Baseline / threshold rationale
     if: ${{ github.event_name == 'pull_request' }}
