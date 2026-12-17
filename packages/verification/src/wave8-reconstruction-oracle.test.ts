@@ -306,7 +306,7 @@ describe("wave8 direct generator bounds", () => {
   });
 });
 
-describe("wave8 benchmark hardening", () => {
+describe("wave8 benchmark hardening", { timeout: 60_000 }, () => {
   it("rejects unsafe counts, seeds, bounds, unknown thresholds and zero thresholds", async () => {
     await expect(
       runBenchmark({

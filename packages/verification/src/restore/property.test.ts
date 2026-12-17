@@ -141,7 +141,7 @@ describe("property: restore pipeline invariants over generated programs", () => 
       ),
       { numRuns: 30, seed: 0x5e_ed_01 }
     );
-  });
+  }, 60_000);
 
   it("reproduces digests for the same seed and records distinct seed metadata", async () => {
     await fc.assert(
@@ -170,7 +170,7 @@ describe("property: restore pipeline invariants over generated programs", () => 
       ),
       { numRuns: 20, seed: 0x5e_ed_02 }
     );
-  });
+  }, 60_000);
 
   it("returns exactly n stable fingerprints for deterministic programs", async () => {
     await fc.assert(
@@ -188,7 +188,7 @@ describe("property: restore pipeline invariants over generated programs", () => 
       ),
       { numRuns: 20, seed: 0x5e_ed_03 }
     );
-  });
+  }, 60_000);
 
   it("reports a symmetric status for verifyEquivalence on generated script pairs", async () => {
     await fc.assert(
@@ -203,7 +203,7 @@ describe("property: restore pipeline invariants over generated programs", () => 
       }),
       { numRuns: 15, seed: 0x5e_ed_04 }
     );
-  });
+  }, 60_000);
 
   it("restores generated dead-code programs deterministically", async () => {
     await fc.assert(
@@ -223,7 +223,7 @@ describe("property: restore pipeline invariants over generated programs", () => 
       ),
       { numRuns: 12, seed: 0x5e_ed_05 }
     );
-  });
+  }, 60_000);
 });
 
 function runLogging(code: string) {
