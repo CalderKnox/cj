@@ -71,6 +71,7 @@ type ClosedSeal = JsonObject & {
 export interface ClosedMeasurement {
   fingerprint: string;
   truncated: boolean;
+  asyncOnlyTruncated?: boolean;
   result: EngineEvaluation;
   state: DecodedValue | null;
 }
@@ -94,14 +95,41 @@ export interface ClosedRuntime {
 
 const REQUIRED_CLOSED_SHIMS = Object.freeze(["core", "timers", "performance"]);
 
-async function rejectClosedRuntime(sandbox: EngineSandbox, message: string) {
-  try {
-    await sandbox.dispose();
-  } catch (error) {
-    void error;
-  }
+function verifyClosedClock(
+  sandbox: EngineSandbox,
+  expectedNow: number,
+  expectedPerformance: number
+) {
+  const probes = [
+    { source: "typeof Date", expected: "function" },
+    { source: "typeof Date.now", expected: "function" },
+    { source: "Date.now()", expected: expectedNow },
+    { source: "new Date().getTime()", expected: expectedNow },
+    { source: "typeof performance", expected: "object" },
+    { source: "typeof performance.now", expected: "function" },
+    { source: "performance.now()", expected: expectedPerformance },
+  ];
 
-  throw new Error(message);
+  for (const probe of probes) {
+    if (probe.source.length > sandbox.limits.maxSourceLength) {
+      throw new Error(
+        "closed runtime requires maxSourceLength large enough to verify the virtual clock"
+      );
+    }
+
+    const result = sandbox.evaluate(probe.source);
+
+    if (
+      !result.ok ||
+      result.timedOut ||
+      result.truncated ||
+      !Object.is(result.value, probe.expected)
+    ) {
+      throw new Error(
+        "closed runtime requires deterministic virtual clock and performance"
+      );
+    }
+  }
 }
 
 /** 封闭运行时默认值；seed 同时驱动 Math.random 与 crypto 熵流。 */
@@ -119,83 +147,69 @@ export async function createClosedRuntime(options: ClosedRuntimeOptions = {}) {
   // SAFETY: createSandbox() owns this structural contract and engine tests
   // validate every method consumed below.
   const sandbox = (await createSandbox(seal)) as EngineSandbox;
-
-  if (sandbox.config.random?.deterministic !== true) {
-    await rejectClosedRuntime(
-      sandbox,
-      "closed runtime requires deterministic Math.random"
-    );
-  }
-
-  if (sandbox.config.clock?.mode !== "virtual") {
-    await rejectClosedRuntime(
-      sandbox,
-      "closed runtime requires clock.mode = 'virtual'"
-    );
-  }
-
-  if (sandbox.limits.settleMicrotasks === 0) {
-    await rejectClosedRuntime(
-      sandbox,
-      "closed runtime requires settleMicrotasks > 0"
-    );
-  }
-
-  const missingShims = REQUIRED_CLOSED_SHIMS.filter(
-    (name) => !sandbox.shims.includes(name)
-  );
-
-  if (missingShims.length > 0) {
-    await rejectClosedRuntime(
-      sandbox,
-      `closed runtime requires shims: ${missingShims.join(", ")}`
-    );
-  }
-
-  const clockConfig = sandbox.config.clock;
-  const expectedNow =
-    typeof clockConfig?.startEpochMs === "number"
-      ? clockConfig.startEpochMs
-      : sandbox.now();
-  const expectedPerformance =
-    typeof clockConfig?.startEpochMs === "number" &&
-    typeof clockConfig?.performanceOriginMs === "number"
-      ? clockConfig.startEpochMs - clockConfig.performanceOriginMs
-      : 0;
-  const clockProbeSource = `(function () {
-    try {
-      if (typeof Date !== "function" || typeof Date.now !== "function") return false;
-      var now = Date.now();
-      if (now !== ${JSON.stringify(expectedNow)}) return false;
-      if (new Date().getTime() !== ${JSON.stringify(expectedNow)}) return false;
-      if (typeof performance !== "object" || typeof performance.now !== "function") return false;
-      return performance.now() === ${JSON.stringify(expectedPerformance)};
-    } catch (error) {
-      return false;
-    }
-  })()`;
-
-  if (clockProbeSource.length <= sandbox.limits.maxSourceLength) {
-    const clockProbe = sandbox.evaluate(clockProbeSource);
-
-    if (!clockProbe.ok || clockProbe.value !== true) {
-      await rejectClosedRuntime(
-        sandbox,
-        "closed runtime requires deterministic virtual clock and performance"
-      );
-    }
-  }
-
-  const baselineProbe = sandbox.evaluate("Object.keys(globalThis)");
-  const canSnapshot = baselineProbe.ok;
   let snapshotHandle: EngineHandle | null = null;
 
-  if (canSnapshot) {
-    const installer = sandbox.evaluate(buildSnapshotInstaller());
-
-    if (installer.ok) {
-      snapshotHandle = sandbox.captureGlobal("__cj_snapshot");
+  try {
+    if (sandbox.config.random?.deterministic !== true) {
+      throw new Error("closed runtime requires deterministic Math.random");
     }
+
+    if (sandbox.config.clock?.mode !== "virtual") {
+      throw new Error("closed runtime requires clock.mode = 'virtual'");
+    }
+
+    if (sandbox.limits.settleMicrotasks <= 0) {
+      throw new Error("closed runtime requires settleMicrotasks > 0");
+    }
+
+    const missingShims = REQUIRED_CLOSED_SHIMS.filter(
+      (name) => !sandbox.shims.includes(name)
+    );
+
+    if (missingShims.length > 0) {
+      throw new Error(
+        `closed runtime requires shims: ${missingShims.join(", ")}`
+      );
+    }
+
+    const clockConfig = sandbox.config.clock;
+    const expectedNow =
+      typeof clockConfig?.startEpochMs === "number"
+        ? clockConfig.startEpochMs
+        : sandbox.now();
+    const expectedPerformance =
+      typeof clockConfig?.startEpochMs === "number" &&
+      typeof clockConfig?.performanceOriginMs === "number"
+        ? clockConfig.startEpochMs - clockConfig.performanceOriginMs
+        : 0;
+
+    verifyClosedClock(sandbox, expectedNow, expectedPerformance);
+
+    const baselineProbe = sandbox.evaluate("Object.keys(globalThis)");
+
+    if (!baselineProbe.ok || baselineProbe.timedOut) {
+      throw new Error(
+        "closed runtime requires a readable global baseline probe"
+      );
+    }
+
+    const canSnapshot = !baselineProbe.truncated;
+
+    if (canSnapshot) {
+      const installer = sandbox.evaluate(buildSnapshotInstaller());
+
+      if (installer.ok && !installer.truncated && !installer.timedOut) {
+        snapshotHandle = sandbox.captureGlobal("__cj_snapshot");
+      }
+    }
+  } catch (error) {
+    try {
+      await sandbox.dispose();
+    } catch (disposeError) {
+      void disposeError;
+    }
+
+    throw error;
   }
 
   /** 执行一次并返回指纹与观测截断状态。 */
@@ -241,13 +255,16 @@ export async function createClosedRuntime(options: ClosedRuntimeOptions = {}) {
     }
 
     const settleResult = settleResults.at(-1) ?? null;
-    const settleTruncated = settleResults.some(
-      (part) => part.truncated || part.timedOut
-    );
     const stateResult = snapshotHandle
       ? sandbox.invokeCaptured(snapshotHandle)
       : null;
-    const stateAsyncError = sandbox.takeAsyncError() ?? stateResult?.asyncError;
+    const stateAsyncError =
+      sandbox.takeAsyncError() ?? stateResult?.asyncError ?? null;
+    const resultAsyncError = result.asyncError ?? null;
+    const settleAsyncTruncated =
+      settleResults.some((part) => part.asyncError != null) ||
+      (drainAsyncError !== null && drainAsyncError !== resultAsyncError) ||
+      (stateAsyncError !== null && stateAsyncError !== resultAsyncError);
     const stateUnavailable = !stateResult || !stateResult.ok;
     const state = stateResult?.ok ? asDecodedRecord(stateResult.value) : null;
     const stateTruncated = Boolean(stateResult?.truncated);
@@ -275,22 +292,38 @@ export async function createClosedRuntime(options: ClosedRuntimeOptions = {}) {
     const logTruncated =
       droppedLogs > 0 || logs.some((entry) => String(entry.text).endsWith("…"));
 
+    const hardTruncated =
+      (Boolean(result.truncated) && result.asyncOnlyTruncated !== true) ||
+      Boolean(result.timedOut) ||
+      settleResults.some(
+        (part) =>
+          ((part.truncated || part.timedOut) &&
+            part.asyncOnlyTruncated !== true) ||
+          part.timedOut
+      ) ||
+      (drainAsyncError !== null && drainAsyncError !== resultAsyncError) ||
+      stateUnavailable ||
+      Boolean(stateResult?.timedOut) ||
+      stateTruncated ||
+      drainTruncated ||
+      timerUnsettled ||
+      logTruncated;
+    const asyncOnlyTruncated =
+      !hardTruncated &&
+      (result.asyncOnlyTruncated === true ||
+        settleResults.some((part) => part.asyncOnlyTruncated === true) ||
+        resultAsyncError !== null ||
+        settleAsyncTruncated ||
+        (stateAsyncError !== null && stateAsyncError !== resultAsyncError));
+
     return {
       fingerprint: fingerprintResult(
         { ...result, logs, droppedLogs, asyncError },
         state
       ),
       truncated:
-        Boolean(result.truncated) ||
-        Boolean(result.timedOut) ||
-        settleTruncated ||
-        stateUnavailable ||
-        Boolean(stateResult?.timedOut) ||
-        stateTruncated ||
-        drainTruncated ||
-        timerUnsettled ||
-        isInterruptedError(asyncError) ||
-        logTruncated,
+        hardTruncated || asyncOnlyTruncated || isInterruptedError(asyncError),
+      asyncOnlyTruncated: asyncOnlyTruncated && !isInterruptedError(asyncError),
       result: { ...result, logs, droppedLogs, asyncError },
       state,
     } satisfies ClosedMeasurement;

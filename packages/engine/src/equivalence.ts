@@ -24,6 +24,7 @@ export interface ReplayResult {
   fingerprints: string[];
   stable: boolean;
   truncated: boolean;
+  asyncOnlyTruncated: boolean;
   digest: string;
   runtime: RuntimeMetadata;
 }
@@ -80,6 +81,8 @@ export async function replayProgram(code: string, options: ReplayOptions = {}) {
   const fingerprints: string[] = [];
   let runtimeMeta: RuntimeMetadata | null = null;
   let truncated = false;
+  let asyncOnly = true;
+  let sawTruncated = false;
 
   for (let index = 0; index < replays; index++) {
     const runtime = await createClosedRuntime(options);
@@ -92,6 +95,10 @@ export async function replayProgram(code: string, options: ReplayOptions = {}) {
       );
       fingerprints.push(measured.fingerprint);
       truncated = truncated || measured.truncated;
+      sawTruncated = sawTruncated || measured.truncated;
+      asyncOnly =
+        asyncOnly &&
+        (!measured.truncated || measured.asyncOnlyTruncated === true);
     } finally {
       await runtime.dispose();
     }
@@ -108,6 +115,7 @@ export async function replayProgram(code: string, options: ReplayOptions = {}) {
     fingerprints,
     stable,
     truncated,
+    asyncOnlyTruncated: sawTruncated && asyncOnly,
     digest: hashJson(fingerprints),
     runtime: runtimeMeta,
   };
@@ -140,8 +148,15 @@ export async function verifyEquivalence(
 
   let status: EquivalenceStatus;
 
-  if (!configMatch || !runtimeAccepted || left.truncated || right.truncated) {
+  if (!configMatch || !runtimeAccepted) {
     status = "inconclusive";
+  } else if (left.truncated || right.truncated) {
+    status =
+      stable && left.asyncOnlyTruncated && right.asyncOnlyTruncated
+        ? same
+          ? "equivalent"
+          : "different"
+        : "inconclusive";
   } else if (stable) {
     status = same ? "equivalent" : "different";
   } else {
