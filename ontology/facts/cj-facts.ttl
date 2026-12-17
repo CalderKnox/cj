@@ -454,6 +454,7 @@ cj:insightEngineComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/insight.ts"@en ;
     rdfs:comment "洞察编排：复用一次分析运行，构造证据、解释、置信度与总体裁决。公开 investigate 入口，报告 schemaVersion=1，并校验 options 与正整数预算；约束收集不完整以 collectionTruncated: !collected.complete 贯通到求解、能力与裁决。"@zh ;
     cj:sourceFile "packages/analysis/src/insight.ts" ;
+    cj:evidence "packages/analysis/src/insight-branches.ts synthesizeBranches joins scheduled probes to bounded static and source-bound dynamic evidence; packages/verification/src/analysis/insight.test.ts covers support, conflicts, ambiguous locations and probe truncation; packages/analysis/src/insight-understanding.ts buildUnderstanding links reaching definitions, probe predictions and observational falsifiers; packages/verification/src/analysis/insight-understanding.test.ts checks scope and truncation; analysis/loc-budget.test.ts records 46,417 lines" ;
     cj:isInfrastructure true .
 
 cj:insightCpgMlirComponent a cj:AnalysisInfrastructure ;
@@ -1946,7 +1947,7 @@ cj:analyzeProgramExport a cj:PublicInterface ;
 
 cj:investigateExport a cj:PublicInterface ;
     rdfs:label "investigate"@en ;
-    rdfs:comment "洞察引擎入口；报告以 INSIGHT_SCHEMA_VERSION 版本化，入口校验 options 与正整数预算。只读、失败关闭。"@zh ;
+    rdfs:comment "洞察引擎入口；报告以 INSIGHT_SCHEMA_VERSION 版本化，入口校验 options 与正整数预算。insight.branches 可选投影计划内分支的证据与下一步验证建议；insight.understanding 增加有界来源追溯和可证伪假设。只读、失败关闭。"@zh ;
     cj:sourceFile "packages/cj/src/index.ts" ;
     cj:implementationFile "packages/analysis/src/insight.ts" ;
     cj:exportName "investigate" ;
