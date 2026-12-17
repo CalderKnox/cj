@@ -1,6 +1,16 @@
 import { types } from "node:util";
 
-import { DEFAULT_LIMITS } from "./limits.js";
+import {
+  DEFAULT_LIMITS,
+  normalizeLimitNumber,
+  normalizePositiveLimitNumber,
+} from "./limits.js";
+import {
+  BIGINT_BUDGET_MARKER,
+  boundText,
+  formatBoundedBigInt,
+  maxBigIntBitsFor,
+} from "./result.js";
 
 type SerializedScalar =
   | string
@@ -49,6 +59,7 @@ export interface DecodeLimits {
   readonly maxResultDepth: number;
   readonly maxResultEntries: number;
   readonly maxStringLength: number;
+  readonly memoryLimitBytes?: number;
 }
 
 /** Typed arrays reconstructed by the host serializer. */
@@ -95,9 +106,37 @@ type TypedArrayFactory = (items: number[]) => TypedArrayValue;
 
 interface DecodeState {
   truncated: boolean;
+  nodes: number;
+  stringChars: number;
+  bytes: number;
+  readonly maxNodes: number;
+  readonly maxStringChars: number;
+  readonly maxBytes: number;
 }
 
 const DECODED_ERROR_MARKER = Symbol("cj.decodedError");
+
+const MAX_DECODE_NODES = 1_000_000;
+const MIN_DECODE_NODES = 64;
+const MAX_DECODE_STRING_CHARS = 4_000_000;
+const MAX_DECODE_BYTES = 32 * 1024 * 1024;
+const DECODE_NODE_BYTES = 16;
+
+function safeAdd(left: number, right: number) {
+  return left > Number.MAX_SAFE_INTEGER - right
+    ? Number.MAX_SAFE_INTEGER
+    : left + right;
+}
+
+function safeMultiply(left: number, right: number) {
+  if (left === 0 || right === 0) {
+    return 0;
+  }
+
+  return left > Math.floor(Number.MAX_SAFE_INTEGER / right)
+    ? Number.MAX_SAFE_INTEGER
+    : left * right;
+}
 
 /** 判断对象是否为解码器构造的错误记录（而非同名形状的 guest 普通对象）。 */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- decoded error records are host-side values
@@ -147,9 +186,10 @@ const STACK_FORBIDDEN_PATTERNS = [
 /** 解码 `__cj_serialize` 产生的标签树。 */
 export const decodeValue: DecodeValue = (node) => {
   try {
-    const state: DecodeState = { truncated: false };
+    const limits = resolveLimits();
+    const state = createDecodeState(limits);
 
-    return decodeNode(node, state, 0, resolveLimits());
+    return decodeNode(node, state, 0, limits);
   } catch {
     return;
   }
@@ -166,35 +206,77 @@ export function decodeSerializedNode(
   node: unknown,
   limits: Partial<DecodeLimits> = {}
 ) {
-  const state: DecodeState = { truncated: false };
-  const value = decodeNode(node, state, 0, resolveLimits(limits));
+  const resolved = resolveLimits(limits);
+  const state = createDecodeState(resolved);
+  const value = decodeNode(node, state, 0, resolved);
 
   return { value, truncated: state.truncated };
 }
 
 function resolveLimits(limits: Partial<DecodeLimits> = {}) {
+  const maxResultDepth =
+    limits.maxResultDepth === undefined
+      ? DEFAULT_LIMITS.maxResultDepth
+      : normalizePositiveLimitNumber(limits.maxResultDepth, "maxResultDepth");
+  const maxResultEntries =
+    limits.maxResultEntries === undefined
+      ? DEFAULT_LIMITS.maxResultEntries
+      : normalizePositiveLimitNumber(
+          limits.maxResultEntries,
+          "maxResultEntries"
+        );
+  const maxStringLength =
+    limits.maxStringLength === undefined
+      ? DEFAULT_LIMITS.maxStringLength
+      : normalizePositiveLimitNumber(limits.maxStringLength, "maxStringLength");
+  const memoryLimitBytes =
+    limits.memoryLimitBytes === undefined
+      ? undefined
+      : normalizeLimitNumber(limits.memoryLimitBytes, "memoryLimitBytes");
+  const derivedNodes = safeMultiply(
+    Math.max(1, safeMultiply(maxResultEntries, maxResultDepth + 1)),
+    4
+  );
+  const maxNodes = Math.min(
+    MAX_DECODE_NODES,
+    Math.max(MIN_DECODE_NODES, derivedNodes)
+  );
+  const maxStringChars = Math.max(
+    maxStringLength,
+    Math.min(
+      MAX_DECODE_STRING_CHARS,
+      safeMultiply(maxStringLength, maxResultEntries)
+    )
+  );
+  const derivedBytes = safeAdd(
+    safeMultiply(maxStringChars, 2),
+    safeMultiply(maxNodes, DECODE_NODE_BYTES)
+  );
+  const maxBytes =
+    memoryLimitBytes === undefined
+      ? Math.min(MAX_DECODE_BYTES, derivedBytes)
+      : Math.min(MAX_DECODE_BYTES, derivedBytes, memoryLimitBytes);
+
   return {
-    maxResultDepth: toLimit(
-      limits.maxResultDepth,
-      DEFAULT_LIMITS.maxResultDepth
-    ),
-    maxResultEntries: toLimit(
-      limits.maxResultEntries,
-      DEFAULT_LIMITS.maxResultEntries
-    ),
-    maxStringLength: toLimit(
-      limits.maxStringLength,
-      DEFAULT_LIMITS.maxStringLength
-    ),
+    maxResultDepth,
+    maxResultEntries,
+    maxStringLength,
+    maxNodes,
+    maxStringChars,
+    maxBytes,
   };
 }
 
-function toLimit(value: number | undefined, fallback: number) {
-  if (value === undefined || !Number.isFinite(value)) {
-    return fallback;
-  }
-
-  return Math.max(0, Math.floor(value));
+function createDecodeState(limits: ReturnType<typeof resolveLimits>) {
+  return {
+    truncated: false,
+    nodes: 0,
+    stringChars: 0,
+    bytes: 0,
+    maxNodes: limits.maxNodes,
+    maxStringChars: limits.maxStringChars,
+    maxBytes: limits.maxBytes,
+  };
 }
 
 function malformed() {
@@ -235,17 +317,53 @@ function readField(target: ReadableContainer, key: string | number) {
   return { found: true, value: descriptor.value };
 }
 
+function consumeDecodedNode(state: DecodeState) {
+  state.nodes += 1;
+  state.bytes += DECODE_NODE_BYTES;
+
+  if (state.nodes > state.maxNodes || state.bytes > state.maxBytes) {
+    throw malformed();
+  }
+}
+
+function consumeDecodedString(state: DecodeState, length: number) {
+  state.stringChars += length;
+  state.bytes += length * 2;
+
+  if (
+    state.stringChars > state.maxStringChars ||
+    state.bytes > state.maxBytes
+  ) {
+    throw malformed();
+  }
+}
+
 function boundString(value: string, state: DecodeState, limits: DecodeLimits) {
-  if (value.length <= limits.maxStringLength) {
-    return value;
+  let text = value;
+
+  if (value.length > limits.maxStringLength) {
+    state.truncated = true;
+    text = value.slice(0, limits.maxStringLength);
   }
 
-  state.truncated = true;
+  consumeDecodedString(state, text.length);
 
-  return value.slice(0, limits.maxStringLength);
+  return text;
 }
 
 function readStringField(
+  target: SerializedNode,
+  key: string,
+  fallback: string | null,
+  state: DecodeState,
+  limits: DecodeLimits
+) {
+  const result = readStringFieldDetailed(target, key, fallback, state, limits);
+
+  return result.value;
+}
+
+function readStringFieldDetailed(
   target: SerializedNode,
   key: string,
   fallback: string | null,
@@ -259,14 +377,19 @@ function readStringField(
       throw malformed();
     }
 
-    return fallback;
+    return { value: fallback, truncated: false };
   }
 
   if (typeof field.value !== "string") {
     throw malformed();
   }
 
-  return boundString(field.value, state, limits);
+  const truncated = field.value.length > limits.maxStringLength;
+
+  return {
+    value: boundString(field.value, state, limits),
+    truncated,
+  };
 }
 
 function readStructuralString(target: SerializedNode, key: string) {
@@ -410,6 +533,8 @@ const decodeNode: DecodeNode = (node, state, depth, limits) => {
   if (!isSerializedRecord(node) || depth > limits.maxResultDepth) {
     throw malformed();
   }
+
+  consumeDecodedNode(state);
 
   const type = readStructuralString(node, "type");
 
@@ -576,17 +701,66 @@ function decodeNumber(node: SerializedNode, limits: DecodeLimits) {
   throw malformed();
 }
 
+function bigintSourceFits(raw: string, maxStringLength: number) {
+  const maxBits = maxBigIntBitsFor(maxStringLength);
+
+  if (raw.length > maxBits * 2 + 32) {
+    return false;
+  }
+
+  const compact = raw.trim();
+
+  if (compact.length === 0) {
+    return true;
+  }
+
+  let index = 0;
+
+  if (compact[0] === "+" || compact[0] === "-") {
+    index = 1;
+  }
+
+  let radix = 10;
+  const prefix = compact.slice(index, index + 2).toLowerCase();
+
+  if (prefix === "0x") {
+    radix = 16;
+    index += 2;
+  } else if (prefix === "0b") {
+    radix = 2;
+    index += 2;
+  } else if (prefix === "0o") {
+    radix = 8;
+    index += 2;
+  }
+
+  const digits = compact.length - index;
+  const bitsPerDigit =
+    radix === 16 ? 4 : radix === 8 ? 3 : radix === 2 ? 1 : Math.log2(10);
+
+  return Math.ceil(digits * bitsPerDigit) <= maxBits;
+}
+
 function decodeBigInt(
   node: SerializedNode,
   state: DecodeState,
   limits: DecodeLimits
 ) {
-  const raw = readStringField(node, "value", null, state, limits);
+  const raw = readStringFieldDetailed(node, "value", null, state, limits);
+
+  if (raw.truncated || !bigintSourceFits(raw.value, limits.maxStringLength)) {
+    state.truncated = true;
+
+    return {
+      $type: "bigint",
+      value: boundString(BIGINT_BUDGET_MARKER, state, limits),
+    };
+  }
 
   try {
-    return BigInt(raw);
+    return BigInt(raw.value);
   } catch {
-    return { $type: "bigint", value: raw };
+    return { $type: "bigint", value: raw.value };
   }
 }
 
@@ -684,6 +858,7 @@ function decodeArray(
     }
 
     if (isHoleNode(field.value)) {
+      consumeDecodedNode(state);
       result.length = index + 1;
       continue;
     }
@@ -879,6 +1054,7 @@ function decodeTyped(
       throw malformed();
     }
 
+    consumeDecodedNode(state);
     values.push(typedNumber(field.value, limits));
   }
 
@@ -963,18 +1139,81 @@ function defineDataProperty(
   });
 }
 
+const DESCRIBE_TRUNCATED_MARKER = "<truncated>";
+
+const DESCRIBE_BUDGET_EXCEEDED = Symbol("describeBudgetExceeded");
+
+function createJsonReplacer(
+  maxStringLength: number,
+  limits: ReturnType<typeof resolveLimits>
+) {
+  let nodes = 0;
+  let stringChars = 0;
+  let bytes = 0;
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON replacer receives arbitrary decoded values
+  return function replaceValue(key: string, item: unknown) {
+    stringChars += key.length;
+    bytes += key.length * 2;
+
+    if (typeof item === "string") {
+      stringChars += item.length;
+      bytes += item.length * 2;
+    }
+
+    if (typeof item === "bigint") {
+      return formatBoundedBigInt(item, maxStringLength, "n");
+    }
+
+    if (item !== null && typeof item === "object") {
+      nodes += 1;
+      bytes += DECODE_NODE_BYTES;
+      const width = Array.isArray(item)
+        ? item.length
+        : Object.keys(item).length;
+
+      if (width > limits.maxResultEntries) {
+        throw DESCRIBE_BUDGET_EXCEEDED;
+      }
+    }
+
+    if (
+      nodes > limits.maxNodes ||
+      stringChars > limits.maxStringChars ||
+      bytes > limits.maxBytes
+    ) {
+      throw DESCRIBE_BUDGET_EXCEEDED;
+    }
+
+    return item;
+  };
+}
+
 /** 把序列化结果转成稳定的可比较 JSON。 */
-export function describeValue(value: DecodedValue) {
+export function describeValue(
+  value: DecodedValue,
+  limits: Partial<DecodeLimits> = {}
+) {
+  let resolved: ReturnType<typeof resolveLimits>;
+
+  try {
+    resolved = resolveLimits(limits);
+  } catch {
+    return DESCRIBE_TRUNCATED_MARKER;
+  }
+
   if (value === undefined) {
     return "undefined";
   }
 
   if (typeof value === "bigint") {
-    return `${value}n`;
+    return formatBoundedBigInt(value, resolved.maxStringLength, "n");
   }
 
   if (typeof value === "symbol") {
-    return `Symbol(${value.description ?? ""})`;
+    return boundText(
+      `Symbol(${value.description ?? ""})`,
+      resolved.maxStringLength
+    ).text;
   }
 
   if (typeof value === "number") {
@@ -1008,20 +1247,20 @@ export function describeValue(value: DecodedValue) {
   }
 
   try {
-    const serialized = JSON.stringify(value, jsonReplacer);
+    const serialized = JSON.stringify(
+      value,
+      createJsonReplacer(resolved.maxStringLength, resolved)
+    );
 
-    return serialized ?? safeFallback(value);
-  } catch {
-    return safeFallback(value);
+    return serialized ?? safeFallback(value, resolved.maxStringLength);
+  } catch (error) {
+    return error === DESCRIBE_BUDGET_EXCEEDED
+      ? DESCRIBE_TRUNCATED_MARKER
+      : safeFallback(value, resolved.maxStringLength);
   }
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON replacer receives arbitrary decoded values
-function jsonReplacer(_key: string, item: unknown) {
-  return typeof item === "bigint" ? `${item}n` : item;
-}
-
-function safeFallback(value: DecodedValue) {
+function safeFallback(value: DecodedValue, maxStringLength: number) {
   if (Array.isArray(value)) {
     return `Array(${value.length})`;
   }
@@ -1034,5 +1273,9 @@ function safeFallback(value: DecodedValue) {
     return typeof tag === "string" ? `{ $type: "${tag}" }` : "[object Object]";
   }
 
-  return String(value);
+  if (typeof value === "bigint") {
+    return formatBoundedBigInt(value, maxStringLength, "n");
+  }
+
+  return boundText(String(value), maxStringLength).text;
 }
