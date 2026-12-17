@@ -3,7 +3,7 @@ import * as t from "@babel/types";
 
 import { collectReflectionAliases } from "../class/reflection-aliases.js";
 import type { ReflectionAliases } from "../class/reflection-aliases.js";
-import { markSubtree, memberName, propertyKeyName, unwrapNode } from "./ast.js";
+import { memberName, propertyKeyName, unwrapNode } from "./ast.js";
 import type { AsyncChain } from "./chain.js";
 import { LINK_NAMES } from "./constants.js";
 import {
@@ -39,7 +39,7 @@ export function validateMicrotask(
     allowed.add(link.memberPath.node);
   }
 
-  markSubtree(allowed, chain.rootPath.node);
+  markRootChain(allowed, chain.rootPath.node);
 
   const programPath = functionPath.findParent((path) => path.isProgram());
   const aliases = collectQueueMicrotaskAliases(programPath);
@@ -152,6 +152,25 @@ export function validateMicrotask(
   });
 
   return foreign;
+}
+
+function markRootChain(allowed: Set<t.Node>, node: t.Node) {
+  const current = unwrapNode(node);
+
+  if (!current) {
+    return;
+  }
+
+  allowed.add(current);
+
+  if (t.isCallExpression(current) || t.isOptionalCallExpression(current)) {
+    markRootChain(allowed, current.callee);
+    return;
+  }
+
+  if (t.isMemberExpression(current) || t.isOptionalMemberExpression(current)) {
+    markRootChain(allowed, current.object);
+  }
 }
 
 function checkReflectionRead(
