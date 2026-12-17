@@ -1129,7 +1129,9 @@ function seedPattern(
           symbolicPathValue(propertyPath, "value"),
           state,
           ctx,
-          name != null && properties ? (properties[name] ?? null) : null,
+          name != null && properties && Object.hasOwn(properties, name)
+            ? (properties[name] ?? null)
+            : null,
           evaluate
         );
       }

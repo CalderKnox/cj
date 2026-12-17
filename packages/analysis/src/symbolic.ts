@@ -737,7 +737,9 @@ function bindObjectProperty(
     pathValue(propertyPath, "value"),
     state,
     ctx,
-    name == null || !properties ? null : (properties[name] ?? null)
+    name != null && properties && Object.hasOwn(properties, name)
+      ? (properties[name] ?? null)
+      : null
   );
 }
 
