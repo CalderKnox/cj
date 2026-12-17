@@ -470,7 +470,7 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
     raw.budgets,
     raw.sourceHash
   );
-  const indexes = buildIndexes(functions);
+
   const findings: DynamicFinding[] = [];
   const limitations = [...observations.limitations];
   if (
@@ -488,29 +488,10 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
   if (malformed) {
     limitations.push("dynamic-malformed");
   }
-  let unmatched = 0;
-  let ambiguous = 0;
-  const observed = new Map<string, ObservedBranch>();
-  for (const branch of observations.branches) {
-    const located = locateBranch(indexes, branch);
-    if (!located) {
-      unmatched += 1;
-      continue;
-    }
-    if ("ambiguous" in located) {
-      ambiguous += 1;
-      continue;
-    }
-    const key = nodeKey(located.cfg, located.node);
-    if (!observed.has(key)) {
-      observed.set(key, {
-        cfg: located.cfg,
-        node: located.node,
-        directions: new Set(),
-      });
-    }
-    observed.get(key)?.directions.add(branch.taken);
-  }
+  const { unmatched, ambiguous, observed } = matchBranches(
+    functions,
+    observations.branches
+  );
   if (unmatched > 0) {
     limitations.push("dynamic-unmatched-branch");
   }
@@ -719,6 +700,38 @@ function isDynamicRecord(
   value: DynamicRecordInput | null | undefined
 ): value is DynamicRecord {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+/** Share exact CFG matching and ambiguity rejection with insight projections. */
+export function matchBranches(
+  functions: readonly FunctionCFG[],
+  branches: readonly BranchObservation[]
+) {
+  const indexes = buildIndexes(functions);
+  let unmatched = 0;
+  let ambiguous = 0;
+  const observed = new Map<string, ObservedBranch>();
+  for (const branch of branches) {
+    const located = locateBranch(indexes, branch);
+    if (!located) {
+      unmatched += 1;
+      continue;
+    }
+    if ("ambiguous" in located) {
+      ambiguous += 1;
+      continue;
+    }
+    const key = nodeKey(located.cfg, located.node);
+    if (!observed.has(key)) {
+      observed.set(key, {
+        cfg: located.cfg,
+        node: located.node,
+        directions: new Set(),
+      });
+    }
+    observed.get(key)?.directions.add(branch.taken);
+  }
+  return { unmatched, ambiguous, observed };
 }
 
 function buildIndexes(functions: readonly FunctionCFG[]) {

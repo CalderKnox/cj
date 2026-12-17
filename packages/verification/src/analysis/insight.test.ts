@@ -8,6 +8,90 @@ function insightByCode(result: ReturnType<typeof investigate>, code: string) {
 }
 
 describe(investigate, () => {
+  it("links opt-in branch synthesis to scheduled probes without changing the judgement", () => {
+    const code = "if(true){} if(false){}";
+    const baseline = investigate(code);
+    const result = investigate(code, { insight: { branches: true } });
+    expect(baseline).not.toHaveProperty("branches");
+    expect(result.judgement).toEqual(baseline.judgement);
+    expect(result.branches?.map((b) => b.probeId)).toEqual(
+      result.probePlan.probes
+        .filter((p) => p.kind === "branch")
+        .map((p) => p.id)
+    );
+    expect(result.branches).toMatchObject([
+      {
+        static: { abstract: "true", constantPruned: ["false"] },
+        status: "supported",
+        confidence: "medium",
+      },
+      {
+        static: { abstract: "false", constantPruned: ["true"] },
+        status: "supported",
+      },
+    ]);
+    const partial = investigate(code, {
+      insight: { branches: true, maxProbes: 1 },
+    });
+    expect(partial.branches).toHaveLength(1);
+    expect(partial.complete).toBe(false);
+    expect(partial.limitations).toContain("probe-budget");
+  });
+
+  it("separates path-local pruning from constant tests", () => {
+    const result = investigate("function f(a){if(a){if(!a)return 1}}", {
+      insight: { branches: true },
+    });
+    expect(result.branches).toContainEqual(
+      expect.objectContaining({
+        static: { abstract: "false", constantPruned: [], pathPruned: ["true"] },
+        status: "unresolved",
+      })
+    );
+  });
+
+  it("uses bound observations and keeps contrary observations even when the verdict degrades", () => {
+    const code = "if(true){}";
+    function observe(taken: string, hash = sourceHash(code)) {
+      return investigate(code, {
+        insight: { branches: true },
+        dynamic: {
+          sourceHash: hash,
+          complete: true,
+          branches: [{ line: 1, taken }],
+        },
+      }).branches?.[0];
+    }
+    expect(observe("true")).toMatchObject({
+      status: "supported",
+      confidence: "high",
+      dynamic: { observed: ["true"], trusted: true },
+    });
+    expect(observe("false")).toMatchObject({
+      status: "contradictory",
+      evidence: expect.arrayContaining(["dynamic-contradiction"]),
+    });
+    expect(observe("false", "stale")).toMatchObject({
+      status: "unresolved",
+      dynamic: { observed: [], trusted: false },
+      limitations: ["dynamic-untrusted"],
+    });
+  });
+
+  it("does not guess which same-line test an observation refers to", () => {
+    const code = "if(true){} if(false){}";
+    const result = investigate(code, {
+      insight: { branches: true },
+      dynamic: {
+        sourceHash: sourceHash(code),
+        complete: true,
+        branches: [{ line: 1, taken: "true" }],
+      },
+    });
+    expect(result.branches?.map((b) => b.dynamic.observed)).toEqual([[], []]);
+    expect(result.limitations).toContain("dynamic-branch-ambiguous");
+  });
+
   it("returns the insight envelope with verbs, capabilities and judgement", () => {
     const result = investigate(`
       function f(a) {

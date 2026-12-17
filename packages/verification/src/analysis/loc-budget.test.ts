@@ -154,7 +154,9 @@ const ANALYSIS = path.resolve(
 // symbolic constraint validation, own-property symbolic pattern reads and stricter
 // cross-validation/dynamic/probe-plan/fuzz result guards; measured +182 lines (45,824 before
 // round, 46,006 after) with acceptance/refusal tests.
-const BASELINE = 46006;
+// Branch synthesis (2026-12-17): opt-in probe evidence, shared dynamic
+// location matching and typed output; measured +192 (46,006 to 46,198).
+const BASELINE = 46198;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));

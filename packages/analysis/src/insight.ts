@@ -26,6 +26,7 @@ import { renderCPG } from "./cpg-mlir.js";
 import { cpgBackwardSlice } from "./cpg-query.js";
 import { createFuzzCampaign } from "./fuzz.js";
 import { runAnalysis } from "./index.js";
+import { synthesizeBranches } from "./insight-branches.js";
 import {
   confidenceOfVerdict,
   describeValue,
@@ -87,6 +88,7 @@ const INSIGHT_BUDGET_KEYS: readonly InsightBudgetKey[] = Object.freeze([
 const INSIGHT_BOOLEAN_KEYS = Object.freeze([
   "cpg",
   "includeReport",
+  "branches",
   "mlir",
 ] as const);
 
@@ -111,6 +113,7 @@ const MAX_CPG_DIAGNOSTIC_INSIGHTS = 20;
  *     maxProbes?: number,
  *     maxSeeds?: number,
  *     includeReport?: boolean,
+ *     branches?: boolean,
  *     mlir?: boolean,
  *   },
  * }} [options]
@@ -220,6 +223,9 @@ export const investigate: Investigate = (input, options = {}) => {
     fuzz,
     trace: traceReport,
   });
+  const branches = tuning.branches
+    ? synthesizeBranches(internals, probePlan)
+    : undefined;
   const diagnosticsTruncated =
     cpg != null &&
     Array.isArray(cpg.diagnostics) &&
@@ -280,6 +286,7 @@ export const investigate: Investigate = (input, options = {}) => {
         : null,
     },
     insights,
+    ...(branches ? { branches } : {}),
     probePlan,
     fuzz,
     ...(traceReport ? { trace: traceReport } : {}),

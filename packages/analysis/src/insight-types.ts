@@ -94,6 +94,34 @@ export interface InsightJudgement {
   readonly reasons: string[];
 }
 
+/** Cross-layer synthesis for one CFG test node. */
+export type BranchDirection = "true" | "false";
+/** Feasibility reported by abstract interpretation. */
+export type BranchVerdict = BranchDirection | "both" | "infeasible";
+
+/** Evidence for one planned branch probe. */
+export interface BranchInsight {
+  readonly cfgId: number;
+  readonly functionName: string | null;
+  readonly nodeId: number;
+  readonly line: number | null;
+  readonly static: {
+    readonly abstract: BranchVerdict | null;
+    readonly constantPruned: readonly BranchDirection[];
+    readonly pathPruned: readonly BranchDirection[];
+  };
+  readonly dynamic: {
+    readonly observed: readonly BranchDirection[];
+    readonly trusted: boolean;
+  };
+  readonly status: "supported" | "contradictory" | "unresolved";
+  readonly confidence: "low" | "medium" | "high";
+  readonly probeId: string;
+  readonly nextCheck: string;
+  readonly evidence: readonly string[];
+  readonly limitations: readonly string[];
+}
+
 /** Public `insight` tuning object. */
 export interface InsightTuningOptions {
   readonly cpg?: boolean;
@@ -102,6 +130,7 @@ export interface InsightTuningOptions {
   readonly maxProbes?: number;
   readonly maxSeeds?: number;
   readonly maxFuzzCases?: number;
+  readonly branches?: boolean;
   readonly includeReport?: boolean;
   readonly mlir?: boolean;
 }
@@ -203,6 +232,7 @@ export interface InvestigationResult {
   readonly verbs: readonly InsightVerb[];
   readonly capabilities: CapabilitySummary[];
   readonly model: InsightModel;
+  readonly branches?: BranchInsight[];
   readonly insights: Insight[];
   readonly probePlan: ProbePlanResult;
   readonly fuzz: FuzzResult;
