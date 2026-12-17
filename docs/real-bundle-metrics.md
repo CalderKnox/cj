@@ -23,6 +23,7 @@
 ## 2. 语料与来源
 
 - 清单位于 `corpus/real/manifest.json`，由 `corpus/real/packages.json` 驱动；抓取脚本为 `scripts/fetch-real-corpus.mjs`。
+- 格式化与 lint 跳过 `corpus/real/bundles/`，保留清单校验所需的上游原始字节。格式化也跳过 `corpus/real/baseline*.json`；请使用下文的测量命令更新快照。
 - 每个条目记录：npm 包名、精确版本、registry 元数据 URL、CDN URL、
   抓取时间、SPDX 许可表达式中选定的宽松许可、文件路径、字节数与 sha256。
 - 只接收宽松许可：MIT / ISC / Apache-2.0 / BSD-2-Clause / BSD-3-Clause / 0BSD / CC0-1.0 / Unlicense。`MIT OR WTFPL` 一类表达式按选定分支记录为 `MIT`，原始表达式保留在 `licenseExpression`。

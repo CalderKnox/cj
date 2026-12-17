@@ -181,6 +181,8 @@ export default defineConfig({
   ignorePatterns: [
     ...core.ignorePatterns,
     "sample/**",
+    // Third-party benchmark inputs are checked against the corpus manifest.
+    "corpus/real/bundles/**",
     ".mcp.json",
     "packages/*/dist/**",
     "**/node_modules/**",
