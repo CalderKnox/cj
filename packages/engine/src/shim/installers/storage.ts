@@ -77,54 +77,52 @@ export function installStorage(
     },
   });
 
+  function isReservedKey(key: PropertyKey) {
+    return (
+      typeof key !== "string" || key === "prototype" || key in Storage.prototype
+    );
+  }
+
+  function hasStoredKey(data: StorageData, key: PropertyKey) {
+    return (
+      typeof key === "string" && Object.prototype.hasOwnProperty.call(data, key)
+    );
+  }
+
   function createStorage(initial: StorageSeed) {
     const target: object = Object.create(Storage.prototype);
     // SAFETY: Object.create(null) yields a prototype-less string dictionary.
     const data = Object.create(null) as StorageData;
 
-    for (const key in initial) {
-      if (Object.hasOwn(initial, key)) {
-        data[key] = String(initial[key]);
-      }
+    for (const key of Object.keys(initial)) {
+      data[key] = String(initial[key]);
     }
 
     dataStore.set(target, data);
 
     const proxy = new Proxy(target, {
       get(inner, key) {
-        if (
-          typeof key !== "symbol" &&
-          Object.prototype.hasOwnProperty.call(data, key)
-        ) {
+        if (hasStoredKey(data, key) && typeof key === "string") {
           return data[key];
         }
         return Reflect.get(inner, key);
       },
-      set(inner, key, value) {
-        if (
-          typeof key === "symbol" ||
-          key in Storage.prototype ||
-          key === "length"
-        ) {
-          return Reflect.set(inner, key, value);
+      set(_inner, key, value) {
+        if (isReservedKey(key)) {
+          return false;
         }
-        data[key] = String(value);
+        // SAFETY: isReservedKey() narrowed key to a non-reserved string.
+        data[key as string] = String(value);
         return true;
       },
       has(inner, key) {
-        if (
-          typeof key !== "symbol" &&
-          Object.prototype.hasOwnProperty.call(data, key)
-        )
+        if (hasStoredKey(data, key)) {
           return true;
+        }
         return Reflect.has(inner, key);
       },
       deleteProperty(inner, key) {
-        if (
-          typeof key !== "symbol" &&
-          !(key in Storage.prototype) &&
-          key !== "length"
-        ) {
+        if (typeof key === "string") {
           delete data[key];
           return true;
         }
@@ -134,10 +132,7 @@ export function installStorage(
         return Object.keys(data);
       },
       getOwnPropertyDescriptor(inner, key) {
-        if (
-          typeof key !== "symbol" &&
-          Object.prototype.hasOwnProperty.call(data, key)
-        ) {
+        if (hasStoredKey(data, key) && typeof key === "string") {
           return {
             value: data[key],
             writable: true,
@@ -146,6 +141,22 @@ export function installStorage(
           };
         }
         return Reflect.getOwnPropertyDescriptor(inner, key);
+      },
+      defineProperty(_inner, key, descriptor) {
+        if (
+          isReservedKey(key) ||
+          !descriptor ||
+          !("value" in descriptor) ||
+          descriptor.configurable === false
+        ) {
+          return false;
+        }
+        // SAFETY: isReservedKey() narrowed key to a non-reserved string.
+        data[key as string] = String(descriptor.value);
+        return true;
+      },
+      setPrototypeOf() {
+        return false;
       },
     });
 
