@@ -11,7 +11,7 @@ import { syntaxLane } from "./checks/syntax.js";
 import { parseVvArgs, runVvCli } from "./cli.js";
 import type { CorpusCase } from "./corpus/index.js";
 import type { StageArtifact } from "./evidence.js";
-import { collectWorktree } from "./harness/environment.js";
+import { collectEnvironment, collectWorktree } from "./harness/environment.js";
 import type { VvEnvironment } from "./harness/environment.js";
 import { execute } from "./harness/execute.js";
 import { describeValue, hashJson } from "./harness/stable.js";
@@ -43,15 +43,16 @@ import {
 
 const NOW = new Date("2026-01-01T00:00:00.000Z");
 
-const ENVIRONMENT: VvEnvironment = {
-  node: "v-test",
-  platform: "test",
-  arch: "test",
-  timezone: "UTC",
-  package: { name: "cj", version: "test" },
-  toolVersions: {},
-  git: { available: false, commit: null, branch: null, dirty: null },
-};
+const ENVIRONMENT: VvEnvironment = collectEnvironment({ cwd: process.cwd() });
+const TEST_FILES_BASELINE = path.join(
+  process.cwd(),
+  "packages",
+  "verification",
+  "src",
+  "vv",
+  "baselines",
+  "test-files.json"
+);
 
 const FOLD_CASE: CorpusCase = {
   id: "fold/hex",
@@ -94,7 +95,12 @@ function makeConfig(overrides = {}) {
       },
     },
     verify: { minDifferentialCases: 1 },
-    test: { timeoutMs: 10_000, minTests: 0, extraArgs: [], lanes: [] },
+    test: {
+      timeoutMs: 10_000,
+      minTests: 1,
+      extraArgs: [],
+      lanes: ["test/acceptance"],
+    },
     check: { enabled: false, lanes: [] },
     validate: { enabled: false, lanes: [] },
     evaluate: {
@@ -119,6 +125,45 @@ function makeConfig(overrides = {}) {
   return mergeConfig(base, overrides);
 }
 
+function makeFullConfig(overrides = {}) {
+  const base = makeConfig({
+    check: { enabled: true, lanes: ["check/output-lint"] },
+    test: {
+      timeoutMs: 10_000,
+      minTests: 1,
+      extraArgs: [],
+      lanes: ["test/acceptance"],
+    },
+    validate: {
+      enabled: true,
+      lanes: ["validate/restore", "validate/clean"],
+    },
+  });
+
+  return mergeConfig(base, overrides);
+}
+
+function baselineFileResults() {
+  const baseline: unknown = JSON.parse(
+    fs.readFileSync(TEST_FILES_BASELINE, "utf-8")
+  );
+  const files =
+    typeof baseline === "object" && baseline !== null
+      ? Reflect.get(baseline, "files")
+      : null;
+
+  if (typeof files !== "object" || files === null || Array.isArray(files)) {
+    throw new Error("invalid test-files baseline fixture");
+  }
+
+  return Object.entries(files).map(([name, tests]) => ({
+    name,
+    status: "pass",
+    tests: typeof tests === "number" ? tests : 1,
+    failed: 0,
+  }));
+}
+
 const okRunner: TestRunner = async ({ minTests = 0 } = {}) => ({
   status: "pass",
   summary: {
@@ -131,7 +176,7 @@ const okRunner: TestRunner = async ({ minTests = 0 } = {}) => ({
     minTests,
     success: true,
   },
-  fileResults: [],
+  fileResults: baselineFileResults(),
   failedTests: [],
   command: ["fake-vitest"],
   exitCode: 0,
@@ -758,13 +803,42 @@ describe("acceptance stage hardening", () => {
 describe("CLI hardening", () => {
   function prepareCwd() {
     const cwd = makeTempDir("cj-vv-hardening-cli-");
+    const vvDir = path.join(cwd, "packages", "verification", "src", "vv");
+    const baselineDir = path.join(vvDir, "baselines");
 
-    fs.mkdirSync(path.join(cwd, "packages", "verification", "src", "vv"), {
-      recursive: true,
-    });
+    fs.mkdirSync(baselineDir, { recursive: true });
     fs.writeFileSync(
-      path.join(cwd, "packages", "verification", "src", "vv", "config.json"),
-      `${JSON.stringify(makeConfig(), null, 2)}\n`
+      path.join(vvDir, "config.json"),
+      `${JSON.stringify(makeFullConfig(), null, 2)}\n`
+    );
+    fs.copyFileSync(
+      TEST_FILES_BASELINE,
+      path.join(baselineDir, "test-files.json")
+    );
+    fs.writeFileSync(path.join(cwd, ".gitignore"), "run/\n", "utf-8");
+    fs.writeFileSync(path.join(cwd, "tracked.txt"), "seed\n", "utf-8");
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync("git", ["init", "-q"], { cwd });
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync("git", ["config", "user.email", "test@example.invalid"], {
+      cwd,
+    });
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync("git", ["config", "user.name", "Test"], { cwd });
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync("git", ["add", "."], { cwd });
+    execFileSync(
+      // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+      "git",
+      ["-c", "commit.gpgsign=false", "commit", "-qm", "init"],
+      {
+        cwd,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+          GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+        },
+      }
     );
 
     return cwd;
@@ -807,18 +881,29 @@ describe("CLI hardening", () => {
   it("binds standalone confirm and accept to the current git metadata", async () => {
     const cwd = prepareCwd();
     const outDir = path.join(cwd, "run");
-    const envA: VvEnvironment = {
-      ...ENVIRONMENT,
-      git: { available: true, commit: "aaaa", branch: "main", dirty: false },
-    };
-    const envB: VvEnvironment = {
-      ...envA,
-      git: { available: true, commit: "bbbb", branch: "main", dirty: false },
-    };
+    const envA = collectEnvironment({ cwd });
 
     await expect(
       runVvCli(["all", "--out", outDir], makeIo(), depsFor(cwd, envA))
     ).resolves.toBe(0);
+
+    fs.writeFileSync(path.join(cwd, "note.txt"), "second\n", "utf-8");
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync("git", ["add", "note.txt"], { cwd });
+    execFileSync(
+      // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+      "git",
+      ["-c", "commit.gpgsign=false", "commit", "-qm", "second"],
+      {
+        cwd,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_DATE: "2026-01-02T00:00:00Z",
+          GIT_COMMITTER_DATE: "2026-01-02T00:00:00Z",
+        },
+      }
+    );
+    const envB = collectEnvironment({ cwd });
 
     const confirmIo = makeIo();
     await expect(
@@ -852,7 +937,7 @@ describe("CLI hardening", () => {
         (entry: { id: string }) => entry.id === "evidence.binding"
       )?.status
     ).toBe("fail");
-  });
+  }, 30_000);
 });
 
 describe("worktree, lint report, floor and scoreboard hardening", () => {

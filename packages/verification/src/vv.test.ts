@@ -12,7 +12,10 @@ import type { VvConfig, WaiverConfig } from "./vv/config.js";
 import type { CorpusCase } from "./vv/corpus/index.js";
 import type { StageArtifact } from "./vv/evidence.js";
 import type { VvEnvironment } from "./vv/harness/environment.js";
-import { collectWorktree } from "./vv/harness/environment.js";
+import {
+  collectEnvironment,
+  collectWorktree,
+} from "./vv/harness/environment.js";
 import {
   describeValue,
   hashJson,
@@ -59,15 +62,16 @@ import type { CheckRecord } from "./vv/stages/helpers.js";
 
 const NOW = new Date("2026-01-01T00:00:00.000Z");
 
-const ENVIRONMENT: VvEnvironment = {
-  node: "v-test",
-  platform: "test",
-  arch: "test",
-  timezone: "UTC",
-  package: { name: "cj", version: "test" },
-  toolVersions: {},
-  git: { available: false, commit: null, branch: null, dirty: null },
-};
+const ENVIRONMENT: VvEnvironment = collectEnvironment({ cwd: process.cwd() });
+const TEST_FILES_BASELINE = path.join(
+  process.cwd(),
+  "packages",
+  "verification",
+  "src",
+  "vv",
+  "baselines",
+  "test-files.json"
+);
 
 const FOLD_HEX_CASE: CorpusCase = {
   id: "fold/hex",
@@ -75,6 +79,7 @@ const FOLD_HEX_CASE: CorpusCase = {
   code: "(function () { return 0x10 * 2; })();",
   options: {},
   capabilities: {},
+  expected: { value: "32" },
 };
 
 const DECLARATION_MERGE_CASE: CorpusCase = {
@@ -223,7 +228,12 @@ function makeConfig(overrides = {}) {
       },
     },
     verify: { minDifferentialCases: 1 },
-    test: { timeoutMs: 10_000, minTests: 0, extraArgs: [], lanes: [] },
+    test: {
+      timeoutMs: 10_000,
+      minTests: 1,
+      extraArgs: [],
+      lanes: ["test/acceptance"],
+    },
     check: { enabled: false, lanes: [] },
     validate: { enabled: false, lanes: [] },
     evaluate: {
@@ -248,6 +258,45 @@ function makeConfig(overrides = {}) {
   return mergeConfig(base, overrides);
 }
 
+function makeFullConfig(overrides = {}) {
+  const base = makeConfig({
+    check: { enabled: true, lanes: ["check/output-lint"] },
+    test: {
+      timeoutMs: 10_000,
+      minTests: 1,
+      extraArgs: [],
+      lanes: ["test/acceptance"],
+    },
+    validate: {
+      enabled: true,
+      lanes: ["validate/restore", "validate/clean"],
+    },
+  });
+
+  return mergeConfig(base, overrides);
+}
+
+function baselineFileResults() {
+  const baseline: unknown = JSON.parse(
+    fs.readFileSync(TEST_FILES_BASELINE, "utf-8")
+  );
+  const files =
+    typeof baseline === "object" && baseline !== null
+      ? Reflect.get(baseline, "files")
+      : null;
+
+  if (typeof files !== "object" || files === null || Array.isArray(files)) {
+    throw new Error("invalid test-files baseline fixture");
+  }
+
+  return Object.entries(files).map(([name, tests]) => ({
+    name,
+    status: "pass",
+    tests: typeof tests === "number" ? tests : 1,
+    failed: 0,
+  }));
+}
+
 async function okRunner({ minTests = 0 } = {}) {
   return {
     status: "pass",
@@ -261,44 +310,7 @@ async function okRunner({ minTests = 0 } = {}) {
       minTests,
       success: true,
     },
-    fileResults: [
-      {
-        name: "packages/verification/src/expression.test.ts",
-        status: "pass",
-        tests: 1,
-        failed: 0,
-      },
-      {
-        name: "packages/verification/src/semantics-random.test.ts",
-        status: "pass",
-        tests: 1,
-        failed: 0,
-      },
-      {
-        name: "packages/verification/src/target.test.ts",
-        status: "pass",
-        tests: 1,
-        failed: 0,
-      },
-      {
-        name: "packages/verification/src/cli.test.ts",
-        status: "pass",
-        tests: 1,
-        failed: 0,
-      },
-      {
-        name: "packages/verification/src/vv.test.ts",
-        status: "pass",
-        tests: 1,
-        failed: 0,
-      },
-      {
-        name: "packages/verification/src/acceptance/clean.test.ts",
-        status: "pass",
-        tests: 1,
-        failed: 0,
-      },
-    ],
+    fileResults: baselineFileResults(),
     failedTests: [],
     command: ["fake-vitest"],
     exitCode: 0,
@@ -520,9 +532,7 @@ describe("config loading", () => {
 
     expect(() => validateConfig(invalid)).toThrow("strict must be a boolean");
     invalid.strict = true;
-    expect(() => validateConfig(invalid)).toThrow(
-      "schemaVersion must be an integer >= 1"
-    );
+    expect(() => validateConfig(invalid)).toThrow("schemaVersion must be 1");
     invalid.schemaVersion = 1;
     expect(validateConfig(invalid)).toBe(invalid);
   });
@@ -797,8 +807,8 @@ describe("verification stage", () => {
     expect(results.verify.semantic.executed).toBe(3);
     expect(results.verify.semantic.mismatched).toBe(0);
     expect(results.verify.validation).toEqual({
-      checked: 1,
-      passed: 1,
+      checked: 2,
+      passed: 2,
       failed: 0,
     });
     expect(
@@ -1291,6 +1301,7 @@ describe("evidence chain", () => {
 describe("confirmation stage", () => {
   it("confirms a complete passing run", async () => {
     const { results } = await runWorkflow({
+      config: makeFullConfig(),
       stages: ["detect", "test", "verify", "evaluate", "confirm"],
     });
 
@@ -1307,7 +1318,7 @@ describe("confirmation stage", () => {
       "verify",
       "evaluate",
     ]);
-  });
+  }, 30_000);
 
   it("fails on payload tampering", async () => {
     const { ctx } = await runWorkflow({
@@ -1363,7 +1374,7 @@ describe("acceptance stage", () => {
     allowWaivers = true,
   }: CraftedOptions = {}) {
     const dir = makeTempDir();
-    const config = makeConfig({ acceptance: { allowWaivers, waivers } });
+    const config = makeFullConfig({ acceptance: { allowWaivers, waivers } });
     const corpusHash = hashCorpus(CASES);
     const configHash = hashJson(config);
 
@@ -1444,12 +1455,31 @@ describe("acceptance stage", () => {
         summary: {
           findings: { error: errorCount, warn: 0, info: 0 },
           baseline: { drift: 0 },
+          checks: {
+            total: 1,
+            passed: 1,
+            failed: 0,
+            skipped: 0,
+            missing: 0,
+          },
         },
       },
       test: {
         meta,
         status: "pass",
-        summary: { total: 5, passed: 5, failed: 0, minTests: 0 },
+        summary: {
+          total: 5,
+          passed: 5,
+          failed: 0,
+          minTests: 1,
+          lanes: {
+            total: 1,
+            passed: 1,
+            failed: 0,
+            skipped: 0,
+            missing: 0,
+          },
+        },
         lanes: [
           {
             id: "test/acceptance",
@@ -1464,7 +1494,17 @@ describe("acceptance stage", () => {
         meta,
         status: "pass",
         cases: [],
-        summary: { failed: 0, checksByName: {} },
+        summary: {
+          failed: 0,
+          checksByName: {},
+          validations: {
+            total: 2,
+            passed: 2,
+            failed: 0,
+            skipped: 0,
+            missing: 0,
+          },
+        },
         semantic: {
           executed: 2,
           matched: 2,
@@ -1478,6 +1518,13 @@ describe("acceptance stage", () => {
           {
             id: "validate/restore",
             label: "restore",
+            category: "validate",
+            status: "pass",
+            durationMs: 0,
+          },
+          {
+            id: "validate/clean",
+            label: "clean",
             category: "validate",
             status: "pass",
             durationMs: 0,
@@ -1747,12 +1794,42 @@ describe("CLI end-to-end", () => {
 
   function prepareCwd() {
     const cwd = makeTempDir("cj-vv-cli-");
-    fs.mkdirSync(path.join(cwd, "packages", "verification", "src", "vv"), {
-      recursive: true,
-    });
+    const vvDir = path.join(cwd, "packages", "verification", "src", "vv");
+    const baselineDir = path.join(vvDir, "baselines");
+
+    fs.mkdirSync(baselineDir, { recursive: true });
     fs.writeFileSync(
-      path.join(cwd, "packages", "verification", "src", "vv", "config.json"),
-      `${JSON.stringify(makeConfig(), null, 2)}\n`
+      path.join(vvDir, "config.json"),
+      `${JSON.stringify(makeFullConfig(), null, 2)}\n`
+    );
+    fs.copyFileSync(
+      TEST_FILES_BASELINE,
+      path.join(baselineDir, "test-files.json")
+    );
+    fs.writeFileSync(path.join(cwd, ".gitignore"), "run/\n", "utf-8");
+    fs.writeFileSync(path.join(cwd, "tracked.txt"), "seed\n", "utf-8");
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync("git", ["init", "-q"], { cwd });
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync("git", ["config", "user.email", "test@example.invalid"], {
+      cwd,
+    });
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync("git", ["config", "user.name", "Test"], { cwd });
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync("git", ["add", "."], { cwd });
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync(
+      "git",
+      ["-c", "commit.gpgsign=false", "commit", "-qm", "init"],
+      {
+        cwd,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+          GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+        },
+      }
     );
 
     return cwd;
@@ -1761,7 +1838,7 @@ describe("CLI end-to-end", () => {
   function depsFor(cwd: string) {
     return {
       cwd,
-      environment: ENVIRONMENT,
+      environment: collectEnvironment({ cwd }),
       now: () => NOW,
       testRunner: okRunner,
       deobfuscateAsync,
@@ -1808,7 +1885,7 @@ describe("CLI end-to-end", () => {
       runVvCli(["all", "--out", outDir], second, depsFor(cwd))
     ).resolves.toBe(2);
     expect(second.stderrText()).toContain("not empty");
-  });
+  }, 30_000);
 
   it("confirms and accepts an existing evidence directory", async () => {
     const cwd = prepareCwd();
@@ -1828,7 +1905,7 @@ describe("CLI end-to-end", () => {
       runVvCli(["confirm", "--out", outDir, "--json"], confirmIo, depsFor(cwd))
     ).resolves.toBe(0);
     expect(JSON.parse(confirmIo.stdoutText()).result.status).toBe("pass");
-  });
+  }, 30_000);
 
   it("rejects tampered evidence", async () => {
     const cwd = prepareCwd();
@@ -1850,7 +1927,7 @@ describe("CLI end-to-end", () => {
     const check = findCheck(result.checks, "payload-integrity");
 
     expect(check?.status).toBe("fail");
-  });
+  }, 30_000);
 
   it("returns a usage error when no evidence exists", async () => {
     const cwd = prepareCwd();
@@ -1897,17 +1974,13 @@ describe("worktree content binding", () => {
     expect(check?.status).toBe("fail");
   });
 
-  it("passes worktree binding when the manifest has no content hash", async () => {
-    const { results } = await runWorkflow();
+  it("fails worktree binding when the manifest has no content hash", async () => {
+    const { results } = await runWorkflow({
+      environment: { ...ENVIRONMENT, worktree: undefined },
+    });
     const check = findCheck(results.confirm.checks, "worktree-binding");
-    const detail = check ? Reflect.get(check, "detail") : undefined;
 
-    expect(check?.status).toBe("pass");
-    expect(
-      typeof detail === "object" && detail !== null && !Array.isArray(detail)
-        ? Reflect.get(detail, "reason")
-        : undefined
-    ).toBe("worktree hash unavailable");
+    expect(check?.status).toBe("fail");
   });
 });
 
@@ -1965,7 +2038,7 @@ describe("test corpus floor", () => {
       ),
       `${JSON.stringify({
         schemaVersion: 1,
-        files: { "packages/verification/src/expression.test.ts": 2 },
+        files: { "packages/verification/src/expression.test.ts": 54 },
       })}\n`
     );
 
@@ -1981,8 +2054,8 @@ describe("test corpus floor", () => {
         expect.objectContaining({
           code: "test-file-budget",
           file: "packages/verification/src/expression.test.ts",
-          expected: 2,
-          actual: 1,
+          expected: 54,
+          actual: 53,
         }),
       ])
     );
