@@ -1,5 +1,7 @@
 # CLI 使用文档
 
+**先选执行边界，再选输出。只读分析用 `--analyze`，静态重建用 `--rebuild`；允许重放并要求差分 lint 时保留默认 `--clean`。单独指定 `--sandbox` 会切换到快速路径。**
+
 `cj` 的命令行入口是 `packages/cj/src/cli.ts`，也通过 `packages/cj/package.json` 的 `bin` 暴露为 `cj`。
 
 ```bash

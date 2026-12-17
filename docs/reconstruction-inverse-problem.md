@@ -1,5 +1,7 @@
 # 重建逆向问题（Reconstruction as an Inverse Problem）
 
+**重建质量取决于能否恢复可验证的程序结构。先比较规范形，再以独立行为证据复核；体积缩小不构成正确性证据。**
+
 本文件定义 `packages/verification/src/reconstruction/` 的目标、可证明边界与证据格式。它回答的不是 “输出看起来更干净”，而是：
 
 > 已知原始程序 `P` 与混淆程序 `O(P)`，重建器能否恢复 `P` 的**证明规范形**，

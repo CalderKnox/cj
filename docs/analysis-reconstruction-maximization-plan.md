@@ -1,5 +1,7 @@
 # CJ 分析与重建能力最大化计划
 
+**扩大重建范围的前提是守住行为边界。先定位分析缺口，再用正反样本和独立判据验证改进，最后决定是否放行。**
+
 2026-12-16 · 规划基点 `030a804` · 状态：A01（调用后常量失效）已按[证据账本](analysis-reconstruction-evidence.md)在 `packages/analysis/src/ir-dataflow.ts` 落地保守调用边界失效；其余方向仍为提案，尚未启动功能开发。
 
 [并行任务表](analysis-reconstruction-agent-tasks.md) · [证据与复现实验](analysis-reconstruction-evidence.md) · [此前已验收的三阶段计划](capability-enhancement-parallel-plan.md)

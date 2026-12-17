@@ -1,5 +1,7 @@
 # 封闭运行时验证器的观测盲区（A1 调研）
 
+**判断某段代码能否删除，先明确哪些效果可被观察，再查当前重放遗漏了什么。没有记录到差异，不代表不存在差异。**
+
 > 状态：A1 调研快照；后续 Phase 2 / 3 的实现与验收见 [Phase 2](acceptance-phase2.md) 和 [Phase 3](acceptance-phase3.md)。下文的阶段建议、源码行号与风险判断保留调研时上下文，当前证明边界以 [engine-verification](engine-verification.md) 和实现为准。
 > 最后更新：2026-12-10 相关文档：[restore-spec](restore-spec.md)、[clean-spec](clean-spec.md)、[verification-validation](verification-validation.md)、[engine-verification](engine-verification.md)、[capability-enhancement-parallel-plan](capability-enhancement-parallel-plan.md)、[AGENTS.md](../AGENTS.md)
 >

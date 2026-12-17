@@ -1,5 +1,7 @@
 # SDD：封闭运行时 + 等价变换的代码还原工具（`packages/restore/src`）
 
+**`restore` 用封闭重放检查静态重建的候选。先看审计状态，再核对输入、环境与观测面；严格模式下，证据不充分就保留原始输入。**
+
 本文件是 `packages/restore/src` 的规格（spec-first）。实现与测试必须逐条对应 §4 的验收标准；任何未满足项只能以 `unverified` / `reverted` 显式暴露，
 不能静默通过。
 

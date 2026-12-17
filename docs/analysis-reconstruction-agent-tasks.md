@@ -1,5 +1,7 @@
 # CJ 分析与重建并行任务表
 
+**每次认领一个可独立验收的问题。交付要说明何时接受、何时拒绝，以及如何由独立判据复核；不能用任务完成数替代能力验收。**
+
 [计划总纲](analysis-reconstruction-maximization-plan.md) · [证据与审查规则](analysis-reconstruction-evidence.md)
 
 本表列出 18 个方向、72 个可单独派发的证据任务。初始状态均为待认领。A01 的保守调用边界实现与 E03 回归已先行落地（`packages/verification/src/optimization/op-facts.test.ts`）；其余证据任务仍按本表流转。一次只认领一个完整编号，例如 `R04-N`。这些编号表示任务容量，不表示同时启动了 72 个进程。

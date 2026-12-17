@@ -1,5 +1,7 @@
 # CJIR v2 开发计划
 
+**交付顺序由验证依赖决定：先冻结往返语料和成本基线，再扩展操作覆盖与数据流，最后迁移消费者。单元级通过不等于发布级成本达标。**
+
 本计划面向实施、评审与 V&V 验收。需求编号（`IR-xx`）见[规格](analysis-ir.md)，设计理由见[设计文档](analysis-ir-design.md)。写法沿用[混合分析优化计划](hybrid-analysis-optimization-development-plan.md)。
 
 ## 1. 交付顺序

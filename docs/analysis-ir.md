@@ -1,5 +1,7 @@
 # CJ Analysis IR（CJIR）规格
 
+**CJIR v2 把程序结构与求值顺序放在同一份表示中。先用往返测试检查源码保真，再用控制流和数据流测试检查分析语义；两类证据不能互相替代。**
+
 - 状态：**V2-0（单元级）与 V2-1–V2-5 已实现**（冻结往返语料与冷启动成本 lane、骨架、全部核心节点覆盖、op 级 CFG 与条件数据流、op 事实与消费者投影）；`ProgramIR` 版本为 2；存在 Program NodePath 时附带 `ModuleIR`，否则为 `null`，call op 记录是 v2 call-like op 的投影。20 对冷 / 热、p95 ≤ +10% 的发布测量仍留给严格 V&V。v1 的注解合同（12 个诊断码、H1–H4）继续有效，见[附录 A](#附录-av1-现行合同与决策映射)。
 - 当前基线：`packages/analysis/src` 的行数由 `packages/verification/src/analysis/loc-budget.test.ts` 的硬预算约束，当前上限与每次增量的原因记录在该测试里；各 Cut 的实际增量见[开发计划](analysis-ir-development-plan.md#10-实施状态2026-12-09)。
 - 相关：[设计](analysis-ir-design.md)、[开发计划](analysis-ir-development-plan.md)、[程序分析](program-analysis.md)、[CPG](cpg.md)。

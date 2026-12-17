@@ -1,5 +1,7 @@
 # 真实 bundle 语料与还原深度度量（L0）
 
+**先看哪些样本进入分母，再分别判断行为验证率和结构恢复程度。候选通过重放不意味着恢复了目标结构；接受次数也不等于成功的样本数。**
+
 > 状态：现行基线。语料与脚本由 L0 建立，指标只新增、不替代任何既有 oracle。
 > 相关规格：[restore-spec](restore-spec.md) §R3/§R4、[reconstruction-closed-scope](reconstruction-closed-scope.md) §1.3、[verification-validation](verification-validation.md)。
 

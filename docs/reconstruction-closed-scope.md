@@ -1,5 +1,7 @@
 # 重构能力的封闭可验证范围（Reconstruction Closed Scope）
 
+**按可验证的输入形态界定重建范围。每类结构都要说明识别条件、拒绝边界和验收样本，不能从单个成功样本外推整个工具链。**
+
 > 状态：A3 调研快照；Phase 3 已实施并验收，当前实现和验收证据见 [Phase 3 验收报告](acceptance-phase3.md)。下文计划步骤、行号及 `.js` 文件名保留调研时上下文，不代表当前实现状态。
 > 适用范围：`cj` 的 `restore` / `clean` / `rebuild` 重构能力与 `packages/verification/src/reconstruction/` 验收语料
 > 最后更新：2026-12-10

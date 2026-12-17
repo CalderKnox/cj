@@ -1,5 +1,7 @@
 # CJIR v2 设计
 
+**以结构化模块为事实源，让调用图等消费者读取投影。这样既能按操作分析求值顺序，又不要求已有报告随内部表示一起迁移。**
+
 - 状态：**V2-1–V2-5 已实现**；V2-0 的往返语料与单元级成本测试已落地；发布级冷 / 热测量仍待完成。`ProgramIR` 现为 v2 `ModuleIR` 之上的投影，`IR_VERSION = 2`。
 - 规范性合同见 [CJIR v2 规格](analysis-ir.md)；交付顺序、门禁与预算见 [开发计划](analysis-ir-development-plan.md)。
 - 参考：[google/jsir](https://github.com/google/jsir)（Apache-2.0）的 IR 设计文档、数据流分析文档与 op 定义，取自其 `main` 分支 2026-12-09 的快照。
