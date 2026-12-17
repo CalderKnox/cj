@@ -116,11 +116,17 @@ export function createFuzzCampaign(context: FuzzCampaignContext = {}) {
       continue;
     }
 
+    if (invalidSeedIdentity(seed)) {
+      planMalformed = true;
+      continue;
+    }
+
     const mutations = mutateSeed(seed);
     const parsed = parseSeedPrediction(seed.prediction);
 
     if (parsed.malformed) {
       planMalformed = true;
+      predictionsComplete = false;
     }
 
     const observation = predictionState(parsed.prediction);
@@ -200,6 +206,8 @@ function readPlanLimitations(plan: FuzzPlan) {
     for (const limitation of rawLimitations) {
       if (typeof limitation === "string") {
         limitations.push(limitation);
+      } else {
+        malformed = true;
       }
     }
   } else if (rawLimitations !== undefined) {
@@ -242,7 +250,7 @@ function parseSeedPrediction(rawPrediction: unknown) {
 
   return {
     prediction,
-    malformed: rawPrediction != null && prediction === null,
+    malformed: prediction === null,
   };
 }
 
@@ -261,9 +269,10 @@ function predictionState(prediction: SeedPrediction | null) {
   const rawTruncated: unknown = prediction.truncated;
 
   if (
-    (rawAvailable !== undefined && typeof rawAvailable !== "boolean") ||
-    (rawComplete !== undefined && typeof rawComplete !== "boolean") ||
-    (rawTruncated !== undefined && typeof rawTruncated !== "boolean")
+    typeof rawAvailable !== "boolean" ||
+    typeof rawComplete !== "boolean" ||
+    (rawTruncated !== undefined && typeof rawTruncated !== "boolean") ||
+    !validFeasiblePathCount(prediction.feasiblePaths)
   ) {
     malformed = true;
   }
@@ -305,13 +314,20 @@ function predictionState(prediction: SeedPrediction | null) {
     for (const limitation of rawLimitations) {
       if (typeof limitation === "string") {
         observedLimitations.add(limitation);
+      } else {
+        malformed = true;
       }
     }
   } else if (rawLimitations !== undefined) {
     malformed = true;
   }
 
-  return { observedLimitations, malformed, partial, predictedBranches };
+  return {
+    observedLimitations,
+    malformed,
+    partial: partial || malformed,
+    predictedBranches,
+  };
 }
 
 interface AppendSeedCasesInput {
@@ -363,7 +379,7 @@ function appendSeedCases(input: AppendSeedCasesInput) {
         nodeId: branch.nodeId,
         taken: branch.taken,
       })),
-      predictedFeasiblePaths: prediction?.feasiblePaths ?? 0,
+      predictedFeasiblePaths: feasiblePathCount(prediction?.feasiblePaths),
       partial:
         seed.partial === true || mutation.partial === true || predictionPartial,
     });
@@ -381,7 +397,37 @@ function validPredictionBranch(value: unknown) {
   const nodeId: unknown = Reflect.get(value, "nodeId");
   const taken: unknown = Reflect.get(value, "taken");
 
-  return Number.isInteger(nodeId) && (taken === "true" || taken === "false");
+  return (
+    typeof nodeId === "number" &&
+    Number.isInteger(nodeId) &&
+    nodeId >= 0 &&
+    (taken === "true" || taken === "false")
+  );
+}
+
+function invalidSeedIdentity(seed: FuzzSeed) {
+  return (
+    !Number.isInteger(seed.cfgId) ||
+    seed.cfgId < 0 ||
+    typeof seed.pathId !== "string" ||
+    seed.pathId.length === 0 ||
+    (seed.functionName !== undefined &&
+      seed.functionName !== null &&
+      typeof seed.functionName !== "string") ||
+    (seed.args !== undefined && !Array.isArray(seed.args)) ||
+    (seed.globals !== undefined &&
+      (!seed.globals ||
+        typeof seed.globals !== "object" ||
+        Array.isArray(seed.globals)))
+  );
+}
+
+function validFeasiblePathCount(value: number | undefined) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function feasiblePathCount(value: number | undefined) {
+  return validFeasiblePathCount(value) && value !== undefined ? value : 0;
 }
 
 function copyGlobals(
