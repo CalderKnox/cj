@@ -4,7 +4,10 @@ import { collectGlobalTaint } from "@cj/core/utils/globals.js";
 
 import { flattenSequenceExpression } from "../expression/index.js";
 import { isProgramCompletionPosition } from "./completion-value.js";
-import { isInDirectivePrologue } from "./directive.js";
+import {
+  isInDirectivePrologue,
+  isStringLiteralExpression,
+} from "./directive.js";
 import { replaceStatementWithStatements } from "./statement.js";
 
 /**
@@ -128,7 +131,7 @@ function splitsIntoDirective(
   stmtPath: NodePath<t.ExpressionStatement>,
   elements: readonly t.Expression[]
 ) {
-  if (!t.isStringLiteral(elements[0])) {
+  if (!isStringLiteralExpression(elements[0])) {
     return false;
   }
 

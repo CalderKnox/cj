@@ -112,6 +112,8 @@ function hoistTarget(path: NodePath<t.SequenceExpression>) {
 
   // `for ((a(), b); test; update)` 的初始化器只求值一次，且紧挨 for 语句；
   // 把前导元素提到 for 之前保持同一求值位置。update 每次迭代都执行，不能拆。
+  // 词法声明初始化器（`for (let x = ...)`）经 VariableDeclarator 分支处理，
+  // 那里必须拒绝，避免把求值移出循环头的 TDZ 作用域。
   if (parent.isForStatement()) {
     return parent.node.init === path.node ? parent : null;
   }
@@ -127,10 +129,34 @@ function hoistTarget(path: NodePath<t.SequenceExpression>) {
       return null;
     }
 
+    // for 头部的词法声明作用域仅覆盖循环头 / body；把初始化器前导元素提到
+    // for 之前会绕过 TDZ 并可能改写外层同名绑定，必须 fail closed 拒绝。
+    if (isForHeadDeclaration(declaration)) {
+      return null;
+    }
+
     // 多声明符时把前置语句移出 declarator 会改变后续 declarator 的求值
     // 顺序（例如 `var x = (a(), b), y = (c(), d)`）；单声明符才安全。
     return declaration.node.declarations.length === 1 ? declaration : null;
   }
 
   return null;
+}
+
+function isForHeadDeclaration(path: NodePath<t.VariableDeclaration>) {
+  const parent = path.parentPath;
+
+  if (!parent) {
+    return false;
+  }
+
+  if (parent.isForStatement()) {
+    return parent.node.init === path.node;
+  }
+
+  if (parent.isForInStatement() || parent.isForOfStatement()) {
+    return parent.node.left === path.node;
+  }
+
+  return false;
 }

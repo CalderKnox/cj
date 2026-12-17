@@ -85,26 +85,22 @@ function analyzeIifeCall(
     return null;
   }
 
-  const params = callee.params;
-  const args = node.arguments;
+  const resolvedParameters = resolveIifeParameters(
+    callee,
+    node.arguments,
+    body
+  );
 
-  if (
-    !allIdentifiers(params) ||
-    args.some((argument) => t.isSpreadElement(argument)) ||
-    params.length !== args.length ||
-    !allExpressions(args)
-  ) {
+  if (!resolvedParameters) {
     return null;
   }
 
-  // 块内 `let param` 不能与 body 里同名的 var / function 声明共存。
-  if (params.some((param) => bodyDeclaresName(body, param.name))) {
-    return null;
-  }
+  const { params, args } = resolvedParameters;
 
   let trailingReturn: t.ReturnStatement | null = null;
   let convertVars = false;
   const varNames = new Set<string>();
+  const varDeclarators: t.VariableDeclarator[] = [];
 
   for (let index = 0; index < body.body.length; index++) {
     const statement = body.body[index];
@@ -152,6 +148,7 @@ function analyzeIifeCall(
         }
 
         varNames.add(declarator.id.name);
+        varDeclarators.push(declarator);
 
         if (
           declarator.init &&
@@ -172,6 +169,12 @@ function analyzeIifeCall(
     }
   }
 
+  // var → let 会把函数入口的 undefined 初始化推迟到声明处；声明之前的
+  // 读取 / typeof / 写入 / 计算键会从“读到 undefined”变成 TDZ ReferenceError。
+  if (convertVars && !varConversionPreservesTdz(body, varDeclarators)) {
+    return null;
+  }
+
   return {
     callee,
     body,
@@ -180,6 +183,58 @@ function analyzeIifeCall(
     trailingReturn,
     convertVars,
   };
+}
+
+function resolveIifeParameters(
+  callee: t.FunctionExpression | t.ArrowFunctionExpression,
+  rawArgs: readonly t.Node[],
+  body: t.BlockStatement
+) {
+  const params = callee.params;
+  const args = rawArgs;
+
+  if (
+    !allIdentifiers(params) ||
+    args.some((argument) => t.isSpreadElement(argument)) ||
+    params.length !== args.length ||
+    !allExpressions(args)
+  ) {
+    return null;
+  }
+
+  // 重复参数在 sloppy 函数里合法（后者覆盖前者）；物化成 let 会产生重复
+  // 声明语法错误，而 inline 替换 findIndex 会选错参数。
+  if (!hasUniqueParameterNames(params)) {
+    return null;
+  }
+
+  // 参数物化会在 block 开头绑定 `let param = arg;`。实参若引用同名参数
+  // （外层变量被新 let 遮蔽成 TDZ）或含直接 eval（会看见新增的 block 绑定），
+  // 求值结果就会改变。
+  if (params.length > 0 && argumentsConflictWithParams(args, params)) {
+    return null;
+  }
+
+  // 块内 `let param` 不能与 body 里同名的 var / function 声明共存。
+  if (params.some((param) => bodyDeclaresName(body, param.name))) {
+    return null;
+  }
+
+  return { params, args };
+}
+
+function hasUniqueParameterNames(params: readonly t.Identifier[]) {
+  const names = new Set<string>();
+
+  for (const param of params) {
+    if (names.has(param.name)) {
+      return false;
+    }
+
+    names.add(param.name);
+  }
+
+  return true;
 }
 
 function buildIifeBlock(analysis: IifeAnalysis) {
@@ -476,6 +531,10 @@ function substituteParameters(
     t.program([t.expressionStatement(t.cloneNode(expression, true))])
   );
 
+  if (!parametersSafeToSubstitute(file, params)) {
+    return null;
+  }
+
   traverse(file, {
     ReferencedIdentifier(path) {
       const index = params.findIndex((param) => param.name === path.node.name);
@@ -512,7 +571,7 @@ function substituteParameters(
     return statement.expression;
   }
 
-  return expression;
+  return null;
 }
 
 function hoistableIifeInitializer(path: NodePath<t.VariableDeclarator>) {
@@ -525,10 +584,10 @@ function hoistableIifeInitializer(path: NodePath<t.VariableDeclarator>) {
     return null;
   }
 
-  if (
-    !["var", "let"].includes(declarationPath.node.kind) ||
-    !t.isIdentifier(path.node.id)
-  ) {
+  // 只处理 `var` 目标：`let` 目标的原程序在 IIFE body 执行期间仍处于 TDZ，
+  // 先声明再执行 body 会把 TDZ ReferenceError 改成已初始化的 undefined
+  // （直接引用或提前创建的闭包都能观察到），因此 fail-closed 拒绝。
+  if (declarationPath.node.kind !== "var" || !t.isIdentifier(path.node.id)) {
     return null;
   }
 
@@ -558,14 +617,6 @@ function hoistableIifeInitializer(path: NodePath<t.VariableDeclarator>) {
   if (
     analysis.params.some((param) => param.name === target) ||
     bodyDeclaresName(analysis.body, target)
-  ) {
-    return null;
-  }
-
-  // let 目标在 IIFE 内被读取时，原程序会走 TDZ；提升后读到 undefined。
-  if (
-    declarationPath.node.kind === "let" &&
-    containsIdentifier(analysis.body, target)
   ) {
     return null;
   }
@@ -604,36 +655,295 @@ function hoistableIifeAssignment(node: t.Node | null | undefined) {
   return { analysis, target: node.left };
 }
 
-function containsIdentifier(node: t.Node, name: string) {
-  const stack: t.Node[] = [node];
+function argumentsConflictWithParams(
+  args: readonly t.Expression[],
+  params: readonly t.Identifier[]
+) {
+  const names = new Set(params.map((param) => param.name));
 
-  while (stack.length > 0) {
-    const current = stack.pop();
+  // 直接 eval 在新 block 词法环境里执行，会看到参数物化新增的绑定。
+  names.add("eval");
 
-    if (!current || typeof current !== "object") {
+  return args.some((argument) => expressionReferencesNames(argument, names));
+}
+
+/** 表达式里是否存在解析到外层（合成文件作用域之外）的指定标识符引用。 */
+function expressionReferencesNames(
+  expression: t.Expression,
+  names: ReadonlySet<string>
+) {
+  const file = t.file(
+    t.program([
+      t.expressionStatement(t.arrayExpression([t.cloneNode(expression, true)])),
+    ])
+  );
+  let found = false;
+
+  traverse(file, {
+    Identifier(path: NodePath<t.Identifier>) {
+      if (found || !names.has(path.node.name)) {
+        return;
+      }
+
+      if (isNonReferenceIdentifier(path)) {
+        return;
+      }
+
+      if (path.scope.getBinding(path.node.name)) {
+        return;
+      }
+
+      found = true;
+      path.stop();
+    },
+  });
+
+  return found;
+}
+
+/** 该标识符在当前表达式上下文里是否是纯读取（而非写入 / 删除等目标）。 */
+function parametersSafeToSubstitute(
+  file: t.File,
+  params: readonly t.Identifier[]
+) {
+  const names = new Set(params.map((param) => param.name));
+  let safe = true;
+
+  traverse(file, {
+    Identifier(path: NodePath<t.Identifier>) {
+      if (!safe) {
+        path.stop();
+        return;
+      }
+
+      if (!names.has(path.node.name)) {
+        return;
+      }
+
+      if (isNonReferenceIdentifier(path)) {
+        return;
+      }
+
+      if (path.scope.getBinding(path.node.name)) {
+        return;
+      }
+
+      if (isUnsafeParameterUse(path)) {
+        safe = false;
+        path.stop();
+      }
+    },
+  });
+
+  return safe;
+}
+
+function isUnsafeParameterUse(path: NodePath<t.Identifier>) {
+  let childNode: t.Node = path.node;
+  let parent: NodePath<t.Node> | null = path.parentPath;
+
+  while (parent) {
+    if (parent.isParenthesizedExpression()) {
+      childNode = parent.node;
+      parent = parent.parentPath;
       continue;
     }
 
-    if (t.isIdentifier(current, { name })) {
+    if (parent.isAssignmentExpression()) {
+      return parent.node.left === childNode;
+    }
+
+    if (parent.isForInStatement() || parent.isForOfStatement()) {
+      return parent.node.left === childNode;
+    }
+
+    if (parent.isUpdateExpression()) {
+      return parent.node.argument === childNode;
+    }
+
+    if (parent.isUnaryExpression()) {
+      return (
+        parent.node.operator === "delete" && parent.node.argument === childNode
+      );
+    }
+
+    if (
+      (parent.isCallExpression() ||
+        parent.isNewExpression() ||
+        parent.isOptionalCallExpression()) &&
+      parent.node.callee === childNode
+    ) {
       return true;
     }
 
-    for (const key of t.VISITOR_KEYS[current.type] ?? []) {
-      const child = Reflect.get(current, key);
+    if (parent.isTaggedTemplateExpression() && parent.node.tag === childNode) {
+      return true;
+    }
 
-      if (Array.isArray(child)) {
-        for (const item of child) {
-          if (isBabelNode(item)) {
-            stack.push(item);
+    if (isParameterPatternContainer(parent)) {
+      childNode = parent.node;
+      parent = parent.parentPath;
+      continue;
+    }
+
+    return false;
+  }
+
+  return false;
+}
+
+function isParameterPatternContainer(parent: NodePath) {
+  return (
+    parent.isArrayPattern() ||
+    parent.isObjectPattern() ||
+    parent.isAssignmentPattern() ||
+    parent.isRestElement() ||
+    Boolean(parent.isObjectProperty() && parent.parentPath?.isObjectPattern())
+  );
+}
+
+function isNonReferenceIdentifier(path: NodePath<t.Identifier>) {
+  const parent = path.parentPath;
+
+  if (!parent) {
+    return true;
+  }
+
+  if (parent.isMetaProperty()) {
+    return true;
+  }
+
+  if (parent.isLabeledStatement() && path.key === "label") {
+    return true;
+  }
+
+  if (
+    (parent.isBreakStatement() || parent.isContinueStatement()) &&
+    path.key === "label"
+  ) {
+    return true;
+  }
+
+  if (parent.isMemberExpression() || parent.isOptionalMemberExpression()) {
+    return path.key === "property" && !parent.node.computed;
+  }
+
+  const parentNode = parent.node;
+
+  if (
+    t.isObjectProperty(parentNode) ||
+    t.isObjectMethod(parentNode) ||
+    t.isClassMethod(parentNode) ||
+    t.isClassPrivateMethod(parentNode) ||
+    t.isClassProperty(parentNode) ||
+    t.isClassPrivateProperty(parentNode) ||
+    t.isClassAccessorProperty(parentNode)
+  ) {
+    return path.key === "key" && !Reflect.get(parentNode, "computed");
+  }
+
+  return false;
+}
+
+/**
+ * 复制 AST 结构并保留源码位置：校验 TDZ 需要按源码顺序比较引用与声明位置，
+ * 而 Babel 的 cloneNode 不携带 start / end。
+ */
+function cloneWithSourcePositions(node: t.BlockStatement) {
+  const clone = t.cloneNode(node, true);
+  const stack: [t.Node, t.Node][] = [[node, clone]];
+
+  while (stack.length > 0) {
+    const entry = stack.pop();
+
+    if (!entry) {
+      continue;
+    }
+
+    const [source, target] = entry;
+
+    target.start = source.start;
+    target.end = source.end;
+
+    for (const key of t.VISITOR_KEYS[source.type] ?? []) {
+      const sourceChild = Reflect.get(source, key);
+      const targetChild = Reflect.get(target, key);
+
+      if (Array.isArray(sourceChild) && Array.isArray(targetChild)) {
+        for (let index = 0; index < sourceChild.length; index += 1) {
+          const from = sourceChild[index];
+          const to = targetChild[index];
+
+          if (isBabelNode(from) && isBabelNode(to)) {
+            stack.push([from, to]);
           }
         }
-      } else if (isBabelNode(child)) {
-        stack.push(child);
+      } else if (isBabelNode(sourceChild) && isBabelNode(targetChild)) {
+        stack.push([sourceChild, targetChild]);
       }
     }
   }
 
-  return false;
+  return clone;
+}
+
+/** var → let 转换后，每个 var 绑定在其声明初始化前都不得被引用 / 写入。 */
+function varConversionPreservesTdz(
+  body: t.BlockStatement,
+  declarators: readonly t.VariableDeclarator[]
+) {
+  const barriers = new Map<string, number>();
+
+  for (const declarator of declarators) {
+    if (!t.isIdentifier(declarator.id) || typeof declarator.end !== "number") {
+      return false;
+    }
+
+    barriers.set(declarator.id.name, declarator.end);
+  }
+
+  if (barriers.size === 0) {
+    return true;
+  }
+
+  const file = t.file(
+    t.program([
+      t.functionDeclaration(
+        t.identifier("__cj_iife_scope"),
+        [],
+        cloneWithSourcePositions(body)
+      ),
+    ])
+  );
+  let safe = true;
+
+  traverse(file, {
+    Identifier(path: NodePath<t.Identifier>) {
+      if (!safe) {
+        path.stop();
+        return;
+      }
+
+      const barrier = barriers.get(path.node.name);
+
+      if (barrier === undefined || isNonReferenceIdentifier(path)) {
+        return;
+      }
+
+      const binding = path.scope.getBinding(path.node.name);
+
+      if (binding?.identifier === path.node) {
+        return;
+      }
+
+      if (typeof path.node.start !== "number" || path.node.start < barrier) {
+        safe = false;
+        path.stop();
+      }
+    },
+  });
+
+  return safe;
 }
 
 function isPrimitiveLiteral(node: t.Node) {

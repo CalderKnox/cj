@@ -226,7 +226,18 @@ export const hasUnsafeLetInitializerRead: (
       return !NON_OBSERVABLE_GLOBAL_NAMES.has(node.name);
     }
 
-    return isObservableScriptGlobalBinding(binding, programPath);
+    if (isObservableScriptGlobalBinding(binding, programPath)) {
+      return true;
+    }
+
+    // 词法绑定（let / const / class / module）在读取时可能尚未初始化（TDZ），
+    // 提前到 `let a = <init>` 会让异常发生在 a 初始化之前，改变随后可观察的
+    // 绑定状态（例如提前逃逸的闭包）。只有入口即初始化的绑定可以安全读取。
+    return (
+      binding.kind !== "var" &&
+      binding.kind !== "param" &&
+      binding.kind !== "hoisted"
+    );
   }
 
   if (t.isParenthesizedExpression(node)) {
