@@ -84,8 +84,16 @@ function isCoercionPosition(path: NodePath) {
     return Boolean(parent.node.computed && parent.node.key === node);
   }
 
+  if (parent.isClassMethod() || parent.isClassProperty()) {
+    return Boolean(parent.node.computed && parent.node.key === node);
+  }
+
   if (parent.isAssignmentExpression()) {
-    return parent.node.operator !== "=" && parent.node.right === node;
+    return parent.node.operator !== "=";
+  }
+
+  if (parent.isUpdateExpression()) {
+    return true;
   }
 
   return false;
