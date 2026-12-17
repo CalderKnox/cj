@@ -3,6 +3,7 @@ import type {
   EngineEvaluation,
   EngineSandbox,
 } from "../../runtime/contracts.js";
+import { probeStateIntrinsicBaseline } from "./intrinsics.js";
 
 interface AccessorHandle {
   readonly target: object;
@@ -24,7 +25,10 @@ interface StorageSnapshotEntry {
 
 type StorageSnapshot = readonly { key: string; value: unknown }[];
 
-function probeStateCore(g: Record<string, unknown>) {
+function probeStateCore(
+  g: Record<string, unknown>,
+  probeStateIntrinsicBaseline: typeof import("./intrinsics.js").probeStateIntrinsicBaseline
+) {
   const getOwnPropertyNames = Object.getOwnPropertyNames;
   const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const getPrototypeOf = Object.getPrototypeOf;
@@ -64,57 +68,6 @@ function probeStateCore(g: Record<string, unknown>) {
   interface DescriptorEntry {
     name: string;
     descriptor: PropertyDescriptor;
-  }
-
-  const intrinsicRestorations: {
-    target: object;
-    key: string;
-    descriptor: PropertyDescriptor;
-  }[] = [];
-
-  function rememberIntrinsic(target: object, key: string) {
-    const descriptor = getOwnPropertyDescriptor(target, key);
-
-    if (descriptor) {
-      intrinsicRestorations[intrinsicRestorations.length] = {
-        target,
-        key,
-        descriptor,
-      };
-    }
-  }
-
-  const intrinsicTargets: readonly (readonly [object, readonly string[]])[] = [
-    [
-      Object,
-      [
-        "getOwnPropertyNames",
-        "getOwnPropertyDescriptor",
-        "defineProperty",
-        "keys",
-        "is",
-        "create",
-        "getPrototypeOf",
-      ],
-    ],
-    [Object.prototype, ["hasOwnProperty", "propertyIsEnumerable", "toString"]],
-    [Array.prototype, ["push", "slice", "map", "filter", "indexOf"]],
-    [String.prototype, ["split", "slice", "indexOf", "trim"]],
-    [Reflect, ["apply", "deleteProperty", "getPrototypeOf"]],
-    [Function.prototype, ["toString", "call", "apply"]],
-    [Date, ["parse", "now", "UTC"]],
-    [Number, ["isFinite", "isNaN"]],
-    [Math, ["floor", "max", "min"]],
-  ];
-
-  for (let index = 0; index < intrinsicTargets.length; index++) {
-    const entry = intrinsicTargets[index] as readonly [
-      object,
-      readonly string[],
-    ];
-    for (let keyIndex = 0; keyIndex < entry[1].length; keyIndex++) {
-      rememberIntrinsic(entry[0], entry[1][keyIndex] as string);
-    }
   }
 
   const baselineNames = getOwnPropertyNames(g);
@@ -178,13 +131,18 @@ function probeStateCore(g: Record<string, unknown>) {
   }
 
   function writeAccessor(handle: AccessorHandle | null, value: unknown) {
-    if (!handle || !handle.set) {
-      return;
+    if (!handle) {
+      return true;
+    }
+    if (!handle.set) {
+      return false;
     }
     try {
       reflectApply(handle.set, handle.target, [value]);
+      return true;
     } catch (error) {
       void error;
+      return false;
     }
   }
 
@@ -226,26 +184,13 @@ function probeStateCore(g: Record<string, unknown>) {
     return current.get === baseline.get && current.set === baseline.set;
   }
 
-  function restoreIntrinsics() {
-    for (let index = 0; index < intrinsicRestorations.length; index++) {
-      const entry = intrinsicRestorations[index] as {
-        target: object;
-        key: string;
-        descriptor: PropertyDescriptor;
-      };
-      const current = getOwnPropertyDescriptor(entry.target, entry.key);
-      if (descriptorMatches(current, entry.descriptor)) {
-        continue;
-      }
-      try {
-        defineProperty(entry.target, entry.key, entry.descriptor);
-      } catch (error) {
-        void error;
-      }
-    }
-  }
+  const { restoreIntrinsics } = probeStateIntrinsicBaseline(
+    g,
+    descriptorMatches
+  );
 
   function restoreGlobals() {
+    let restored = true;
     const currentNames = getOwnPropertyNames(g);
     for (let index = 0; index < currentNames.length; index++) {
       const name = currentNames[index] as string;
@@ -258,7 +203,11 @@ function probeStateCore(g: Record<string, unknown>) {
           deleteProperty(g, name);
         } catch (error) {
           void error;
+          restored = false;
         }
+      }
+      if (getOwnPropertyDescriptor(g, name)) {
+        restored = false;
       }
     }
     for (let index = 0; index < baselineDescriptors.length; index++) {
@@ -271,8 +220,18 @@ function probeStateCore(g: Record<string, unknown>) {
         defineProperty(g, entry.name, entry.descriptor);
       } catch (error) {
         void error;
+        restored = false;
+      }
+      if (
+        !descriptorMatches(
+          getOwnPropertyDescriptor(g, entry.name),
+          entry.descriptor
+        )
+      ) {
+        restored = false;
       }
     }
+    return restored;
   }
 
   return {
@@ -281,6 +240,7 @@ function probeStateCore(g: Record<string, unknown>) {
     defineProperty,
     reflectApply,
     objectKeys,
+    objectIs,
     ProxyCtor,
     splitString,
     sliceString,
@@ -312,6 +272,7 @@ function probeStateResources(
     defineProperty,
     reflectApply,
     objectKeys,
+    objectIs,
     splitString,
     sliceString,
     indexOfString,
@@ -380,7 +341,7 @@ function probeStateResources(
     entries: StorageSnapshot
   ) {
     if (!handle) {
-      return;
+      return true;
     }
     try {
       reflectApply(handle.clear, handle.object, []);
@@ -390,7 +351,23 @@ function probeStateResources(
       }
     } catch (error) {
       void error;
+      return false;
     }
+    if (objectKeys(handle.object).length !== entries.length) {
+      return false;
+    }
+    for (let index = 0; index < entries.length; index++) {
+      const entry = entries[index] as StorageSnapshotEntry;
+      if (
+        !objectIs(
+          reflectApply(handle.getItem, handle.object, [entry.key]),
+          entry.value
+        )
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   const localStorageHandle = captureStorage("localStorage");
@@ -426,40 +403,57 @@ function probeStateResources(
 
   function restoreCookie() {
     if (!cookieHandle) {
-      return;
+      return true;
     }
+    let restored = true;
     const current = accessorValue(cookieHandle);
     if (current === baselineCookie) {
-      return;
+      return true;
     }
     const currentSegments = splitCookie(current);
     for (let index = 0; index < currentSegments.length; index++) {
       const name = cookieName(currentSegments[index] as string);
       if (name.length > 0) {
-        writeAccessor(
-          cookieHandle,
-          `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT`
-        );
+        restored =
+          writeAccessor(
+            cookieHandle,
+            `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT`
+          ) && restored;
       }
     }
     const baselineSegments = splitCookie(baselineCookie);
     for (let index = 0; index < baselineSegments.length; index++) {
-      writeAccessor(cookieHandle, baselineSegments[index]);
+      restored =
+        writeAccessor(cookieHandle, baselineSegments[index]) && restored;
     }
+    return restored && accessorValue(cookieHandle) === baselineCookie;
   }
 
   function restoreResources() {
-    restoreStorage(localStorageHandle, localStorageSnapshot);
-    restoreStorage(sessionStorageHandle, sessionStorageSnapshot);
-    restoreCookie();
-    if (accessorValue(titleHandle) !== baselineTitle) {
-      writeAccessor(titleHandle, baselineTitle);
+    let restored =
+      restoreStorage(localStorageHandle, localStorageSnapshot) &&
+      restoreStorage(sessionStorageHandle, sessionStorageSnapshot) &&
+      restoreCookie();
+    if (
+      accessorValue(titleHandle) !== baselineTitle &&
+      (!writeAccessor(titleHandle, baselineTitle) ||
+        accessorValue(titleHandle) !== baselineTitle)
+    ) {
+      restored = false;
     }
-    if (accessorValue(locationHrefHandle) !== baselineHref) {
-      writeAccessor(locationHrefHandle, baselineHref);
+    if (
+      accessorValue(locationHrefHandle) !== baselineHref &&
+      (!writeAccessor(locationHrefHandle, baselineHref) ||
+        accessorValue(locationHrefHandle) !== baselineHref)
+    ) {
+      restored = false;
     }
-    if (accessorValue(windowNameHandle) !== baselineName) {
-      writeAccessor(windowNameHandle, baselineName);
+    if (
+      accessorValue(windowNameHandle) !== baselineName &&
+      (!writeAccessor(windowNameHandle, baselineName) ||
+        accessorValue(windowNameHandle) !== baselineName)
+    ) {
+      restored = false;
     }
     if (
       historyStateDescriptor &&
@@ -472,9 +466,19 @@ function probeStateResources(
           defineProperty(historyObject, "state", historyStateDescriptor);
         } catch (error) {
           void error;
+          restored = false;
+        }
+        if (
+          !descriptorMatches(
+            getOwnPropertyDescriptor(historyObject, "state"),
+            historyStateDescriptor
+          )
+        ) {
+          restored = false;
         }
       }
     }
+    return restored;
   }
 
   return { restoreResources };
@@ -484,8 +488,13 @@ function probeStateTimers(
   g: Record<string, unknown>,
   core: ReturnType<typeof probeStateCore>
 ) {
-  const { getOwnPropertyDescriptor, defineProperty, reflectApply, ProxyCtor } =
-    core;
+  const {
+    getOwnPropertyDescriptor,
+    defineProperty,
+    reflectApply,
+    descriptorMatches,
+    ProxyCtor,
+  } = core;
   const clearTimeoutFn = g.clearTimeout;
   const clearIntervalFn = g.clearInterval;
   const cancelAnimationFrameFn = g.cancelAnimationFrame;
@@ -536,13 +545,15 @@ function probeStateTimers(
     const descriptor = timerDescriptors[index];
     const name = timerNames[index];
     if (!descriptor || !name) {
-      return;
+      return true;
     }
     try {
       defineProperty(g, name, descriptor);
     } catch (error) {
       void error;
+      return false;
     }
+    return descriptorMatches(getOwnPropertyDescriptor(g, name), descriptor);
   }
 
   function cancelTimerFn(fn: unknown, id: unknown) {
@@ -576,9 +587,11 @@ function probeStateTimers(
         cancelTimerFn(cancelIdleCallbackFn, id);
       }
       trackedTimers = [];
+      let restored = true;
       for (let index = 0; index < timerNames.length; index++) {
-        restoreTimer(index);
+        restored = restoreTimer(index) && restored;
       }
+      return restored;
     },
   };
 }
@@ -592,8 +605,11 @@ function probeStateTimers(
  * transparent timer proxies; `end()` cancels tracked timers and restores all
  * window state through the captured intrinsics.
  */
-export function probeStateController(g: Record<string, unknown>) {
-  const core = probeStateCore(g);
+export function probeStateController(
+  g: Record<string, unknown>,
+  probeStateIntrinsicBaseline: typeof import("./intrinsics.js").probeStateIntrinsicBaseline
+) {
+  const core = probeStateCore(g, probeStateIntrinsicBaseline);
   const resources = probeStateResources(g, core);
   const timers = probeStateTimers(g, core);
 
@@ -603,17 +619,22 @@ export function probeStateController(g: Record<string, unknown>) {
       return 0;
     },
     end() {
-      timers.end();
-      core.restoreIntrinsics();
-      core.restoreGlobals();
-      resources.restoreResources();
-      return 0;
+      const timersRestored = timers.end();
+      const intrinsicsRestored = core.restoreIntrinsics();
+      const globalsRestored = core.restoreGlobals();
+      const resourcesRestored = resources.restoreResources();
+      return timersRestored &&
+        intrinsicsRestored &&
+        globalsRestored &&
+        resourcesRestored
+        ? 1
+        : 0;
     },
   };
 }
 export interface ProbeStateController {
   readonly begin: () => void;
-  readonly end: () => void;
+  readonly end: () => boolean;
 }
 
 interface InstalledController {
@@ -647,10 +668,11 @@ function captureHandle(sandbox: EngineSandbox, name: string) {
 
 function installGuestController(sandbox: EngineSandbox) {
   const source = `(function () {
+    var probeStateIntrinsicBaseline = (${probeStateIntrinsicBaseline.toString()});
     var probeStateCore = (${probeStateCore.toString()});
     var probeStateResources = (${probeStateResources.toString()});
     var probeStateTimers = (${probeStateTimers.toString()});
-    var controller = (${probeStateController.toString()})(globalThis);
+    var controller = (${probeStateController.toString()})(globalThis, probeStateIntrinsicBaseline);
     globalThis.__cj_probe_begin = controller.begin;
     globalThis.__cj_probe_end = controller.end;
     return typeof controller.begin === "function" && typeof controller.end === "function";
@@ -707,9 +729,7 @@ export function createProbeStateController(sandbox: EngineSandbox) {
     },
     end: () => {
       const outcome = invokeController(sandbox, installed.end.handle);
-      if (!outcome.ok) {
-        return;
-      }
+      return Boolean(outcome.ok && outcome.value === 1);
     },
   } satisfies ProbeStateController;
 }

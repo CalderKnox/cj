@@ -72,16 +72,27 @@ export function runProbes(
     }
 
     controller?.begin();
+    let probeResult: ProbeResult | null = null;
+    let restorationFailed = false;
 
     try {
-      results.push(runProbe(sandbox, probe));
+      probeResult = runProbe(sandbox, probe);
     } finally {
       if (controller) {
-        controller.end();
+        restorationFailed = !controller.end();
         drainAsyncError(sandbox);
       } else if (state) {
         restoreProbeState(sandbox, state);
       }
+    }
+
+    if (restorationFailed) {
+      results.push(restorationFailureResult(probe, probeResult));
+      break;
+    }
+
+    if (probeResult) {
+      results.push(probeResult);
     }
   }
 
@@ -141,6 +152,35 @@ export function runProbes(
       )
     ),
   };
+}
+
+function restorationFailureResult(probe: Probe, base: ProbeResult | null) {
+  const reason = "probe state restoration failed";
+  const actual = "state-restoration-failed";
+  const valuesHash = hashJson([actual]);
+  if (base) {
+    return {
+      ...base,
+      status: "fail",
+      actual,
+      valuesHash,
+      reason,
+    } satisfies ProbeResult;
+  }
+  return {
+    id: probe.id,
+    category: probe.category,
+    description: probe.description,
+    status: "fail",
+    expected: "probe state restored",
+    actual,
+    valuesHash,
+    reason,
+    durationMs: 0,
+    truncated: false,
+    timedOut: false,
+    asyncError: null,
+  } satisfies ProbeResult;
 }
 
 function runProbe(sandbox: EngineSandbox, probe: Probe) {
