@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { runVvCli } from "./vv/cli.js";
 import { loadConfig } from "./vv/config.js";
 import { createEvidenceWriter } from "./vv/evidence.js";
+import type { EvidenceManifest } from "./vv/evidence.js";
+import type { EnvironmentWorktree } from "./vv/harness/environment.js";
 import { STAGE_ORDER } from "./vv/stage-order.js";
 
 const root = process.cwd();
@@ -219,7 +221,34 @@ function writeEvidenceRun(
     ...binding,
   });
 
-  writer.writeManifest({ ...binding, runId, stages: [...stages] });
+  const worktree: EnvironmentWorktree = {
+    available: true,
+    digestVersion: "cj-worktree-v2",
+    hash: "c".repeat(64),
+    files: 1,
+  };
+  const manifest: EvidenceManifest = {
+    ...binding,
+    runId,
+    stages: [...stages],
+    environment: {
+      node: "v-test",
+      platform: "test",
+      arch: "test",
+      timezone: "UTC",
+      package: { name: "cj", version: "test" },
+      toolVersions: {},
+      git: {
+        available: true,
+        commit: "d".repeat(40),
+        branch: "main",
+        dirty: false,
+      },
+      worktree,
+    },
+  };
+
+  writer.writeManifest(manifest);
 
   const meta = { ...binding, schemaVersion: 1, toolVersion: null };
 
