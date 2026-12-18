@@ -25,6 +25,7 @@
 | 判断能否改写 | [重建封闭范围](docs/reconstruction-closed-scope.md) | [Bundle 重建](docs/bundle-rebuild.md) 的守卫与拒绝边界 |
 | 判断能否交付 | [还原规格](docs/restore-spec.md) | [引擎验证](docs/engine-verification.md) 与 [clean 规格](docs/clean-spec.md) |
 | 贡献代码或更新门禁 | [仓库约定](AGENTS.md) | [V&V 规范](docs/verification-validation.md) 与 [本体](ontology/README.md) |
+| 并行修复语义与验证问题 | [语义可靠性与验证改进计划](docs/improvement-plan.md) | 反例、工作包依赖、接受与拒绝条件 |
 | 回顾历史结果 | [CHANGELOG](CHANGELOG.md) | 对应验收报告中的提交、环境和证据身份 |
 
 ## 使用

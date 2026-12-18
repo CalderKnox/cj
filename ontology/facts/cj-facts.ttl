@@ -2805,6 +2805,11 @@ cj:reconstructionInverseDoc a cj:Document ;
     rdfs:comment "成对语料逆问题的规范形、独立 oracle、证书与基准定义。"@zh ;
     cj:sourceFile "docs/reconstruction-inverse-problem.md" .
 
+cj:improvementPlanDoc a cj:Document ;
+    rdfs:label "docs/improvement-plan.md"@en ;
+    rdfs:comment "语义可靠性与验证改进计划，记录审查反例、并行工作包和验收条件。"@zh ;
+    cj:sourceFile "docs/improvement-plan.md" .
+
 cj:analysisReconstructionPlanDoc a cj:Document ;
     rdfs:label "docs/analysis-reconstruction-maximization-plan.md"@en ;
     rdfs:comment "只读分析与可证重建的分阶段规划及放行条件。"@zh ;
