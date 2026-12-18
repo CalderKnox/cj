@@ -1262,7 +1262,7 @@ cj:unreferencedBindingPureInitGuard a cj:Guard ;
     cj:guardCode "unreferenced-binding-pure-init" ;
     cj:documentedIn cj:bundleRebuildDoc ;
     cj:verifiedBy cj:formalLane , cj:rebuildLane ;
-    cj:evidence "packages/verification/src/restore/adjudication-dead-bindings.test.ts covers ordinary const acceptance and using / await using refusal with resource-declaration audit entries; packages/verification/src/restore/reduction.test.ts confirms resource declarations and functions nested in resource initializers produce no covering reduction candidate" .
+    cj:evidence "packages/verification/src/restore/adjudication-dead-bindings.test.ts covers ordinary const acceptance and using / await using refusal with resource-declaration audit entries; collectFunctionCandidate in packages/restore/src/verified-reduction-candidates.ts checks both enclosing resource declarations and declarations within the function via containsResourceDeclaration. packages/verification/src/restore/reduction.test.ts confirms resource declarations and functions nested in resource initializers produce no covering reduction candidate" .
 
 cj:unusedCatchBindingGuard a cj:Guard ;
     rdfs:label "unused-catch-binding"@en ;

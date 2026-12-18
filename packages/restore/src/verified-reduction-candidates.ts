@@ -74,48 +74,10 @@ export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
 
   traverse(ast, {
     VariableDeclaration(path) {
-      if (isResourceDeclaration(path.node)) {
-        hasResourceDeclaration = true;
-      }
+      hasResourceDeclaration ||= isResourceDeclaration(path.node);
     },
     Function(path) {
-      if (
-        !path.isFunctionDeclaration() &&
-        !path.isFunctionExpression() &&
-        !path.isArrowFunctionExpression()
-      ) {
-        return;
-      }
-
-      const { body, start, end } = path.node;
-
-      if (!body || start == null || end == null) {
-        return;
-      }
-
-      if (containsResourceDeclaration(path)) {
-        return;
-      }
-
-      const bodyLength = (body.end ?? 0) - (body.start ?? 0);
-
-      if (bodyLength < settings.minBodyBytes) {
-        return;
-      }
-
-      if (body.type === "BlockStatement" && body.body.length === 0) {
-        return;
-      }
-
-      candidates.push({
-        kind: "stub-function-body",
-        nodeType: path.node.type,
-        start,
-        end,
-        estimate: Math.max(0, bodyLength - 2),
-        label: functionLabel(path.node),
-        staticallyDead: isStaticallyDeadFunction(path),
-      });
+      collectFunctionCandidate(path, candidates, settings);
     },
     VariableDeclarator(path) {
       const { init, id, start, end } = path.node;
@@ -369,6 +331,50 @@ export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
   }
 
   return candidates;
+}
+
+function collectFunctionCandidate(
+  path: NodePath<t.Function>,
+  candidates: ReductionCandidate[],
+  settings: ReductionSettings
+) {
+  if (
+    !path.isFunctionDeclaration() &&
+    !path.isFunctionExpression() &&
+    !path.isArrowFunctionExpression()
+  ) {
+    return;
+  }
+
+  const { body, start, end } = path.node;
+
+  if (
+    !body ||
+    start == null ||
+    end == null ||
+    containsResourceDeclaration(path)
+  ) {
+    return;
+  }
+
+  const bodyLength = (body.end ?? 0) - (body.start ?? 0);
+
+  if (
+    bodyLength < settings.minBodyBytes ||
+    (body.type === "BlockStatement" && body.body.length === 0)
+  ) {
+    return;
+  }
+
+  candidates.push({
+    kind: "stub-function-body",
+    nodeType: path.node.type,
+    start,
+    end,
+    estimate: Math.max(0, bodyLength - 2),
+    label: functionLabel(path.node),
+    staticallyDead: isStaticallyDeadFunction(path),
+  });
 }
 
 /**
