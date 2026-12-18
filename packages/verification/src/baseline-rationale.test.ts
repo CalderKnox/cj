@@ -236,6 +236,28 @@ describe("assert-baseline-rationale", () => {
     expect(result.status, result.stderr).toBe(0);
   });
 
+  it.each(["<!--->", "<!-->", "<!-- note --!>"])(
+    "accepts a rationale after the HTML comment close form %s",
+    (comment) => {
+      const result = assertRationale(
+        baseline,
+        `## Baseline\n${comment}\n${"a".repeat(40)}\n`
+      );
+
+      expect(result.status, result.stderr).toBe(0);
+    }
+  );
+
+  it.each([
+    ["incomplete --! close", `<!-- note --! ${"填充".repeat(30)}`],
+    ["non-leading arrow", `<!-- note -> ${"填充".repeat(30)}`],
+  ])("rejects a truly unclosed HTML comment (%s)", (_name, comment) => {
+    const result = assertRationale(baseline, `## Baseline\n${comment}`);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/Found 0 characters/u);
+  });
+
   it("reports a usage error for missing arguments", () => {
     const result = spawnSync(process.execPath, [script], { encoding: "utf8" });
 

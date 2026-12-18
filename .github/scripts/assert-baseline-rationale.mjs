@@ -28,6 +28,33 @@ const HEADING = /^#{1,6}\s/u;
 const RATIONALE_HEADING = /baseline|threshold|基线|阈值/iu;
 const MIN_RATIONALE_CHARS = 40;
 
+function findCommentEnd(body, start) {
+  if (body.startsWith(">", start)) {
+    return start + 1;
+  }
+
+  if (body.startsWith("->", start)) {
+    return start + 2;
+  }
+
+  const standard = body.indexOf("-->", start);
+  const bang = body.indexOf("--!>", start);
+
+  if (standard < 0 && bang < 0) {
+    return -1;
+  }
+
+  if (standard < 0) {
+    return bang + 4;
+  }
+
+  if (bang < 0) {
+    return standard + 3;
+  }
+
+  return standard <= bang ? standard + 3 : bang + 4;
+}
+
 function withoutHtmlComments(body) {
   let result = "";
   let index = 0;
@@ -42,13 +69,13 @@ function withoutHtmlComments(body) {
 
     result += body.slice(index, open);
 
-    const close = body.indexOf("-->", open + 4);
+    const close = findCommentEnd(body, open + 4);
 
     if (close < 0) {
       break;
     }
 
-    index = close + 3;
+    index = close;
   }
 
   return result;
