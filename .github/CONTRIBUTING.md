@@ -32,7 +32,7 @@
 
 ## 4. 完成定义
 
-`pnpm vv` 是仓库级定义：CI 的 `Trusted V&V` job 在 PR / merge_group 上先用 base 提交的验证器、非测试辅助模块、脚本 / actions、包清单与锁文件、构建 / 测试配置覆盖候选检出（覆盖发生在安装与候选代码执行之前），再运行同一条命令；`Candidate V&V` job 原样检出候选提交，直接调用候选构建与真实 `packages/verification/dist/vv/cli.js all` 入口，其证据在独立 clean job 中由 base 的 `.github/scripts/assert-stage.mjs` 核验。每个阶段各有独立 gate（`.github/workflows/reusable-ci.yml`），gate 始终运行并在必需路径失败时显式失败。`push` 到 main、手动执行与未来的定时调用只运行一次完整 V&V。它需要 `open-ontologies` v2.1.0 在 `PATH` 上；CI 由 `.github/actions/setup-environment/action.yml` 固定安装。
+`pnpm vv` 是仓库级定义：CI 的 `Trusted V&V` job 在 PR / merge_group 上先用 base 提交的验证器、全部非测试辅助模块、ontology schema / shapes、脚本 / actions、包清单与锁文件、构建 / 测试配置覆盖候选检出（覆盖发生在安装与候选代码执行之前，并移除嵌套 `node_modules` / 预置 `dist`），再运行同一条命令；`Candidate V&V` job 原样检出候选提交，直接调用候选构建与真实 `packages/verification/dist/vv/cli.js all` 入口，其证据在独立 clean job 中由 base 的 `.github/scripts/assert-stage.mjs` 核验。每个阶段各有独立 gate（`.github/workflows/reusable-ci.yml`），gate 始终运行并在必需路径失败时显式失败。`push` 到 main、手动执行与未来的定时调用只运行一次完整 V&V。它需要 `open-ontologies` v2.1.0 在 `PATH` 上；CI 由 `.github/actions/setup-environment/action.yml` 固定安装。
 
 以下规则已由 CI 或测试强制，不在本文重复：阶段顺序与 lane 计数、fail-closed 回退（`packages/verification/src/acceptance/clean.test.ts`）、pass 登记与事实标识符漂移（`packages/verification/src/ontology-facts.test.ts`）、公共 API 破坏性漂移（`packages/verification/src/vv/checks/api-compat.ts`）、基线 / 阈值变更的 PR 描述理由（`.github/scripts/assert-baseline-rationale.mjs`）、文档引用的脚本 / 命令 / 路径（`packages/verification/src/docs-sync.test.ts`）。
 
@@ -59,7 +59,7 @@
 
 - `CODEOWNERS` 指定审查归属。
 - 必需检查：`.github/workflows/reusable-ci.yml` 的各 job，以及 CodeQL / Dependency Review（按分支保护配置）。
-- PR 的 `packages/verification/src/` 非测试模块（`packages/verification/src/vv/`、`packages/verification/src/rebuild/fixtures.ts`、`packages/verification/src/reconstruction/benchmark.ts`、`packages/verification/src/reconstruction/certificate.ts` 等）、CI 脚本 / actions、构建与测试配置、根包清单 / 锁文件不会作为门禁裁判：PR / merge_group 的 Trusted V&V 从 base 提交覆盖这些路径后再安装并运行 V&V，候选路径原样运行候选验证器、配置与真实 CLI 入口并由独立 clean job 核验证据；PR 只能改变被测的 `packages/*/src`、候选 `*.test.ts` 与 `packages/verification/src/` 测试文件；`.github/scripts/assert-stage.mjs` 还会从 `run-manifest.json` 独立校验累计证据链。修改门禁本身需要维护者显式绕过或单独的基础设施 PR。Trusted V&V 的 test 阶段仍会在同一 runner 上执行候选测试代码，不是恶意代码安全沙箱。
+- PR 的 `packages/verification/src/` 非测试模块（`packages/verification/src/vv/`、`packages/verification/src/rebuild/fixtures.ts`、`packages/verification/src/reconstruction/benchmark.ts`、`packages/verification/src/reconstruction/certificate.ts` 等）、`ontology/schema/`、`ontology/shapes/`、CI 脚本 / actions、构建与测试配置、根包清单 / 锁文件不会作为门禁裁判：PR / merge_group 的 Trusted V&V 从 base 提交覆盖这些路径后再安装并运行 V&V，候选路径原样运行候选验证器、配置与真实 CLI 入口并由独立 clean job 核验证据；PR 只能改变被测的 `packages/*/src`、候选 `*.test.ts`、`ontology/facts/` 与 `packages/verification/src/` 测试文件；`.github/scripts/assert-stage.mjs` 还会从 `run-manifest.json` 独立校验累计证据链。修改门禁本身需要维护者显式绕过或单独的基础设施 PR。V&V judge 会在同一 runner 进程内导入并执行候选业务源码，test 阶段还执行候选测试；`GITHUB_ENV` / `GITHUB_PATH` 禁用与 `PATH` 重置只能降低误重定向风险，这不是恶意代码安全沙箱。
 - 审查关注：语义是否保持、证据是否可复现、是否引入未证明的泛化、是否破坏分层。
 - 维护者可以要求拆分 PR、补充反例或先更新规范，再继续审查。
 

@@ -27,6 +27,9 @@ const BASE_FILES = {
   ".github/scripts/trusted-only.mjs": "// trusted only\n",
   "oxfmt.config.ts": "// trusted oxfmt\n",
   "oxlint.config.ts": "// trusted oxlint\n",
+  "ontology/schema/cj-ontology.ttl": "# trusted ontology schema\n",
+  "ontology/shapes/cj-invariants.sparql": "# trusted invariants\n",
+  "ontology/shapes/cj-shapes.ttl": "# trusted shapes\n",
   "package.json": '{"name":"trusted","scripts":{"vv":"trusted"}}\n',
   "packages/core/package.json": '{"name":"core-trusted"}\n',
   "packages/core/tsconfig.json": '{"trusted":true}\n',
@@ -278,6 +281,34 @@ function currentRunId() {
   return new Date().toISOString().replaceAll(/[:.]/g, "-");
 }
 
+function runIdToIso(runId: string) {
+  return runId.replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/u, "T$1:$2:$3.$4Z");
+}
+
+interface RunManifestOverrides {
+  readonly runId?: string;
+  readonly startedAt?: string;
+  readonly writtenAt?: string;
+}
+
+function writeRunManifest(
+  runDir: string,
+  runId: string,
+  overrides: RunManifestOverrides = {}
+) {
+  const iso = runIdToIso(runId);
+
+  writeFile(
+    path.join(runDir, "run-manifest.json"),
+    `${JSON.stringify({
+      runId,
+      startedAt: iso,
+      writtenAt: iso,
+      ...overrides,
+    })}\n`
+  );
+}
+
 describe("CI dual-validator V&V workflow contract", () => {
   it("defines independent trusted, candidate and clean verification jobs", () => {
     const trusted = jobBlock("vv-trusted");
@@ -369,10 +400,20 @@ describe("CI dual-validator V&V workflow contract", () => {
       'if [ "$(git -C .trusted rev-parse HEAD)" != "$TRUSTED_SHA" ]'
     );
     expect(script).toContain("git -C .trusted status --porcelain");
-    expect(script).toContain("git -C .trusted ls-files -v | grep -q '^[a-z]'");
+    expect(script).toContain("git -C .trusted ls-files -v | grep -qv '^H '");
     expect(script).toContain(".trusted/.git/info/exclude");
     expect(script).toContain(
       "rsync -a --delete --exclude='*.test.ts' .trusted/packages/verification/src/ packages/verification/src/"
+    );
+    expect(script).toContain(
+      "rm -rf -- node_modules packages/*/node_modules packages/*/dist .pnpm-store"
+    );
+    expect(script).toContain("-name node_modules");
+    expect(script).toContain(
+      "rsync -a --delete .trusted/ontology/schema/ ontology/schema/"
+    );
+    expect(script).toContain(
+      "rsync -a --delete .trusted/ontology/shapes/ ontology/shapes/"
     );
     expect(script).toContain("pnpm-lock.yaml");
     expect(script).toContain("packages/*/package.json");
@@ -436,6 +477,37 @@ describe("CI dual-validator V&V workflow contract", () => {
     writeFile(
       path.join(directory, "packages/core/node_modules/fake/index.js"),
       "evil\n"
+    );
+    writeFile(
+      path.join(directory, "packages/node_modules/fake/index.js"),
+      "evil\n"
+    );
+    writeFile(
+      path.join(
+        directory,
+        "packages/verification/dist/node_modules/fake/index.js"
+      ),
+      "evil\n"
+    );
+    writeFile(
+      path.join(directory, "packages/verification/dist/fake.js"),
+      "evil\n"
+    );
+    writeFile(
+      path.join(directory, "ontology/schema/cj-ontology.ttl"),
+      "# candidate schema\n"
+    );
+    writeFile(
+      path.join(directory, "ontology/shapes/cj-shapes.ttl"),
+      "# candidate shapes\n"
+    );
+    writeFile(
+      path.join(directory, "ontology/shapes/cj-invariants.sparql"),
+      "# candidate invariants\n"
+    );
+    writeFile(
+      path.join(directory, "ontology/facts/cj-facts.ttl"),
+      "# candidate facts\n"
     );
     writeFile(
       path.join(directory, "scripts/clean-cj-dist.mjs"),
@@ -565,6 +637,36 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(
       fs.existsSync(path.join(directory, "packages/core/node_modules"))
     ).toBe(false);
+    expect(fs.existsSync(path.join(directory, "packages/node_modules"))).toBe(
+      false
+    );
+    expect(
+      fs.existsSync(path.join(directory, "packages/verification/dist"))
+    ).toBe(false);
+    expect(
+      fs.readFileSync(
+        path.join(directory, "ontology/schema/cj-ontology.ttl"),
+        "utf-8"
+      )
+    ).toBe("# trusted ontology schema\n");
+    expect(
+      fs.readFileSync(
+        path.join(directory, "ontology/shapes/cj-shapes.ttl"),
+        "utf-8"
+      )
+    ).toBe("# trusted shapes\n");
+    expect(
+      fs.readFileSync(
+        path.join(directory, "ontology/shapes/cj-invariants.sparql"),
+        "utf-8"
+      )
+    ).toBe("# trusted invariants\n");
+    expect(
+      fs.readFileSync(
+        path.join(directory, "ontology/facts/cj-facts.ttl"),
+        "utf-8"
+      )
+    ).toBe("# candidate facts\n");
     expect(fs.readFileSync(outsideSentinel, "utf-8")).toBe("keep\n");
     expect(fs.existsSync(path.join(outside, "assert-stage.mjs"))).toBe(false);
 
@@ -602,6 +704,22 @@ describe("CI dual-validator V&V workflow contract", () => {
 
     expect(assumed.status).toBe(1);
     expect(assumed.stderr).toContain("assume-unchanged");
+
+    const skipDirectory = temporaryDirectory("cj-trusted-skip-");
+    const skipFixture = writeBaseFixture(skipDirectory);
+
+    git(skipFixture.trustedRoot, ["update-index", "--skip-worktree", target]);
+    writeFile(
+      path.join(skipFixture.trustedRoot, target),
+      "// modified while skip-worktree\n"
+    );
+    const skipped = runBash(script, {
+      cwd: skipDirectory,
+      env: { TRUSTED_SHA: skipFixture.baseSha },
+    });
+
+    expect(skipped.status).toBe(1);
+    expect(skipped.stderr).toContain("skip-worktree");
 
     const excludeDirectory = temporaryDirectory("cj-trusted-exclude-");
     const excludeFixture = writeBaseFixture(excludeDirectory);
@@ -885,7 +1003,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     const futureRun = path.join(reports, "2099-01-01T00-00-00-000Z");
     const oldRun = path.join(reports, "2020-01-01T00-00-00-000Z");
 
-    writeFile(path.join(futureRun, "run-manifest.json"), "{}\n");
+    writeRunManifest(futureRun, "2099-01-01T00-00-00-000Z");
     const cleared = runBash(clearScript, { cwd: directory });
 
     expect(cleared.status, cleared.stderr).toBe(0);
@@ -900,7 +1018,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain("Expected exactly one");
 
-    writeFile(path.join(futureRun, "run-manifest.json"), "{}\n");
+    writeRunManifest(futureRun, "2099-01-01T00-00-00-000Z");
     const future = runBash(checkScript, {
       cwd: directory,
       env: { NODE_BIN: process.execPath, START_EPOCH: startEpoch },
@@ -910,7 +1028,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(future.stderr).toContain("not bound to this invocation");
 
     fs.rmSync(futureRun, { force: true, recursive: true });
-    writeFile(path.join(oldRun, "run-manifest.json"), "{}\n");
+    writeRunManifest(oldRun, "2020-01-01T00-00-00-000Z");
     const old = runBash(checkScript, {
       cwd: directory,
       env: { NODE_BIN: process.execPath, START_EPOCH: startEpoch },
@@ -923,7 +1041,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     const runId = currentRunId();
     const realRun = path.join(reports, runId);
 
-    writeFile(path.join(realRun, "run-manifest.json"), "{}\n");
+    writeRunManifest(realRun, runId);
     const fakeBin = path.join(directory, "fake-bin");
 
     writeFile(path.join(fakeBin, "node"), "#!/bin/sh\nexit 1\n");
@@ -940,7 +1058,26 @@ describe("CI dual-validator V&V workflow contract", () => {
 
     expect(hijackedPath.status, hijackedPath.stderr).toBe(0);
 
-    writeFile(path.join(futureRun, "run-manifest.json"), "{}\n");
+    writeRunManifest(realRun, runId, { runId: "2099-01-01T00-00-00-000Z" });
+    const mismatched = runBash(checkScript, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath, START_EPOCH: startEpoch },
+    });
+
+    expect(mismatched.status).toBe(1);
+    expect(mismatched.stderr).toContain("does not match directory");
+
+    writeRunManifest(realRun, runId, { startedAt: "2020-01-01T00:00:00.000Z" });
+    const mismatchedStart = runBash(checkScript, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath, START_EPOCH: startEpoch },
+    });
+
+    expect(mismatchedStart.status).toBe(1);
+    expect(mismatchedStart.stderr).toContain("startedAt does not match run id");
+
+    writeRunManifest(realRun, runId);
+    writeRunManifest(futureRun, "2099-01-01T00-00-00-000Z");
     const multiple = runBash(checkScript, {
       cwd: directory,
       env: { NODE_BIN: process.execPath, START_EPOCH: startEpoch },
@@ -956,10 +1093,10 @@ describe("CI dual-validator V&V workflow contract", () => {
     const directory = temporaryDirectory("cj-candidate-freshness-");
     const reports = path.join(directory, ".vv", "reports");
 
-    writeFile(
-      path.join(reports, "2099-01-01T00-00-00-000Z", "run-manifest.json"),
-      "{}\n"
-    );
+    const futureId = "2099-01-01T00-00-00-000Z";
+    const futureRun = path.join(reports, futureId);
+
+    writeRunManifest(futureRun, futureId);
     const future = runBash(script, {
       cwd: directory,
       env: { NODE_BIN: process.execPath },
@@ -968,14 +1105,11 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(future.status).toBe(1);
     expect(future.stderr).toContain("not fresh for this workflow run");
 
-    fs.rmSync(path.join(reports, "2099-01-01T00-00-00-000Z"), {
-      force: true,
-      recursive: true,
-    });
-    writeFile(
-      path.join(reports, "2020-01-01T00-00-00-000Z", "run-manifest.json"),
-      "{}\n"
-    );
+    fs.rmSync(futureRun, { force: true, recursive: true });
+    const oldId = "2020-01-01T00-00-00-000Z";
+    const oldRun = path.join(reports, oldId);
+
+    writeRunManifest(oldRun, oldId);
     const old = runBash(script, {
       cwd: directory,
       env: { NODE_BIN: process.execPath },
@@ -984,17 +1118,50 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(old.status).toBe(1);
     expect(old.stderr).toContain("not fresh for this workflow run");
 
-    fs.rmSync(path.join(reports, "2020-01-01T00-00-00-000Z"), {
-      force: true,
-      recursive: true,
-    });
-    writeFile(path.join(reports, currentRunId(), "run-manifest.json"), "{}\n");
+    fs.rmSync(oldRun, { force: true, recursive: true });
+    const freshId = currentRunId();
+    const freshRun = path.join(reports, freshId);
+
+    writeRunManifest(freshRun, freshId);
     const fresh = runBash(script, {
       cwd: directory,
       env: { NODE_BIN: process.execPath },
     });
 
     expect(fresh.status, fresh.stderr).toBe(0);
+
+    writeRunManifest(freshRun, freshId, { runId: oldId });
+    const mismatched = runBash(script, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath },
+    });
+
+    expect(mismatched.status).toBe(1);
+    expect(mismatched.stderr).toContain("does not match directory");
+
+    writeRunManifest(freshRun, freshId, { startedAt: "not-a-date" });
+    const invalidStart = runBash(script, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath },
+    });
+
+    expect(invalidStart.status).toBe(1);
+    expect(invalidStart.stderr).toContain("Invalid V&V manifest timestamps");
+
+    writeRunManifest(freshRun, freshId);
+    const secondId = new Date(Date.now() + 1000)
+      .toISOString()
+      .replaceAll(/[:.]/g, "-");
+    const secondRun = path.join(reports, secondId);
+
+    writeRunManifest(secondRun, secondId);
+    const multiple = runBash(script, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath },
+    });
+
+    expect(multiple.status).toBe(1);
+    expect(multiple.stderr).toContain("Expected exactly one V&V evidence run");
   });
 
   it("keeps stage gates on trusted evidence and preserves compatibility checks", () => {
