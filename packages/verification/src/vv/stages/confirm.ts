@@ -1,4 +1,5 @@
 import {
+  artifactWorktreeDigestIssues,
   collectBindingEnvironment,
   computeChain,
   computePayloadHash,
@@ -170,6 +171,8 @@ export async function runConfirm(ctx: StageContext) {
       )
     );
   }
+
+  bindingFailures.push(...artifactWorktreeDigestIssues(ctx.artifacts));
 
   checks.push(
     bindingFailures.length === 0

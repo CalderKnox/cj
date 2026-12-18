@@ -4,7 +4,11 @@ import path from "node:path";
 import type { JsonSerializable } from "@cj/engine/hash.js";
 
 import { normalizeRepoRelativePath } from "./config.js";
-import { collectGit, collectWorktree } from "./harness/environment.js";
+import {
+  collectGit,
+  collectWorktree,
+  WORKTREE_DIGEST_VERSION,
+} from "./harness/environment.js";
 import type {
   EnvironmentGit,
   EnvironmentWorktree,
@@ -37,6 +41,7 @@ export interface StageEvidence {
   chainHash: string;
   artifact: string;
   writtenAt: string;
+  worktreeDigestVersion?: string;
 }
 
 /** 证据链中的一步。 */
@@ -980,15 +985,83 @@ export function computeChain(
   return { genesis, chainHash: chain, steps };
 }
 
+/** 读取 manifest 记录的工作树摘要版本；旧版 manifest 返回 null。 */
+export function manifestWorktreeDigestVersion(
+  manifest: ManifestLike | null | undefined
+) {
+  const version = manifest?.environment?.worktree?.digestVersion;
+
+  return typeof version === "string" && version !== "" ? version : null;
+}
+
+/**
+ * 阶段产物必须绑定当前工作树摘要版本，禁止把旧版摘要生成的阶段产物
+ * 拼接进新 manifest 的证据链。
+ */
+export function artifactWorktreeDigestIssues(
+  artifacts: ArtifactMap,
+  stages: readonly StageName[] = STAGE_ORDER
+) {
+  const issues: JsonValue[] = [];
+
+  for (const stage of stages) {
+    const artifact = artifacts[stage];
+
+    if (!artifact?.evidence) {
+      continue;
+    }
+
+    const actual = artifact.evidence.worktreeDigestVersion ?? null;
+
+    if (actual !== WORKTREE_DIGEST_VERSION) {
+      issues.push({
+        stage,
+        field: "worktreeDigestVersion",
+        expected: WORKTREE_DIGEST_VERSION,
+        actual,
+        code: "worktree-digest-version-mismatch",
+      });
+    }
+  }
+
+  return issues;
+}
+
+/** manifest 与既有阶段产物必须属于同一工作树摘要版本。 */
+export function worktreeDigestBindingIssues(
+  manifest: ManifestLike | null | undefined,
+  artifacts: ArtifactMap
+) {
+  const issues = artifactWorktreeDigestIssues(artifacts);
+
+  if (manifest) {
+    const actual = manifestWorktreeDigestVersion(manifest);
+
+    if (actual !== WORKTREE_DIGEST_VERSION) {
+      issues.push({
+        stage: "manifest",
+        field: "worktreeDigestVersion",
+        expected: WORKTREE_DIGEST_VERSION,
+        actual,
+        code: "worktree-digest-version-mismatch",
+      });
+    }
+  }
+
+  return issues;
+}
+
 /** 新运行与重跑共用同一证据信封；落盘成功后调用方才能更新链。 */
 export function persistStage(
   outDir: string,
   stage: StageName,
   result: StageArtifact,
-  previous: string
+  previous: string,
+  options: { worktreeDigestVersion?: string | null } = {}
 ) {
   const payloadHash = computePayloadHash(result);
   const nextChain = sha256(`${previous}:${payloadHash}`);
+  const worktreeDigestVersion = options.worktreeDigestVersion;
 
   const finalResult: StageArtifact = {
     ...result,
@@ -999,6 +1072,10 @@ export function persistStage(
       chainHash: nextChain,
       artifact: stageFile(stage),
       writtenAt: new Date().toISOString(),
+      ...(typeof worktreeDigestVersion === "string" &&
+      worktreeDigestVersion !== ""
+        ? { worktreeDigestVersion }
+        : {}),
     } satisfies BaseArtifactEvidence,
   };
 
@@ -1019,6 +1096,7 @@ export function createEvidenceWriter({
   let chain = genesisHash({ configHash, corpusHash });
   let manifestHash: string | null = null;
   let manifestStages: readonly string[] | null = null;
+  let worktreeDigestVersion: string | null = null;
   const artifacts: StageName[] = [];
 
   const writer: EvidenceWriter = {
@@ -1048,6 +1126,8 @@ export function createEvidenceWriter({
 
       const next = { ...manifest, writtenAt: new Date().toISOString() };
       refreshManifestBaseline(next);
+      worktreeDigestVersion =
+        manifestWorktreeDigestVersion(next) ?? WORKTREE_DIGEST_VERSION;
       const nextManifestHash = computeManifestDigest(next);
       const nextChain = genesisHash({
         configHash,
@@ -1079,7 +1159,9 @@ export function createEvidenceWriter({
         );
       }
 
-      const saved = persistStage(outDir, stage, result, chain);
+      const saved = persistStage(outDir, stage, result, chain, {
+        worktreeDigestVersion,
+      });
       chain = saved.chainHash;
       artifacts.push(stage);
 
@@ -1153,6 +1235,19 @@ export function validateStageEvidence(
     !Number.isFinite(Date.parse(writtenAt))
   ) {
     invalidStageEvidence(file, "evidence.writtenAt must be an ISO timestamp");
+  }
+
+  const worktreeDigestVersion = Reflect.get(evidence, "worktreeDigestVersion");
+
+  if (
+    worktreeDigestVersion !== undefined &&
+    (typeof worktreeDigestVersion !== "string" ||
+      worktreeDigestVersion.length === 0)
+  ) {
+    invalidStageEvidence(
+      file,
+      "evidence.worktreeDigestVersion must be a non-empty string"
+    );
   }
 
   if (options.checkPayload !== false) {

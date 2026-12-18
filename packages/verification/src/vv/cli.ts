@@ -23,7 +23,9 @@ import {
   genesisHash,
   loadArtifacts,
   loadManifest,
+  manifestWorktreeDigestVersion,
   persistStage,
+  worktreeDigestBindingIssues,
   writeJsonAtomic,
   writeTextAtomic,
 } from "./evidence.js";
@@ -687,13 +689,25 @@ async function runAgainstExistingEvidence(
   const bindingMismatch =
     manifest.configHash !== contextOptions.configHash ||
     manifest.corpusHash !== contextOptions.corpusHash;
+  const digestVersionMismatch =
+    worktreeDigestBindingIssues(manifest, artifacts).length > 0;
+  const commandIndex = STAGE_ORDER.indexOf(command);
+  const removedStages: readonly StageName[] = STAGE_ORDER.slice(
+    commandIndex + 1
+  );
 
-  if (bindingMismatch) {
+  if (bindingMismatch || digestVersionMismatch) {
+    const visibleArtifacts: ArtifactMap = { ...artifacts };
+
+    for (const stage of removedStages) {
+      delete visibleArtifacts[stage];
+    }
+
     const ctx = createContext({
       ...contextOptions,
       environment,
       manifest,
-      artifacts,
+      artifacts: visibleArtifacts,
       writer: null,
       options: {
         ...contextOptions.options,
@@ -716,11 +730,6 @@ async function runAgainstExistingEvidence(
 
     return exitCode;
   }
-
-  const commandIndex = STAGE_ORDER.indexOf(command);
-  const removedStages: readonly StageName[] = STAGE_ORDER.slice(
-    commandIndex + 1
-  );
 
   for (const stage of removedStages) {
     delete artifacts[stage];
@@ -822,6 +831,7 @@ function createExistingEvidenceWriter({
 }: ExistingWriterOptions) {
   const genesis = genesisHash({ configHash, corpusHash, manifest });
   let chain = latestChainHash(artifacts, genesis);
+  const worktreeDigestVersion = manifestWorktreeDigestVersion(manifest);
   const written: StageName[] = [];
   const writer: EvidenceWriter = {
     outDir,
@@ -849,7 +859,9 @@ function createExistingEvidenceWriter({
       }
 
       const previous = previousChainHash(artifacts, stage, genesis);
-      const saved = persistStage(outDir, stage, result, previous);
+      const saved = persistStage(outDir, stage, result, previous, {
+        worktreeDigestVersion,
+      });
       chain = saved.chainHash;
       artifacts[stage] = saved.result;
       if (!written.includes(stage)) {
@@ -893,6 +905,12 @@ function rebaseExistingChain(
   manifest: EvidenceManifest,
   { configHash, corpusHash }: RebaseBinding
 ) {
+  if (worktreeDigestBindingIssues(manifest, artifacts).length > 0) {
+    throw new Error(
+      "Cannot rebase evidence with mismatched worktree digest versions"
+    );
+  }
+
   let chain = genesisHash({ configHash, corpusHash, manifest });
 
   for (const stage of STAGE_ORDER) {

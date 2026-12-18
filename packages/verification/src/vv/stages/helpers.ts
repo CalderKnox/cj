@@ -297,6 +297,7 @@ export interface ArtifactEvidence {
   chainHash: string;
   artifact: string;
   writtenAt: string;
+  worktreeDigestVersion?: string;
 }
 
 /** 阶段产物里的绑定元数据。 */
@@ -449,6 +450,7 @@ export interface StageArtifacts {
 /** 工作树快照。 */
 export interface WorktreeSnapshot {
   available?: boolean;
+  digestVersion?: string | null;
   hash?: string | null;
   files?: number | null;
   reason?: string | null;

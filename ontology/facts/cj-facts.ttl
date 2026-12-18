@@ -3103,8 +3103,8 @@ cj:cliScriptsHardeningNinthComponent a cj:Component ;
 
 cj:vvWorktreeDigestComponent a cj:Component ;
     rdfs:label "V&V worktree digest file type binding"@en ;
-    rdfs:comment "工作树摘要升级为 cj-worktree-v2：每个条目显式记录 kind（file / symlink / issue），普通文件哈希原始字节，符号链接仅哈希链接文本且不跟随目标，消除普通文件含 symlink:x 与链接到 x 的歧义；confirm / accept 当前环境重验拒绝旧摘要版本（worktree-digest-version-mismatch）与问题条目（worktree-entry-issue），旧证据必须整链重新生成，禁止拼接不同摘要版本的阶段产物。"@zh ;
+    rdfs:comment "工作树摘要升级为 cj-worktree-v2：每个条目显式记录 kind（file / symlink / issue），普通文件哈希原始字节，符号链接仅哈希链接文本且不跟随目标，消除普通文件含 symlink:x 与链接到 x 的歧义；读取通过 O_NOFOLLOW 描述符与 fstat / 重新 lstat / realpath 校验避免路径替换竞态；阶段产物 evidence.worktreeDigestVersion 绑定摘要版本，confirm / accept 拒绝旧摘要版本（worktree-digest-version-mismatch）、问题条目（worktree-entry-issue）与跨版本阶段产物；独立 confirm / accept 在重绑前先检查 manifest 与既有产物版本，混合版本失败且不改写证据，rebaseExistingChain 也拒绝跨版本重绑。"@zh ;
     cj:sourceFile "packages/verification/src/vv/harness/environment.ts" ;
-    cj:evidence "packages/verification/src/wave8-vv-harness-residual.test.ts and packages/verification/src/wave8-vv-acceptance.test.ts cover worktree digest kind binding, symlink target stability, read failure and confirm / accept revalidation acceptance and refusal" ;
+    cj:evidence "packages/verification/src/wave8-vv-harness-residual.test.ts, packages/verification/src/wave8-vv-acceptance.test.ts and packages/verification/src/wave8-vv-orchestration.test.ts cover worktree digest kind binding, symlink target stability, read failure, artifact version binding, mixed-version CLI rejection without mutation and confirm / accept revalidation acceptance and refusal" ;
     cj:dependsOn cj:vvHardeningEighthComponent ;
     cj:documentedIn cj:verificationValidationDoc .

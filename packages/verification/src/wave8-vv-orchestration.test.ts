@@ -610,6 +610,75 @@ describe("V&V orchestration failure handling", () => {
     );
   });
 
+  it("rejects old worktree digest artifacts without rebasing existing evidence", async () => {
+    const cwd = prepareGitCwd();
+    const outDir = path.join(cwd, ".vv", "mixed-digest");
+    const deps = depsFor(cwd, { environment: collectEnvironment({ cwd }) });
+    const firstCode = await runVvCli(["all", "--out", outDir], makeIo(), deps);
+
+    expect(firstCode).toBeLessThan(2);
+
+    const stageFiles = [
+      "01-detect.json",
+      "02-test.json",
+      "03-verify.json",
+      "04-evaluate.json",
+      "05-confirm.json",
+      "06-accept.json",
+    ];
+
+    for (const name of stageFiles) {
+      const file = path.join(outDir, name);
+      const artifact = readJson<{
+        evidence?: { worktreeDigestVersion?: string };
+      }>(file);
+
+      if (artifact.evidence) {
+        delete artifact.evidence.worktreeDigestVersion;
+      }
+
+      fs.writeFileSync(file, `${JSON.stringify(artifact, null, 2)}\n`);
+    }
+
+    const manifestFile = path.join(outDir, "run-manifest.json");
+    const beforeManifest = fs.readFileSync(manifestFile, "utf-8");
+    const beforeStages = stageFiles.map((name) =>
+      fs.readFileSync(path.join(outDir, name), "utf-8")
+    );
+
+    for (const command of ["confirm", "accept"] as const) {
+      const io = makeIo();
+      const code = await runVvCli(
+        [
+          command,
+          "--out",
+          outDir,
+          "--approver",
+          "Risk Board",
+          "--note",
+          "mixed digest",
+          "--json",
+        ],
+        io,
+        deps
+      );
+
+      expect(code, command).toBe(1);
+      expect(io.stdoutText(), command).toContain(
+        "worktree-digest-version-mismatch"
+      );
+      expect(fs.readFileSync(manifestFile, "utf-8"), command).toBe(
+        beforeManifest
+      );
+      expect(
+        stageFiles.map((name) =>
+          fs.readFileSync(path.join(outDir, name), "utf-8")
+        ),
+        command
+      ).toEqual(beforeStages);
+    }
+  });
+
   it("returns exit 2 when standalone artifact persistence fails", async () => {
     const cwd = prepareGitCwd();
     const outDir = path.join(cwd, ".vv", "run");

@@ -262,8 +262,36 @@ function worktreeEntry(
       return issueEntry(relative, actualReason, issues);
     }
 
+    let descriptor: number | null = null;
+
     try {
-      const content = fs.readFileSync(target);
+      descriptor = fs.openSync(
+        target,
+        fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
+      );
+      const opened = fs.fstatSync(descriptor);
+
+      if (!opened.isFile()) {
+        return issueEntry(relative, "not-a-file", issues);
+      }
+
+      const current = fs.lstatSync(target);
+
+      if (
+        !current.isFile() ||
+        current.dev !== opened.dev ||
+        current.ino !== opened.ino
+      ) {
+        return failedEntry(relative, "read", "changed", issues);
+      }
+
+      const resolved = fs.realpathSync(target);
+
+      if (isPathOutside(realRoot, resolved)) {
+        return issueEntry(relative, "path-escape", issues);
+      }
+
+      const content = fs.readFileSync(descriptor);
       const entry: WorktreeEntry = {
         path: relative,
         kind: "file",
@@ -273,6 +301,14 @@ function worktreeEntry(
       return entry;
     } catch (error) {
       return failedEntry(relative, "read", fsErrorCode(error), issues);
+    } finally {
+      if (descriptor !== null) {
+        try {
+          fs.closeSync(descriptor);
+        } catch {
+          // Ignore close errors after the digest result has been decided.
+        }
+      }
     }
   } catch (error) {
     return failedEntry(relative, "lstat", fsErrorCode(error), issues);

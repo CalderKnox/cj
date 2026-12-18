@@ -1,6 +1,7 @@
 import { isProtectedCriterion, isValidIsoDateBoundary } from "../config.js";
 import type { WaiverConfig } from "../config.js";
 import {
+  artifactWorktreeDigestIssues,
   collectBindingEnvironment,
   computeChain,
   computePayloadHash,
@@ -493,6 +494,8 @@ function laneCriterion(
 
 function bindingIssues(ctx: StageContext) {
   const failures: JsonValue[] = [];
+
+  failures.push(...artifactWorktreeDigestIssues(ctx.artifacts));
 
   for (const stage of REQUIRED) {
     const artifact = ctx.artifacts[stage];

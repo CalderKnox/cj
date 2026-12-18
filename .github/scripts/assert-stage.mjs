@@ -137,6 +137,7 @@ function verifyChain(runDir, stage) {
       evidence.schemaVersion !== 1 ||
       evidence.stage !== currentStage ||
       evidence.artifact !== STAGE_FILES[currentStage] ||
+      evidence.worktreeDigestVersion !== "cj-worktree-v2" ||
       !HASH_PATTERN.test(String(evidence.payloadHash)) ||
       !HASH_PATTERN.test(String(evidence.chainHash))
     ) {

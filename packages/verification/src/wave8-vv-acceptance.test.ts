@@ -807,6 +807,88 @@ describe("worktree digest v2 revalidation", () => {
     }
   });
 
+  it("rejects stage artifacts from a different worktree digest version", async () => {
+    const { dir, environment } = makeRepo();
+    const config = stageConfig();
+    const cases: CorpusCase[] = [];
+    const configHash = hashJson(config);
+    const corpusHash = hashCorpus(cases);
+    const manifest = buildTestManifest({
+      repo: dir,
+      environment,
+      config,
+      cases,
+    });
+    const outDir = makeTempDir("cj-wave8-digest-artifacts-");
+    const writer = createEvidenceWriter({ outDir, configHash, corpusHash });
+
+    writer.writeManifest(manifest);
+
+    const meta = {
+      schemaVersion: 1,
+      configHash,
+      corpusHash,
+      toolVersion: null,
+    };
+    const artifacts: ArtifactMap = {};
+
+    for (const stage of ["detect", "test", "verify", "evaluate"] as const) {
+      artifacts[stage] = writer.writeStage(stage, {
+        status: "pass",
+        meta,
+      }).result;
+    }
+
+    const freshCtx = makeContext({
+      dir,
+      config,
+      environment,
+      manifest,
+      artifacts,
+    });
+    const freshConfirm = await runConfirm(freshCtx);
+
+    expect(
+      freshConfirm.checks.find((entry) => entry.name === "artifact-binding")
+        ?.status
+    ).toBe("pass");
+    expect(evidenceBinding(await runAccept(freshCtx))?.status).toBe("pass");
+
+    for (const stage of ["detect", "test", "verify", "evaluate"] as const) {
+      const evidence = artifacts[stage]?.evidence;
+
+      if (evidence) {
+        delete evidence.worktreeDigestVersion;
+      }
+    }
+
+    const staleCtx = makeContext({
+      dir,
+      config,
+      environment,
+      manifest,
+      artifacts,
+    });
+    const confirm = await runConfirm(staleCtx);
+    const bindingCheck = confirm.checks.find(
+      (entry) => entry.name === "artifact-binding"
+    );
+
+    expect(bindingCheck?.status).toBe("fail");
+    expect(
+      hasFailureCode(bindingCheck?.detail, "worktree-digest-version-mismatch")
+    ).toBe(true);
+
+    const accept = await runAccept(staleCtx);
+    const binding = evidenceBinding(accept);
+
+    expect(accept.verdict).toBe("REJECTED");
+    expect(binding?.status).toBe("fail");
+    expect(
+      hasFailureCode(binding?.detail, "worktree-digest-version-mismatch")
+    ).toBe(true);
+  });
+
   it("rejects path escape during confirm and accept revalidation", async () => {
     const root = makeTempDir("cj-wave8-escape-root-");
     const repo = path.join(root, "repo");
