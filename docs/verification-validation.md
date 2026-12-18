@@ -462,6 +462,12 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 
 ## 10. 扩展 V&V
 
+定向变异验证位于 `packages/verification/src/vv/mutations/harness.ts`，首批六条非等价变异登记在 `packages/verification/src/vv/mutations/catalog.ts`。每条变异在隔离临时工作区中执行：只复制 tracked 仓库文件、仅链接 `node_modules` 条目（不修改验收 / 真实工作树，不产生 `.vv` 污染）；先确认原版目标测试完整通过且实际执行测试，再精确应用补丁，随后要求预期断言失败。构建 / 转换 / 语法 / 导入失败与零测试执行均不算识别，原版失败会中止为无效运行。分类逻辑单测见 `packages/verification/src/vv/mutations/harness.test.ts`，六条变异 6/6 检测见 `packages/verification/src/vv/mutations/mutations.test.ts`。验收记录可直接调用 harness 生成诊断：
+
+```bash
+node --experimental-strip-types --input-type=module -e "import { runMutationSuite, formatMutationReport } from './packages/verification/src/vv/mutations/harness.ts'; import { TARGETED_MUTATIONS } from './packages/verification/src/vv/mutations/catalog.ts'; const results = runMutationSuite(TARGETED_MUTATIONS, { repoRoot: process.cwd() }); console.log(results.map(formatMutationReport).join('\n\n'));"
+```
+
 新增 lane 时：
 
 1. 在 `packages/verification/src/vv/checks/`、`packages/verification/src/vv/test-lanes/` 或 `packages/verification/src/vv/validate/` 新建文件，导出 `{ id, label, category, run(ctx) }`；

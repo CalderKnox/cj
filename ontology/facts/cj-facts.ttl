@@ -3148,3 +3148,13 @@ cj:propertyTestInfrastructureComponent a cj:Component ;
     cj:evidence "packages/verification/src/properties/harness.ts, packages/verification/src/properties/errors.ts, packages/verification/src/properties/observe.ts and packages/verification/src/properties/generators.ts supply seed/budget configuration, failure reports, replay helpers, independent generators and observable execution" ;
     cj:evidence "packages/verification/src/properties/observable-equivalence.test.ts, packages/verification/src/properties/handle-ownership.test.ts, packages/verification/src/properties/async-attribution.test.ts, packages/verification/src/properties/worktree-identity.test.ts, packages/verification/src/properties/truncation-deductions.test.ts, packages/verification/src/properties/write-completion.test.ts and packages/verification/src/properties/harness.test.ts cover the six semantic properties, replay, skip enforcement, nullish counterexamples, environment configuration, total-budget and AbortSignal interruption" ;
     cj:documentedIn cj:verificationValidationDoc .
+
+cj:mutationVerificationHarnessComponent a cj:Component ;
+    rdfs:label "targeted mutation verification harness (WP11)"@en ;
+    rdfs:comment "定向变异验证基础设施：每条变异在独立临时工作区执行，仅复制 tracked 仓库文件（不修改验收 / 真实工作树、不产生 .vv 污染）并只链接 node_modules 条目；先确认原版目标测试完整通过且实际执行测试，再精确应用补丁（锚点唯一且必须改变内容），随后要求变异因预期断言失败被识别；构建 / 转换 / 语法 / 导入失败与零测试执行均不算识别，原版失败中止为无效运行。首批六条非等价变异覆盖 WP01 未知成员赋值、WP02 句柄归属、WP03 拒绝按消息匹配、WP04 工作树摘要文件类型、WP05 收集截断后继续推论、WP08 多默认命令；分类逻辑单测覆盖基础设施失败、无操作 / 等价变异与无效原版运行。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/mutations/harness.ts" ;
+    cj:evidence "packages/verification/src/vv/mutations/harness.ts implements isolated workspace copying, exact edit application, Vitest JSON classification and per-mutation diagnostics" ;
+    cj:evidence "packages/verification/src/vv/mutations/catalog.ts defines the six first-batch targeted mutations and expected regression assertions" ;
+    cj:evidence "packages/verification/src/vv/mutations/harness.test.ts covers classification of passing, assertion-failure, build/transform/import failure, zero-test, timeout, equivalent no-op, invalid original and exact patch application; packages/verification/src/vv/mutations/mutations.test.ts runs all six mutations and asserts 6/6 detection" ;
+    cj:dependsOn cj:vvWorktreeDigestComponent ;
+    cj:documentedIn cj:verificationValidationDoc .
