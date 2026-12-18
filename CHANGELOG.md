@@ -10,12 +10,12 @@
 
 ### 本批次结论（2026-12-18）
 
-本批次将源码身份、恢复安全、重建指标和 V&V 证据链收敛为可独立审查的原子提交；默认 API、CLI 默认值和 fail-closed 边界不变。目标行为均有接受与拒绝回归，并已通过定向回归测试。
+**默认 API 和 CLI 用法保持不变。** 本轮收紧了改写条件。升级后若发现改写减少，先检查资源释放和函数命名相关的拒绝记录。若验证失败，再核对输入字节和审计证据是否来自同一次运行。
 
 - **源码身份**：fatal UTF-8 解码保留 BOM，CLI、动态证据与 SHA-256 / source hash 对输入字节保持一致。
 - **恢复安全**：`using` / `await using` 资源声明不再进入死绑定或归约候选；序列拆分拒绝会改变匿名函数 / 箭头 / 类 `name` inference 的场景。
 - **重建与证据**：静态字面量表只解析稳定、自有且未逃逸的键；adjudication hash 必须由同一次审计的证明载荷重算；阶段 envelope、manifest 顺序、case 绑定和显式 `executed` 测试计数均 fail-closed。
-- **验证**：10 个受影响测试文件、299 个定向测试通过；完整 typecheck、lint、format、V&V 与远端 CI 仍是合并前门禁。
+- **维护与验证**：将[函数体归约候选的筛选](packages/restore/src/verified-reduction-candidates.ts)提取到 `collectFunctionCandidate`，保留原有资源检查与尺寸门槛。此前的定向回归覆盖 10 个文件、299 个测试。当前提交的完整验证结果见 [CI](https://github.com/CalderKnox/cj/actions/workflows/ci.yml)。
 
 ### 洞察与分析
 
