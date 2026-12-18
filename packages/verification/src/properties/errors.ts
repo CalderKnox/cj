@@ -1,0 +1,50 @@
+/* oxlint-disable max-classes-per-file, anti-slop/no-unknown-parameters, jsdoc-js/require-jsdoc -- property runner exposes two failure types and serializes arbitrary generated counterexamples verbatim */
+
+import type { PropertyFailureReport } from "./harness.js";
+
+/** 将任意值稳定序列化为报告文本；无法序列化时返回可读回退。 */
+export function safeStringify(value: unknown) {
+  try {
+    return JSON.stringify(value, (_key, nested: unknown) =>
+      typeof nested === "bigint" ? `${nested.toString()}n` : nested
+    );
+  } catch (error) {
+    void error;
+
+    try {
+      return String(value);
+    } catch {
+      return "<unserializable>";
+    }
+  }
+}
+
+/** 单样本超出资源预算时抛出；由性质运行器显式报告。 */
+export class PropertyBudgetExceededError extends Error {
+  readonly timeoutMs: number;
+  readonly label: string;
+  readonly input: unknown;
+
+  constructor(label: string, timeoutMs: number, input: unknown) {
+    super(
+      `sample exceeded ${String(timeoutMs)}ms budget for ${label}: ${safeStringify(input)}`
+    );
+    this.name = "PropertyBudgetExceededError";
+    this.timeoutMs = timeoutMs;
+    this.label = label;
+    this.input = input;
+  }
+}
+
+/** 性质失败时携带结构化报告抛出。 */
+export class PropertyFailureError<T> extends Error {
+  readonly report: PropertyFailureReport<T>;
+
+  constructor(report: PropertyFailureReport<T>) {
+    super(
+      `property ${JSON.stringify(report.property)} failed (${report.kind})\n${safeStringify(report)}\nobservable diff: ${report.difference}`
+    );
+    this.name = "PropertyFailureError";
+    this.report = report;
+  }
+}
