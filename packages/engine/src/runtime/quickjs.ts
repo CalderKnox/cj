@@ -754,11 +754,12 @@ function ownedQuickJSHandle(session: QuickJSSession, handle: EngineHandle) {
   // SAFETY: EngineHandle is opaque; object handles returned to callers are
   // JSValueHandles validated by VM identity, disposal, and capture ownership.
   const candidate = handle as JSValueHandle;
-  if (
-    candidate.vm !== session.vm ||
-    candidate.disposed ||
-    !session.ownedHandles.has(candidate)
-  ) {
+  // Check WeakSet membership first so hostile getters / Proxy traps on forged
+  // objects are never consulted.
+  if (!session.ownedHandles.has(candidate)) {
+    return null;
+  }
+  if (candidate.vm !== session.vm || candidate.disposed) {
     return null;
   }
   return candidate;

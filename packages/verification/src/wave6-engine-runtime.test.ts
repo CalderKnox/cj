@@ -230,6 +230,35 @@ describe("wave 6: captured handle ownership contract", () => {
         expect(objectResult.truncated).toBe(true);
         expect(objectResult.error?.message).toMatch(/invalid/);
 
+        const throwingGetter = {
+          get vm() {
+            throw new Error("boom");
+          },
+        };
+        // SAFETY: tests intentionally pass a hostile forged handle object.
+        const getterHandle = throwingGetter as never;
+        const getterResult = live.invokeCaptured(getterHandle);
+
+        expect(getterResult.ok).toBe(false);
+        expect(getterResult.truncated).toBe(true);
+        expect(getterResult.error?.message).toMatch(/invalid/);
+
+        const throwingProxy = new Proxy(
+          {},
+          {
+            get() {
+              throw new Error("boom");
+            },
+          }
+        );
+        // SAFETY: tests intentionally pass a Proxy handle with throwing traps.
+        const proxyHandle = throwingProxy as never;
+        const proxyResult = live.invokeCaptured(proxyHandle);
+
+        expect(proxyResult.ok).toBe(false);
+        expect(proxyResult.truncated).toBe(true);
+        expect(proxyResult.error?.message).toMatch(/invalid/);
+
         source.instance.evaluate(
           'globalThis.__cj_source = function () { throw new Error("should-not-run"); }; 0'
         );
