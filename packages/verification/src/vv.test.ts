@@ -1469,8 +1469,11 @@ describe("acceptance stage", () => {
         status: "pass",
         summary: {
           total: 5,
+          executed: 5,
           passed: 5,
           failed: 0,
+          pending: 0,
+          todo: 0,
           minTests: 1,
           lanes: {
             total: 1,

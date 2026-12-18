@@ -130,19 +130,21 @@ export async function runAccept(ctx: StageContext) {
 
   const { test } = ctx.artifacts;
 
-  const testExecuted =
-    typeof test?.summary?.executed === "number"
-      ? test.summary.executed
-      : test?.summary?.total;
+  const testExecuted = test?.summary?.executed;
+  const testPending = test?.summary?.pending;
+  const testTodo = test?.summary?.todo;
 
   const testMinTests = ctx.config.test.minTests;
 
   const testGreen =
     test?.status === "pass" &&
     test.summary?.failed === 0 &&
+    testPending === 0 &&
+    testTodo === 0 &&
+    typeof testExecuted === "number" &&
     Number.isInteger(testMinTests) &&
     testMinTests > 0 &&
-    (testExecuted ?? 0) >= testMinTests;
+    testExecuted >= testMinTests;
 
   add(
     "test.green",
@@ -152,7 +154,11 @@ export async function runAccept(ctx: StageContext) {
         ? {
             status: test.status,
             total: test.summary?.total ?? null,
+            executed: test.summary?.executed ?? null,
+            passed: test.summary?.passed ?? null,
             failed: test.summary?.failed ?? null,
+            pending: test.summary?.pending ?? null,
+            todo: test.summary?.todo ?? null,
             minTests: ctx.config.test.minTests,
           }
         : { reason: "test artifact missing" }

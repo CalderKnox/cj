@@ -108,6 +108,7 @@ export async function runTest(ctx: TestStageContext) {
     lanes: laneRun.lanes,
     summary: {
       ...result.summary,
+      executed,
       minTests,
       minTestsValid: validMinTests,
       enoughTests,

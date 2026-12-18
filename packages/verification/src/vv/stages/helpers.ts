@@ -391,6 +391,8 @@ export type ReplayResult = {
 export interface StageSummary {
   total?: number;
   executed?: number;
+  pending?: number;
+  todo?: number;
   passed?: number;
   failed?: number;
   skipped?: number;

@@ -21,6 +21,7 @@ export interface RunVitestOptions {
 /** 测试套件 summary；各 runner 只需提供自己知道的字段。 */
 export interface TestRunnerSummary {
   total?: number;
+  executed?: number;
   passed?: number;
   failed?: number;
   pending?: number;

@@ -27,6 +27,7 @@ import type {
 export const EVIDENCE_SCHEMA_VERSION = 1;
 const MANIFEST_FILE = "run-manifest.json";
 const SUMMARY_FILE = "summary.md";
+const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /** 单个阶段产物上的证据信封。 */
 export interface StageEvidence {
@@ -345,12 +346,9 @@ function invalidManifest(file: string, reason: string): never {
   throw new Error(`Invalid manifest ${file}: ${reason}`);
 }
 
-function validateManifestStages(
-  stages: ManifestField | undefined,
-  file: string
-) {
+/** 校验阶段列表的唯一顺序；允许独立运行省略中间阶段。 */
+export function assertStageOrder(stages: readonly string[], file = "stages") {
   if (
-    !Array.isArray(stages) ||
     stages.length === 0 ||
     !stages.every(
       (stage) =>
@@ -359,9 +357,61 @@ function validateManifestStages(
     ) ||
     new Set(stages).size !== stages.length
   ) {
+    throw new Error(`${file} must be a non-empty unique list of known stages`);
+  }
+
+  let previous = -1;
+
+  for (const stage of stages) {
+    // SAFETY: the preceding validation accepts only entries from STAGE_ORDER.
+    const index = STAGE_ORDER.indexOf(stage as StageName);
+
+    if (index <= previous) {
+      throw new Error(`${file} must follow STAGE_ORDER`);
+    }
+
+    previous = index;
+  }
+}
+
+/** manifest 阶段必须保持唯一顺序；具体上游由运行配置 / 阶段语义校验。 */
+export function assertManifestStageOrder(
+  stages: readonly string[],
+  file = "stages",
+  requiredUpstream: readonly string[] = []
+) {
+  assertStageOrder(stages, file);
+
+  if (stages.includes("confirm")) {
+    for (const stage of requiredUpstream) {
+      if (!stages.includes(stage)) {
+        throw new Error(
+          `${file} must include required upstream stage ${stage}`
+        );
+      }
+    }
+  }
+}
+
+function validateManifestStages(
+  stages: ManifestField | undefined,
+  file: string
+) {
+  if (!Array.isArray(stages)) {
     invalidManifest(
       file,
       "stages must be a non-empty unique list of known stages"
+    );
+  }
+
+  try {
+    // SAFETY: Array.isArray above narrows manifest stages to a mutable array;
+    // assertManifestStageOrder only reads its string entries.
+    assertManifestStageOrder(stages as string[], file);
+  } catch (error) {
+    invalidManifest(
+      file,
+      error instanceof Error ? error.message : String(error)
     );
   }
 }
@@ -507,6 +557,8 @@ function validateManifestCases(cases: ManifestField | undefined, file: string) {
     invalidManifest(file, "cases must be an array");
   }
 
+  const ids = new Set<string>();
+
   for (const [index, entry] of cases.entries()) {
     if (!isRecord(entry)) {
       invalidManifest(file, `cases[${index}] must be an object`);
@@ -515,6 +567,17 @@ function validateManifestCases(cases: ManifestField | undefined, file: string) {
     const prefix = `cases[${index}].`;
 
     requireNonEmptyString(entry, "id", file, prefix);
+    const id = entry.id;
+
+    if (typeof id !== "string") {
+      invalidManifest(file, `${prefix}id must be a non-empty string`);
+    }
+
+    if (ids.has(id)) {
+      invalidManifest(file, `${prefix}id must be unique`);
+    }
+
+    ids.add(id);
     requireNonEmptyString(entry, "kind", file, prefix);
     requireHash(entry, "inputHash", file, prefix);
     requireHash(entry, "optionsHash", file, prefix);
@@ -562,7 +625,7 @@ function requireTimestamp(record: ManifestObject, key: string, file: string) {
 
   if (
     typeof value !== "string" ||
-    value === "" ||
+    !ISO_TIMESTAMP_PATTERN.test(value) ||
     !Number.isFinite(Date.parse(value))
   ) {
     invalidManifest(file, `${key} must be an ISO timestamp`);
@@ -900,6 +963,15 @@ export function computeChain(
       continue;
     }
 
+    if (
+      artifact.evidence !== undefined &&
+      !isValidStageEvidence(artifact, stage)
+    ) {
+      // Invalid envelopes are omitted so confirm / accept cannot reproduce a
+      // chain that matches forged metadata; their existing checks report fail.
+      continue;
+    }
+
     const payloadHash = computePayloadHash(artifact);
     chain = sha256(`${chain}:${payloadHash}`);
     steps.push({ stage, payloadHash, chainHash: chain });
@@ -946,6 +1018,7 @@ export function createEvidenceWriter({
 
   let chain = genesisHash({ configHash, corpusHash });
   let manifestHash: string | null = null;
+  let manifestStages: readonly string[] | null = null;
   const artifacts: StageName[] = [];
 
   const writer: EvidenceWriter = {
@@ -965,6 +1038,13 @@ export function createEvidenceWriter({
           "Cannot rewrite run-manifest.json after stage evidence was written"
         );
       }
+
+      if (!Array.isArray(manifest.stages)) {
+        throw new Error("run-manifest.json stages are required");
+      }
+
+      assertManifestStageOrder(manifest.stages, MANIFEST_FILE);
+      manifestStages = [...manifest.stages];
 
       const next = { ...manifest, writtenAt: new Date().toISOString() };
       refreshManifestBaseline(next);
@@ -988,6 +1068,14 @@ export function createEvidenceWriter({
       if (manifestHash === null) {
         throw new Error(
           "run-manifest.json must be written before stage evidence"
+        );
+      }
+
+      const expected = manifestStages?.[artifacts.length];
+
+      if (expected !== stage) {
+        throw new Error(
+          `Stage ${stage} is out of order; expected ${expected ?? "no further stage"}`
         );
       }
 
@@ -1016,6 +1104,81 @@ export function createEvidenceWriter({
   return writer;
 }
 
+/** 阶段证据信封必须完整、属于当前文件，并使用当前 schema。 */
+export function validateStageEvidence(
+  value: unknown,
+  stage: StageName,
+  file = stageFile(stage),
+  options: { checkPayload?: boolean } = {}
+): asserts value is StageArtifact {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`Cannot read evidence ${file}: expected a JSON object`);
+  }
+
+  const evidence = Reflect.get(value, "evidence");
+
+  if (
+    typeof evidence !== "object" ||
+    evidence === null ||
+    Array.isArray(evidence)
+  ) {
+    invalidStageEvidence(file, "evidence must be an object");
+  }
+
+  if (Reflect.get(evidence, "schemaVersion") !== EVIDENCE_SCHEMA_VERSION) {
+    invalidStageEvidence(file, "evidence.schemaVersion must be 1");
+  }
+
+  if (Reflect.get(evidence, "stage") !== stage) {
+    invalidStageEvidence(file, `evidence.stage must be ${stage}`);
+  }
+
+  if (Reflect.get(evidence, "artifact") !== stageFile(stage)) {
+    invalidStageEvidence(file, `evidence.artifact must be ${stageFile(stage)}`);
+  }
+
+  for (const key of ["payloadHash", "chainHash"]) {
+    const digest = Reflect.get(evidence, key);
+
+    if (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)) {
+      invalidStageEvidence(file, `evidence.${key} must be a sha256 hex digest`);
+    }
+  }
+
+  const writtenAt = Reflect.get(evidence, "writtenAt");
+
+  if (
+    typeof writtenAt !== "string" ||
+    !ISO_TIMESTAMP_PATTERN.test(writtenAt) ||
+    !Number.isFinite(Date.parse(writtenAt))
+  ) {
+    invalidStageEvidence(file, "evidence.writtenAt must be an ISO timestamp");
+  }
+
+  if (options.checkPayload !== false) {
+    const payloadHash = computePayloadHash(value);
+
+    if (Reflect.get(evidence, "payloadHash") !== payloadHash) {
+      invalidStageEvidence(file, "evidence.payloadHash does not match payload");
+    }
+  }
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- validation intentionally accepts untrusted evidence
+function isValidStageEvidence(value: unknown, stage: StageName) {
+  try {
+    validateStageEvidence(value, stage);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// oxlint-disable-next-line landmines/no-explicit-return-types -- throwing validator narrows the loaded artifact
+function invalidStageEvidence(file: string, reason: string): never {
+  throw new Error(`Invalid stage evidence ${file}: ${reason}`);
+}
+
 /** 从证据目录加载所有已知阶段产物（缺失的阶段不出现在结果里）。 */
 export function loadArtifacts(outDir: string) {
   const artifacts: ArtifactMap = {};
@@ -1029,17 +1192,8 @@ export function loadArtifacts(outDir: string) {
 
     const parsed = readJsonFile<unknown>(file);
 
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      Array.isArray(parsed)
-    ) {
-      throw new Error(`Cannot read evidence ${file}: expected a JSON object`);
-    }
-
-    // SAFETY: artifacts in the evidence directory are written by
-    // writeStage()/writeJsonAtomic(); malformed JSON still throws above.
-    artifacts[stage] = parsed as StageArtifact;
+    validateStageEvidence(parsed, stage, file, { checkPayload: false });
+    artifacts[stage] = parsed;
   }
 
   return artifacts;

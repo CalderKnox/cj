@@ -4,7 +4,7 @@ import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 
 import type { VvConfig } from "./config.js";
 import type { CorpusCase } from "./corpus/index.js";
-import { createRunId } from "./evidence.js";
+import { assertManifestStageOrder, createRunId } from "./evidence.js";
 import type {
   ArtifactMap,
   EvidenceManifest,
@@ -154,6 +154,8 @@ export async function runStage(name: StageName, ctx: VvContext) {
     throw new Error(`Unknown V&V stage: ${String(name)}`);
   }
 
+  assertStageCanRun(name, ctx);
+
   const startedAt = ctx.now().toISOString();
   const started = performance.now();
   const body = await runStageBody(stageFn, ctx);
@@ -187,6 +189,14 @@ export async function runStages(
   ctx: VvContext,
   stages: readonly StageName[] = STAGE_ORDER
 ) {
+  // Validate the complete request before running a stage so an invalid order
+  // cannot leave a partially written evidence chain behind.
+  assertManifestStageOrder(
+    stages,
+    "run stages",
+    ctx.config.confirm.requireUpstream
+  );
+
   const results: Partial<Record<StageName, StageArtifact>> = {};
 
   for (const name of stages) {
@@ -209,7 +219,22 @@ export function buildManifest({
   now = () => new Date(),
   options = {},
 }: BuildManifestOptions) {
+  assertManifestStageOrder(
+    stages,
+    "manifest.stages",
+    config.confirm.requireUpstream
+  );
+
   const started = now();
+  const caseIds = new Set<string>();
+
+  for (const testCase of cases) {
+    if (caseIds.has(testCase.id)) {
+      throw new Error(`manifest.cases contains duplicate id: ${testCase.id}`);
+    }
+
+    caseIds.add(testCase.id);
+  }
 
   const manifestCases: ManifestCase[] = cases.map((testCase) => ({
     id: testCase.id,
@@ -243,6 +268,26 @@ export function buildManifest({
   };
 
   return manifest;
+}
+
+function assertStageCanRun(name: StageName, ctx: VvContext) {
+  const currentIndex = STAGE_ORDER.indexOf(name);
+
+  for (const [index, stage] of STAGE_ORDER.entries()) {
+    if (index > currentIndex && ctx.artifacts[stage]) {
+      throw new Error(`Stage ${name} is out of order after ${stage}`);
+    }
+  }
+
+  const declared = ctx.manifest?.stages;
+
+  if (Array.isArray(declared)) {
+    assertManifestStageOrder(
+      declared,
+      "manifest.stages",
+      ctx.config.confirm.requireUpstream
+    );
+  }
 }
 
 async function runStageBody(stageFn: StageFunction, ctx: VvContext) {

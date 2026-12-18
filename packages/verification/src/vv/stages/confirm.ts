@@ -12,7 +12,7 @@ import type {
   EnvironmentGit,
   EnvironmentWorktree,
 } from "../harness/environment.js";
-import { compareText } from "../harness/stable.js";
+import { compareText, sha256, stableStringify } from "../harness/stable.js";
 import { STAGE_ORDER } from "../stage-order.js";
 import type { StageName } from "../stage-order.js";
 import { fail, pass, analyzeSource } from "./helpers.js";
@@ -220,6 +220,100 @@ export async function runConfirm(ctx: StageContext) {
           failures: corpusFailures,
           reason: verify ? null : "verify artifact missing",
         })
+  );
+
+  const manifestCaseFailures: JsonValue[] = [];
+  // SAFETY: buildManifest / validateManifestDocument guarantee this JSON shape;
+  // direct in-memory fixtures may omit the optional field and are handled below.
+  const manifestCases = (
+    ctx.manifest ? Reflect.get(ctx.manifest, "cases") : undefined
+  ) as
+    | readonly {
+        id: string;
+        kind: string;
+        inputHash: string;
+        optionsHash: string;
+        capabilities: unknown;
+      }[]
+    | undefined;
+
+  if (Array.isArray(manifestCases)) {
+    const expectedById = new Map(
+      ctx.cases.map((testCase) => [testCase.id, testCase])
+    );
+    const seenIds = new Set<string>();
+
+    for (const entry of manifestCases) {
+      seenIds.add(entry.id);
+      const testCase = expectedById.get(entry.id);
+
+      if (!testCase) {
+        manifestCaseFailures.push({ id: entry.id, code: "case-not-current" });
+        continue;
+      }
+
+      const expectedKind = testCase.kind ?? "semantic";
+      const expectedInputHash = sha256(testCase.code);
+      const expectedOptionsHash = sha256(
+        stableStringify(testCase.options ?? {})
+      );
+      const expectedCapabilities = stableStringify(testCase.capabilities ?? {});
+
+      if (entry.kind !== expectedKind) {
+        manifestCaseFailures.push({
+          id: entry.id,
+          field: "kind",
+          code: "kind-mismatch",
+          expected: expectedKind,
+          actual: entry.kind,
+        });
+      }
+
+      if (entry.inputHash !== expectedInputHash) {
+        manifestCaseFailures.push({
+          id: entry.id,
+          field: "inputHash",
+          code: "input-hash-mismatch",
+          expected: expectedInputHash,
+          actual: entry.inputHash,
+        });
+      }
+
+      if (entry.optionsHash !== expectedOptionsHash) {
+        manifestCaseFailures.push({
+          id: entry.id,
+          field: "optionsHash",
+          code: "options-hash-mismatch",
+          expected: expectedOptionsHash,
+          actual: entry.optionsHash,
+        });
+      }
+
+      if (stableStringify(entry.capabilities) !== expectedCapabilities) {
+        manifestCaseFailures.push({
+          id: entry.id,
+          field: "capabilities",
+          code: "capabilities-mismatch",
+        });
+      }
+    }
+
+    for (const testCase of ctx.cases) {
+      if (!seenIds.has(testCase.id)) {
+        manifestCaseFailures.push({
+          id: testCase.id,
+          code: "case-not-in-manifest",
+        });
+      }
+    }
+  } else {
+    manifestCaseFailures.push({ code: "manifest-cases-missing" });
+  }
+
+  checks.push(
+    manifestCaseFailures.length === 0
+      ? pass("manifest-case-binding", { cases: manifestCases?.length ?? 0 })
+      : fail("manifest-case-binding", { failures: manifestCaseFailures })
   );
 
   const upstreamFailures: JsonValue[] = [];

@@ -409,6 +409,27 @@ describe("evidence writer and loader hardening", () => {
     );
   });
 
+  it("rejects non-ISO stage envelope timestamps", () => {
+    const dir = makeTempDir();
+    const digest = "a".repeat(64);
+
+    fs.writeFileSync(
+      path.join(dir, "01-detect.json"),
+      JSON.stringify({
+        evidence: {
+          schemaVersion: 1,
+          stage: "detect",
+          payloadHash: digest,
+          chainHash: digest,
+          artifact: "01-detect.json",
+          writtenAt: "0",
+        },
+      })
+    );
+
+    expect(() => loadArtifacts(dir)).toThrow("ISO timestamp");
+  });
+
   it("fails closed when manifest or artifacts are not JSON objects", () => {
     const dir = makeTempDir();
 
