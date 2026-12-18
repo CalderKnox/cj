@@ -562,9 +562,44 @@ function validateMemberFunctions(members: ObjectMembers) {
     if (!result.ok) {
       return result;
     }
+
+    if (member.path.isObjectMethod() && member.path.node.kind === "get") {
+      const getterResult = getterReturnSafe(member.path);
+
+      if (!getterResult.ok) {
+        return getterResult;
+      }
+    }
   }
 
   return { ok: true as const };
+}
+
+/**
+ * getter 只能返回静态可证的非可调用原始值。
+ *
+ * 调用 `obj.getter()` 时，getter 返回的普通函数会以 `this === obj` 被调用，
+ * 绕过 `methodBodySafe` 对嵌套普通函数独立 `this` 的跳过；因此只接受原始
+ * 值返回（含无返回 / `undefined`），其余可调用或未知返回值保守拒绝。
+ */
+function getterReturnSafe(getterPath: NodePath<t.ObjectMethod>) {
+  let unsafe = false;
+
+  getterPath.traverse({
+    Function(inner) {
+      inner.skip();
+    },
+    ReturnStatement(returnPath) {
+      const argument = returnPath.node.argument;
+
+      if (argument && !isStaticPrimitiveAssignmentValue(argument, returnPath)) {
+        unsafe = true;
+        returnPath.stop();
+      }
+    },
+  });
+
+  return unsafe ? fail("identity", "identity-escape") : { ok: true as const };
 }
 
 function methodNodeOf(path: NodePath<t.ObjectProperty>) {
@@ -815,11 +850,81 @@ const PRIMITIVE_UNARY_OPERATORS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * 当前引用可见的作用域链中是否存在可能遮蔽 / Annex B 提升该名字的声明。
+ *
+ * Babel 对块级函数声明（`{ function next() {} }`、switch case 等）可能只登记
+ * 块作用域绑定，导致外层 `var` / 未绑定全局名看起来恒定；sloppy 模式下
+ * Annex B 会把块级函数提升为函数级 `var`。这里保守扫描每个祖先函数 /
+ * Program 作用域内（不进入嵌套函数）的所有 `FunctionDeclaration` 与 `var`
+ * 声明，遇到同名即拒绝。
+ */
+function hasHoistableDeclaration(
+  path: NodePath | null | undefined,
+  name: string
+) {
+  let scope = path?.scope ?? null;
+
+  while (scope) {
+    const scopePath = scope.path;
+
+    if (
+      scopePath.isProgram() ||
+      scopePath.isFunction() ||
+      scopePath.isStaticBlock()
+    ) {
+      if (
+        scopePath.isFunctionDeclaration() &&
+        scopePath.node.id?.name === name
+      ) {
+        return true;
+      }
+
+      let found = false;
+
+      scopePath.traverse({
+        Function(inner) {
+          if (inner.isFunctionDeclaration() && inner.node.id?.name === name) {
+            found = true;
+            inner.stop();
+            return;
+          }
+
+          inner.skip();
+        },
+        Class(inner) {
+          inner.skip();
+        },
+        VariableDeclaration(declaration) {
+          if (
+            declaration.node.kind === "var" &&
+            Object.keys(t.getBindingIdentifiers(declaration.node)).includes(
+              name
+            )
+          ) {
+            found = true;
+            declaration.stop();
+          }
+        },
+      });
+
+      if (found) {
+        return true;
+      }
+    }
+
+    scope = scope.parent ?? null;
+  }
+
+  return false;
+}
+
+/**
  * 赋值右侧是否静态可证为不可调用原始值。
  *
  * 接受原始字面量、无 tag 模板串、结果为原始值的 unary / binary 表达式，以及
- * 未绑定的 `undefined` / `NaN` / `Infinity` 或非 Program 作用域内恒定的原始
- * 值绑定；函数、对象、条件 / 逻辑 / 序列结果、调用返回值与未知别名一律拒绝。
+ * 未绑定的 `undefined` / `NaN` / `Infinity` 或非 Program 作用域内的不可变
+ * `const` 原始值绑定；函数、对象、条件 / 逻辑 / 序列结果、调用返回值、var /
+ * let / 参数、被 Annex B 块级函数或同名 var 声明的别名一律拒绝。
  */
 function isStaticPrimitiveAssignmentValue(
   node: t.Node | null | undefined,
@@ -854,16 +959,19 @@ function isStaticPrimitiveAssignmentValue(
 
   if (!binding) {
     return (
-      node.name === "undefined" ||
-      node.name === "NaN" ||
-      node.name === "Infinity"
+      (node.name === "undefined" ||
+        node.name === "NaN" ||
+        node.name === "Infinity") &&
+      !hasHoistableDeclaration(path, node.name)
     );
   }
 
   if (
     !binding.constant ||
+    binding.kind !== "const" ||
     binding.scope.path.isProgram() ||
-    seen.has(binding)
+    seen.has(binding) ||
+    hasHoistableDeclaration(path, node.name)
   ) {
     return false;
   }
@@ -871,6 +979,15 @@ function isStaticPrimitiveAssignmentValue(
   const bindingPath = binding.path;
 
   if (!bindingPath?.isVariableDeclarator()) {
+    return false;
+  }
+
+  const declarationPath = bindingPath.parentPath;
+
+  if (
+    !declarationPath?.isVariableDeclaration() ||
+    declarationPath.node.kind !== "const"
+  ) {
     return false;
   }
 

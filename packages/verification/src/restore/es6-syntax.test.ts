@@ -381,6 +381,30 @@ const ACCEPT_CASES: readonly AcceptCase[] = [
     },
   },
   {
+    name: "method keeps getter with primitive return",
+    input:
+      "(function () { const o = { m: function () { return 1; }, get y() { return 2; } }; let out = o.m(); try { o.y(); } catch (e) { out += e.name; } return out; })();",
+    kind: "shorthand-property",
+    check: "local-method-identity",
+    code: "method-shorthand",
+    expect(code) {
+      expect(code).toContain("m()");
+      expect(code).toContain("get y()");
+    },
+  },
+  {
+    name: "method keeps getter without return value",
+    input:
+      "(function () { const o = { m: function () { return 1; }, get y() {} }; return o.m(); })();",
+    kind: "shorthand-property",
+    check: "local-method-identity",
+    code: "method-shorthand",
+    expect(code) {
+      expect(code).toContain("m()");
+      expect(code).toContain("get y()");
+    },
+  },
+  {
     name: "guard expression → optional chain",
     input: "(function () { const a = { b: 1 }; return a && a.b; })();",
     kind: "optional-chain",
@@ -1351,6 +1375,141 @@ const REFUSE_CASES = [
     name: "property descriptor observes a converted method",
     input:
       '(function () { const o = { m: function () {} }; return Object.getOwnPropertyDescriptor(o, "m").value === o.m; })();',
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "Annex B block function hoists a callable alias into var",
+    input:
+      "(function () { const o = { x: 0, m: function () {} }; var next = 1; { function next() { return !!this.m.prototype; } } o.x = next; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "Annex B block function hoists a callable alias into this assignment",
+    input:
+      "(function () { const o = { x: 0, m: function () {}, set: function () { var next = 1; { function next() { return !!this.m.prototype; } } this.x = next; } }; o.set(); return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "switch case function hoists a callable alias",
+    input:
+      "(function () { const o = { x: 0, m: function () {} }; var next = 1; switch (1) { case 1: function next() { return !!this.m.prototype; } } o.x = next; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "Annex B block function conflicts with a const alias name",
+    input:
+      "(function () { const o = { x: 0, m: function () {} }; const next = 1; { function next() { return !!this.m.prototype; } } o.x = next; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "let alias is not an immutable primitive binding",
+    input:
+      "(function () { const o = { x: 0, m: function () {} }; let next = 1; o.x = next; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "parameter alias is not an immutable primitive binding",
+    input:
+      "(function (next) { const o = { x: 0, m: function () {} }; o.x = next; return o.x(); })(1);",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "Annex B block function shadows undefined",
+    input:
+      "(function () { const o = { x: 0, m: function () {} }; { function undefined() { return !!this.m.prototype; } } o.x = undefined; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "Annex B block function shadows NaN",
+    input:
+      "(function () { const o = { x: 0, m: function () {} }; { function NaN() { return !!this.m.prototype; } } o.x = NaN; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "Annex B block function shadows Infinity",
+    input:
+      "(function () { const o = { x: 0, m: function () {} }; { function Infinity() { return !!this.m.prototype; } } o.x = Infinity; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "Annex B block function shadows undefined in this assignment",
+    input:
+      "(function () { const o = { x: 0, m: function () {}, set: function () { { function undefined() { return !!this.m.prototype; } } this.x = undefined; } }; o.set(); return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "Annex B block function shadows NaN in this assignment",
+    input:
+      "(function () { const o = { x: 0, m: function () {}, set: function () { { function NaN() { return !!this.m.prototype; } } this.x = NaN; } }; o.set(); return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "Annex B block function shadows undefined through a const alias",
+    input:
+      "(function () { const o = { x: 0, m: function () {} }; { function undefined() { return !!this.m.prototype; } } const p = undefined; o.x = p; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "Annex B block function shadows NaN through a const alias",
+    input:
+      "(function () { const o = { x: 0, m: function () {} }; { function NaN() { return !!this.m.prototype; } } const p = NaN; o.x = p; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "getter returning a nested function observes a converted method",
+    input:
+      "(function () { const o = { m: function () {}, get x() { return function () { return !!this.m.prototype; }; } }; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "getter returning a nested function constructs a converted method",
+    input:
+      "(function () { const o = { m: function () {}, get x() { return function () { return new this.m(); }; } }; return typeof o.x(); })();",
     kind: "shorthand-property",
     check: "identity",
     code: "identity-escape",
