@@ -5,7 +5,7 @@
 | 目录 / 文件 | 职责 |
 | --- | --- |
 | `sandbox.ts` | 统一沙箱入口 `createSandbox()`：解析配置、构建环境源码、创建运行时并取走引导函数 |
-| `runtime/` | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动；`quickjs-async.ts` 负责 QuickJS 异步错误状态跨结果携带与已处理 rejection 清理，`normalize.ts` 统一结果树与截断标记解码，`limits.ts` 拥有资源预算 |
+| `runtime/` | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动；`quickjs-async.ts` 负责 QuickJS 异步错误状态跨结果携带、按 Promise 句柄 `identity` 的已处理 rejection 清理与 `dup()` 租约释放，`normalize.ts` 统一结果树与截断标记解码，`limits.ts` 拥有资源预算 |
 | `shim/` | 可配置补环境：以源码注入 guest，提供浏览器身份面、DOM、定时器等；`environment.ts` 统一清理源码与页面 URL 派生 |
 | `verify/` | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用；`verify/probes/intrinsics.ts` 负责内建自有属性（含 symbol）快照与恢复 |
 | `closed.ts` / `snapshot.ts` / `describe.ts` | 封闭运行时：固定 seed / 虚拟时钟，执行后状态快照与行为指纹 |
@@ -108,7 +108,7 @@ createSandbox(options)
 - QuickJS 与 `vm` 都经 `runtime/normalize.ts` 的 `normalizeResultPayload()` 解码序列化树与截断标记：只经自有数据描述符读取字段，拒绝 accessor / Proxy，嵌套与类型截断传播到结果，宿主侧执行深度 / 条目 / 字符串上限；格式错误或敌意 payload 失败关闭为 `{ value: undefined, truncated: true }`，定时器排空与日志同样严格；无痕清理源码由 `shim/environment.ts` 的 `bootstrapGlobals()` 生成；
 - 相同 `profile + seed + overrides + limits` 产生**逐字节相同**的环境源码；
 - 相同配置的两个 sandbox 执行同一探针集，摘要完全一致（`engine/determinism`）；
-- QuickJS 异步状态跨结果携带并在 rejection 被处理时清除：单个有界异步错误标记为 `asyncOnlyTruncated`（同时 `truncated: true`），多个不同异步错误升级为硬截断；`vm` 对单个未处理异步错误同样标记 `truncated` 与 `asyncOnlyTruncated`。
+- QuickJS 异步状态跨结果携带并在 rejection 被处理时按 Promise 句柄 `identity` 清除：记录首个未处理拒绝时持有受控 `dup()` 引用防止值释放后身份复用，`isHandled=true` 仅在身份匹配时清除并释放租约；身份不可用或来自另一个 Promise 时失败关闭保留原错误，错误描述仅用于诊断；结果消费、状态重置、初始化失败与实例销毁释放引用。单个有界异步错误标记为 `asyncOnlyTruncated`（同时 `truncated: true`），多次拒绝、描述截断与资源超限保持硬截断；`vm` 对单个未处理异步错误同样标记 `truncated` 与 `asyncOnlyTruncated`。
 
 `clock.mode = "virtual"`（默认）同时驱动 `Date.now()` 与 `performance.now()`：
 可完全复现，但同步执行期间时间不前进，依赖真实耗时差的反调试会观察到 0。需要
@@ -156,7 +156,7 @@ pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证�
 - `Intl` 是 en-US 基线实现，不包含完整 CLDR 数据；非 en-US 的复杂格式可能
   与真实浏览器不同（`DateTimeFormat` 的 format / formatToParts / formatRange / formatRangeToParts 使用实例解析后的 locale，但仍受基线数据限制）；
 - `vm` 为了过滤宿主栈帧仍安装 `Error.prepareStackTrace`（不可枚举、已 native 伪装）；`quickjs` 已不安装它，但 `Error.prototype` 仍保留 QuickJS 的 `stack` 访问器；
-- 宿主侧错误描述、QuickJS 结果 / 日志 / 定时器排空与 vm 异步栈检查现已只读取数据描述符（`Proxy` 直接拒绝、不触发 guest getter；dump 见 `runtime/dump.ts`），超时判定要求原生 Error 且宿主单调耗时达到 `timeoutMs - min(5, timeoutMs * 0.1)` ms（容忍 watchdog 毫秒计时器提前触发）；但 quickjs-wasi 的 `JSException` 在解包 guest 异常时仍会读取 `name` / `message` / `stack`，被拒绝 / 抛出的 guest 对象若在这些字段上安装 getter，仍可能在第三方库内执行。`vm` 的 `unhandledRejection` 通过 guest realm 标记 / 拒绝原因归属过滤，宿主 rejection 不再被存活沙箱吸收；guest 实际耗尽超时预算后再伪造 timeout code 仍可能保守报告为超时；
+- 宿主侧错误描述、QuickJS 结果 / 日志 / 定时器排空与 vm 异步栈检查现已只读取数据描述符（`Proxy` 直接拒绝、不触发 guest getter；dump 见 `runtime/dump.ts`），超时判定要求原生 Error 且宿主单调耗时达到 `timeoutMs - min(5, timeoutMs * 0.1)` ms（容忍 watchdog 毫秒计时器提前触发）；但 quickjs-wasi 的 `JSException` 在解包 guest 异常时仍会读取 `name` / `message` / `stack`，被拒绝 / 抛出的 guest 对象若在这些字段上安装 getter，仍可能在第三方库内执行。QuickJS 未处理拒绝归因依赖 quickjs-wasi 句柄 `identity`（仅在值存活期间有效）；身份或 `dup()` 不可用时错误保留且不会被 `isHandled=true` 清除（失败关闭，可能保守报告为异步错误），错误描述仅用于诊断。`vm` 的 `unhandledRejection` 通过 guest realm 标记 / 拒绝原因归属过滤，宿主 rejection 不再被存活沙箱吸收；guest 实际耗尽超时预算后再伪造 timeout code 仍可能保守报告为超时；
 - 定时器是虚拟时钟，不会真实等待；依赖真实时间流逝的检测可观察到差异
   （可切换到 `clock.mode = "real"`，但会失去确定性）；
 - WebSocket / Worker / Request / Response 的部分字段是实例自有属性，而不是 WebIDL 原型访问器；

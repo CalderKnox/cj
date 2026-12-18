@@ -7,6 +7,13 @@ import {
   normalizeLimits,
   resolveConfig,
 } from "@cj/engine";
+import { replayProgram } from "@cj/engine/equivalence.js";
+import {
+  clearHandledQuickJSAsyncError,
+  clearQuickJSAsyncState,
+  recordQuickJSAsyncError,
+  takeQuickJSOutcomeAsyncState,
+} from "@cj/engine/runtime/quickjs-async.js";
 import { describe, expect, it } from "vitest";
 
 import { withSandbox } from "./engine/sandbox-fixture.js";
@@ -127,6 +134,442 @@ describe("wave 8: quickjs async failure and lifecycle hardening", () => {
         environmentSource: 'throw new Error("bootstrap-boom");',
       })
     ).rejects.toThrow(/failed to bootstrap quickjs environment/);
+    await expect(
+      runtime.create({
+        ...base,
+        environmentSource:
+          'Promise.reject(new Error("bootstrap-reject")); throw new Error("bootstrap-boom");',
+      })
+    ).rejects.toThrow(/failed to bootstrap quickjs environment/);
+  });
+});
+
+describe("wave 8: quickjs promise rejection attribution (F03)", () => {
+  it("clears a handled rejection by promise identity after its message mutates", async () => {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
+      const result = sandbox.evaluate(`(function () {
+        var error = new Error("a");
+        var promise = Promise.reject(error);
+        error.message = "b";
+        promise.catch(function () {});
+        return 0;
+      })()`);
+
+      expect(result.ok).toBe(true);
+      expect(result.value).toBe(0);
+      expect(result.asyncError ?? null).toBeNull();
+      expect(result.truncated).toBe(false);
+      expect(result.asyncOnlyTruncated).toBe(false);
+
+      const after = sandbox.evaluate("0");
+
+      expect(after.asyncError ?? null).toBeNull();
+      expect(after.truncated).toBe(false);
+    });
+  });
+
+  it("does not let a same-message promise clear another promise's rejection", async () => {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
+      const result = sandbox.evaluate(`(function () {
+        globalThis.firstPromise = Promise.reject(new Error("same"));
+        var second = Promise.reject(new Error("same"));
+        second.catch(function () {});
+        return 0;
+      })()`);
+
+      expect(result.ok).toBe(true);
+      expect(result.asyncError).toEqual({
+        name: "Error",
+        message: "same",
+        code: null,
+      });
+      expect(result.truncated).toBe(true);
+      expect(result.asyncOnlyTruncated).toBe(false);
+
+      const caught = sandbox.evaluate(`(function () {
+        globalThis.firstPromise.catch(function () {});
+        return 0;
+      })()`);
+
+      expect(caught.ok).toBe(true);
+      expect(caught.asyncError ?? null).toBeNull();
+      expect(caught.truncated).toBe(false);
+    });
+  });
+
+  it("keeps the truncation marker when multiple rejections are caught", async () => {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
+      const result = sandbox.evaluate(`(function () {
+        var first = Promise.reject(new Error("one"));
+        var second = Promise.reject(new Error("two"));
+        first.catch(function () {});
+        second.catch(function () {});
+        return 0;
+      })()`);
+
+      expect(result.ok).toBe(true);
+      expect(result.asyncError ?? null).toBeNull();
+      expect(result.truncated).toBe(true);
+      expect(result.asyncOnlyTruncated).toBe(false);
+    });
+  });
+
+  it("preserves hard truncation for truncated rejection descriptors", async () => {
+    await withSandbox(
+      { runtime: "quickjs", limits: { timeoutMs: 500, maxStringLength: 8 } },
+      (sandbox) => {
+        const result = sandbox.evaluate(`(function () {
+          var error = new Error("0123456789");
+          var promise = Promise.reject(error);
+          error.message = "changed";
+          promise.catch(function () {});
+          return 0;
+        })()`);
+
+        expect(result.ok).toBe(true);
+        expect(result.asyncError ?? null).toBeNull();
+        expect(result.truncated).toBe(true);
+        expect(result.asyncOnlyTruncated).toBe(false);
+      }
+    );
+  });
+
+  it("holds dup references so recycled identities cannot clear a pending rejection", async () => {
+    await withSandbox(
+      {
+        runtime: "quickjs",
+        limits: { timeoutMs: 2000, memoryLimitBytes: 16 * 1024 * 1024 },
+      },
+      (sandbox) => {
+        const result = sandbox.evaluate(`(function () {
+          (function () {
+            var error = new Error("anchor");
+            error.payload = "x".repeat(2048);
+            Promise.reject(error);
+          })();
+          for (var index = 0; index < 1500; index += 1) {
+            var other = Promise.reject(new Error("anchor"));
+            other.payload = "y".repeat(2048);
+            other.catch(function () {});
+          }
+          return 0;
+        })()`);
+
+        expect(result.ok).toBe(true);
+        expect(result.asyncError).toEqual({
+          name: "Error",
+          message: "anchor",
+          code: null,
+        });
+        expect(result.truncated).toBe(true);
+        expect(result.asyncOnlyTruncated).toBe(false);
+      }
+    );
+  });
+
+  it("releases pending promise references across long caught-rejection loops", async () => {
+    await withSandbox(
+      {
+        runtime: "quickjs",
+        limits: { timeoutMs: 2000, memoryLimitBytes: 8 * 1024 * 1024 },
+      },
+      (sandbox) => {
+        const source = `(function () {
+          for (var index = 0; index < 100; index += 1) {
+            var error = new Error("loop");
+            error.payload = "x".repeat(1024);
+            var promise = Promise.reject(error);
+            promise.catch(function () {});
+          }
+          return 0;
+        })()`;
+
+        for (let round = 0; round < 100; round += 1) {
+          const result = sandbox.evaluate(source);
+
+          expect(result.ok).toBe(true);
+          expect(result.value).toBe(0);
+          expect(result.asyncError ?? null).toBeNull();
+          expect(result.truncated).toBe(false);
+        }
+      }
+    );
+  });
+
+  it("replays mutable caught rejections deterministically across evaluations", async () => {
+    const source = `(function () {
+      var error = new Error("a");
+      var promise = Promise.reject(error);
+      error.message = "b";
+      promise.catch(function () {});
+      return 0;
+    })()`;
+    const first = await createSandbox({ runtime: "quickjs", limits: LIMITS });
+    const second = await createSandbox({ runtime: "quickjs", limits: LIMITS });
+
+    try {
+      const expected = {
+        ok: true,
+        value: 0,
+        asyncError: null,
+        truncated: false,
+      };
+
+      expect(first.evaluate(source)).toMatchObject(expected);
+      expect(second.evaluate(source)).toMatchObject(expected);
+      expect(first.evaluate(source)).toMatchObject(expected);
+      expect(second.evaluate(source)).toMatchObject(expected);
+    } finally {
+      await first.dispose();
+      await second.dispose();
+    }
+
+    const replay = await replayProgram(source, { replays: 2 });
+
+    expect(replay.stable).toBe(true);
+    expect(replay.truncated).toBe(false);
+    expect(replay.asyncOnlyTruncated).toBe(false);
+  });
+
+  it("releases rejection state after exceptional evaluation exit", async () => {
+    await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
+      const pending = sandbox.evaluate(`(function () {
+        Promise.reject(new Error("pending"));
+        throw new Error("sync-boom");
+      })()`);
+
+      expect(pending.ok).toBe(false);
+      expect(pending.error).toMatchObject({
+        name: "Error",
+        message: "sync-boom",
+      });
+      expect(pending.asyncError).toEqual({
+        name: "Error",
+        message: "pending",
+        code: null,
+      });
+      expect(pending.truncated).toBe(true);
+      expect(pending.asyncOnlyTruncated).toBe(true);
+
+      const afterPending = sandbox.evaluate("0");
+
+      expect(afterPending.ok).toBe(true);
+      expect(afterPending.asyncError ?? null).toBeNull();
+      expect(afterPending.truncated).toBe(false);
+
+      const caught = sandbox.evaluate(`(function () {
+        var promise = Promise.reject(new Error("handled"));
+        promise.catch(function () {});
+        throw new Error("sync-after-catch");
+      })()`);
+
+      expect(caught.ok).toBe(false);
+      expect(caught.error).toMatchObject({
+        name: "Error",
+        message: "sync-after-catch",
+      });
+      expect(caught.asyncError ?? null).toBeNull();
+      expect(caught.truncated).toBe(false);
+    });
+  });
+
+  it("releases rejection state after timeout resource exhaustion", async () => {
+    await withSandbox(
+      { runtime: "quickjs", limits: { timeoutMs: 80 } },
+      (sandbox) => {
+        const timedOut = sandbox.evaluate(
+          'Promise.reject(new Error("pending-timeout")); while (true) {}'
+        );
+
+        expect(timedOut.ok).toBe(false);
+        expect(timedOut.timedOut).toBe(true);
+        expect(timedOut.truncated).toBe(true);
+        expect(timedOut.asyncError).toEqual({
+          name: "Error",
+          message: "pending-timeout",
+          code: null,
+        });
+
+        const after = sandbox.evaluate("0");
+
+        expect(after.ok).toBe(true);
+        expect(after.asyncError ?? null).toBeNull();
+        expect(after.truncated).toBe(false);
+      }
+    );
+  });
+
+  it("releases rejection state after memory exhaustion", async () => {
+    await withSandbox(
+      {
+        runtime: "quickjs",
+        limits: { timeoutMs: 1000, memoryLimitBytes: 4 * 1024 * 1024 },
+      },
+      (sandbox) => {
+        const exhausted = sandbox.evaluate(
+          'Promise.reject(new Error("pending-oom")); "x".repeat(20000000)'
+        );
+
+        expect(exhausted.ok).toBe(false);
+        expect(exhausted.truncated).toBe(true);
+        expect(exhausted.asyncError).toEqual({
+          name: "Error",
+          message: "pending-oom",
+          code: null,
+        });
+
+        const after = sandbox.evaluate("0");
+
+        expect(after.ok).toBe(true);
+        expect(after.asyncError ?? null).toBeNull();
+        expect(after.truncated).toBe(false);
+      }
+    );
+  });
+});
+
+describe("wave 8: quickjs async promise lease lifecycle", () => {
+  const limits = normalizeLimits(LIMITS);
+  const description = { name: "Error", message: "same", code: null };
+
+  function createState() {
+    return {
+      disposed: false,
+      settleTruncated: false,
+      asyncTruncated: false,
+      asyncError: null,
+      asyncErrorPromise: null,
+    };
+  }
+
+  it("fails closed when promise identity is unavailable", () => {
+    const state = createState();
+
+    recordQuickJSAsyncError(state, limits, description, () => null);
+    clearHandledQuickJSAsyncError(state, 42);
+
+    expect(state.asyncError).toEqual(description);
+    expect(state.asyncTruncated).toBe(true);
+    expect(state.settleTruncated).toBe(false);
+
+    clearHandledQuickJSAsyncError(state, null);
+
+    expect(state.asyncError).toEqual(description);
+  });
+
+  it("releases the dup lease on successful handling", () => {
+    const state = createState();
+    let released = 0;
+
+    recordQuickJSAsyncError(state, limits, description, () => ({
+      identity: 7,
+      release: () => {
+        released += 1;
+      },
+    }));
+    clearHandledQuickJSAsyncError(state, 8);
+
+    expect(released).toBe(0);
+    expect(state.asyncError).toEqual(description);
+
+    clearHandledQuickJSAsyncError(state, 7);
+
+    expect(released).toBe(1);
+    expect(state.asyncError).toBeNull();
+    expect(state.asyncTruncated).toBe(false);
+    expect(state.asyncErrorPromise).toBeNull();
+  });
+
+  it("releases the dup lease on result consumption and state reset", () => {
+    const consumed = createState();
+    const reset = createState();
+    let consumedReleases = 0;
+    let resetReleases = 0;
+
+    recordQuickJSAsyncError(consumed, limits, description, () => ({
+      identity: 11,
+      release: () => {
+        consumedReleases += 1;
+      },
+    }));
+    takeQuickJSOutcomeAsyncState(consumed);
+
+    expect(consumedReleases).toBe(1);
+    expect(consumed.asyncError).toBeNull();
+    expect(consumed.asyncErrorPromise).toBeNull();
+
+    recordQuickJSAsyncError(reset, limits, description, () => ({
+      identity: 12,
+      release: () => {
+        resetReleases += 1;
+      },
+    }));
+    clearQuickJSAsyncState(reset);
+
+    expect(resetReleases).toBe(1);
+    expect(reset.asyncError).toBeNull();
+    expect(reset.asyncErrorPromise).toBeNull();
+  });
+
+  it("retains only the first rejection lease and preserves hard truncation", () => {
+    const state = createState();
+    let firstReleases = 0;
+    let secondRetains = 0;
+
+    recordQuickJSAsyncError(state, limits, description, () => ({
+      identity: 21,
+      release: () => {
+        firstReleases += 1;
+      },
+    }));
+    recordQuickJSAsyncError(
+      state,
+      limits,
+      { name: "Error", message: "other", code: null },
+      () => {
+        secondRetains += 1;
+        return null;
+      }
+    );
+
+    expect(secondRetains).toBe(0);
+    expect(state.settleTruncated).toBe(true);
+    expect(state.asyncTruncated).toBe(false);
+    expect(state.asyncError).toEqual(description);
+
+    clearHandledQuickJSAsyncError(state, 21);
+
+    expect(firstReleases).toBe(1);
+    expect(state.asyncError).toBeNull();
+    expect(state.settleTruncated).toBe(true);
+  });
+
+  it("rejects leases with unusable identities and preserves truncation", () => {
+    const state = createState();
+    let releases = 0;
+
+    recordQuickJSAsyncError(state, limits, description, () => ({
+      identity: 0,
+      release: () => {
+        releases += 1;
+      },
+    }));
+
+    expect(releases).toBe(1);
+    expect(state.asyncErrorPromise).toBeNull();
+    clearHandledQuickJSAsyncError(state, 0);
+    expect(state.asyncError).toEqual(description);
+
+    const truncated = createState();
+
+    recordQuickJSAsyncError(truncated, limits, {
+      ...description,
+      truncated: true,
+    });
+    clearHandledQuickJSAsyncError(truncated, null);
+
+    expect(truncated.settleTruncated).toBe(true);
+    expect(truncated.asyncTruncated).toBe(false);
   });
 });
 

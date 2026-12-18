@@ -29,7 +29,9 @@ import {
 } from "./normalize.js";
 import {
   clearHandledQuickJSAsyncError,
+  clearQuickJSAsyncState,
   recordQuickJSAsyncError,
+  takeQuickJSAsyncError,
   takeQuickJSOutcomeAsyncState,
 } from "./quickjs-async.js";
 import type { DescribedThrown, QuickJSAsyncState } from "./quickjs-async.js";
@@ -119,6 +121,7 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
     asyncTruncated: false,
     settling: false,
     asyncError: null,
+    asyncErrorPromise: null,
   };
   let ownedVm: QuickJS | null = null;
   let handles: QuickJSCapturedHandles | null = null;
@@ -138,8 +141,15 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
         }
         return expired;
       },
-      onUnhandledRejection: (_promise, reason, isHandled) => {
+      onUnhandledRejection: (promise, reason, isHandled) => {
         if (state.disposed) {
+          return;
+        }
+        if (isHandled) {
+          clearHandledQuickJSAsyncError(
+            state,
+            readQuickJSPromiseIdentity(promise)
+          );
           return;
         }
         let described: DescribedThrown | null = null;
@@ -148,11 +158,9 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
         } catch (describeError) {
           void describeError;
         }
-        if (isHandled) {
-          clearHandledQuickJSAsyncError(state, limits, described);
-          return;
-        }
-        recordQuickJSAsyncError(state, limits, described);
+        recordQuickJSAsyncError(state, limits, described, () =>
+          retainQuickJSPromise(promise)
+        );
       },
     });
     ownedVm = vm;
@@ -275,15 +283,15 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
         return nowQuickJS(session);
       },
       takeAsyncError() {
-        const error = state.asyncError;
-        state.asyncError = null;
-        return error;
+        return takeQuickJSAsyncError(state);
       },
       async dispose() {
         return disposeQuickJS(session);
       },
     };
   } catch (error) {
+    state.disposed = true;
+    clearQuickJSAsyncState(state);
     if (handles) {
       disposeCapturedHandles(handles);
     }
@@ -732,7 +740,7 @@ async function disposeQuickJS(session: QuickJSSession) {
     return;
   }
   state.disposed = true;
-  state.asyncError = null;
+  clearQuickJSAsyncState(state);
   for (const handle of [...Object.values(handles), ...capturedHandles]) {
     try {
       handle.dispose();
@@ -955,6 +963,47 @@ const readGuestPrimitive: (
   }
   return { found: true, kind: "other" };
 };
+
+function readQuickJSPromiseIdentity(promise: JSValueHandle) {
+  try {
+    if (promise.disposed) {
+      return null;
+    }
+    const identity = promise.identity;
+    return Number.isSafeInteger(identity) && identity > 0 ? identity : null;
+  } catch (error) {
+    void error;
+    return null;
+  }
+}
+
+/**
+ * 为待处理 rejection 持有受控的 `dup()` 引用，防止 Promise 值释放后
+ * 其堆身份被其他对象复用。身份不可用或复制失败时返回 null（失败关闭）。
+ */
+function retainQuickJSPromise(promise: JSValueHandle) {
+  const identity = readQuickJSPromiseIdentity(promise);
+  if (identity === null) {
+    return null;
+  }
+  let duplicate: JSValueHandle;
+  try {
+    duplicate = promise.dup();
+  } catch (error) {
+    void error;
+    return null;
+  }
+  if (readQuickJSPromiseIdentity(duplicate) !== identity) {
+    disposeHandle(duplicate);
+    return null;
+  }
+  return {
+    identity,
+    release: () => {
+      disposeHandle(duplicate);
+    },
+  };
+}
 
 function disposeHandle(handle: JSValueHandle | undefined) {
   if (!handle || handle.disposed) {

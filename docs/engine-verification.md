@@ -109,10 +109,10 @@
 | PO-1 | `isolation.host-globals`、`isolation.constructor-escape`、`isolation.object-escape`、`isolation.no-host-require` | — |
 | PO-2 | `isolation.bootstrap-traces` | `packages/verification/src/engine/adversarial.test.ts`（guest 伪造 `__cj_serialize` 后引擎仍正常） |
 | PO-3 | `isolation.stack-no-host`、`isolation.stack-v8-shape` | `packages/verification/src/engine/stealth.test.ts` |
-| PO-4 | — | `packages/verification/src/engine/property.test.ts`、`packages/verification/src/engine/probes.test.ts`、`packages/verification/src/quickjs-runtime.test.ts`（`prepareReplays` 确定性 / 非确定性）；lane 的 `engine/determinism` |
-| PO-5 | — | `packages/verification/src/engine/adversarial.test.ts`、`packages/verification/src/engine/formal.test.ts`（§4） |
+| PO-4 | — | `packages/verification/src/engine/property.test.ts`、`packages/verification/src/engine/probes.test.ts`、`packages/verification/src/quickjs-runtime.test.ts`（`prepareReplays` 确定性 / 非确定性）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（F03 重放）；lane 的 `engine/determinism` |
+| PO-5 | — | `packages/verification/src/engine/adversarial.test.ts`、`packages/verification/src/engine/formal.test.ts`（§4）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（超时 / 内存耗尽与 Promise 租约释放） |
 | PO-6 | `identity.*`、`native.*`、`isolation.native-source` | — |
-| PO-7 | — | `packages/verification/src/engine/probes.test.ts`（排除 `isolation` 类别后两个运行时的 `digest` 相等）；lane 的 `engine/differential` 与 `engine/environment-identity` |
+| PO-7 | — | `packages/verification/src/engine/probes.test.ts`（排除 `isolation` 类别后两个运行时的 `digest` 相等）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（异步拒绝归因与截断语义）；lane 的 `engine/differential` 与 `engine/environment-identity` |
 | PO-8 | `isolation.engine-globals`、`identity.intl`、`identity.timezone-consistency`、`identity.browser-apis`、`identity.profile-presence`、`dom.element-classes`、`dom.canvas-surface` | — |
 
 ### PO-1..PO-7 第七轮加固补充
@@ -130,8 +130,13 @@
 
 ### PO-1..PO-8 第九轮加固补充
 
-- `packages/engine/src/runtime/quickjs-async.ts` 抽出 QuickJS 异步错误状态辅助：异步错误在多次 outcome 求值之间携带，`isHandled=true` 的处理后 rejection 按 `name` / `message` / `code` 清除已记录的异步错误与异步截断，单个有界异步错误置 `truncated=true` + `asyncOnlyTruncated=true`，多个不同异步错误升级为硬截断；`packages/engine/src/runtime/quickjs.ts` 与 `packages/engine/src/runtime/vm.ts` 对齐该语义（vm 单个未处理异步错误同样置 `truncated` + `asyncOnlyTruncated`），定时器排空产生的新异步错误强制截断；`closed.ts` 按 `name` / `message` / `code` 去重异步错误信号，仅唯一错误时保留 `asyncOnlyTruncated`。`packages/engine/src/runtime/result.ts` 的 bigint 位预算改为 `ceil(maxStringLength * log2(10))` 并封顶 `MAX_BIGINT_BITS = 65_536`；`quickjs-sandbox.ts` 读取原始结果时执行该 bigint 限制，按数值大小计算缓存字节，超大 outcome 缓存为 `failure("result too large")`，缓存淘汰计入被替换条目的字节与条目数。
+- `packages/engine/src/runtime/quickjs-async.ts` 抽出 QuickJS 异步错误状态辅助：异步错误在多次 outcome 求值之间携带，`isHandled=true` 的处理后 rejection 仅按 Promise 句柄 `identity` 清除已记录的异步错误与异步截断（错误描述仅用于诊断），单个有界异步错误置 `truncated=true` + `asyncOnlyTruncated=true`，多个不同异步错误升级为硬截断；`packages/engine/src/runtime/quickjs.ts` 与 `packages/engine/src/runtime/vm.ts` 对齐该语义（vm 单个未处理异步错误同样置 `truncated` + `asyncOnlyTruncated`），定时器排空产生的新异步错误强制截断；`closed.ts` 按 `name` / `message` / `code` 去重已归因的跨结果异步错误信号，仅唯一错误时保留 `asyncOnlyTruncated`。`packages/engine/src/runtime/result.ts` 的 bigint 位预算改为 `ceil(maxStringLength * log2(10))` 并封顶 `MAX_BIGINT_BITS = 65_536`；`quickjs-sandbox.ts` 读取原始结果时执行该 bigint 限制，按数值大小计算缓存字节，超大 outcome 缓存为 `failure("result too large")`，缓存淘汰计入被替换条目的字节与条目数。
 - `packages/engine/src/shim/installers/{intl,intl-formatters}.ts` 使 `DateTimeFormat` 的 `format` / `formatToParts` / `formatRange` / `formatRangeToParts` 使用实例解析后的 locale；`packages/engine/src/verify/probes/state.ts` 与新增 `packages/engine/src/verify/probes/intrinsics.ts` 快照 / 恢复内建构造器与原型（含符号键与原型链）的全部自有属性，并校验 timer / cookie / storage / window / global 状态是否确实恢复；`packages/engine/src/verify/runner.ts` 在状态恢复失败时以 `state-restoration-failed` 失败并停止后续探针。
+
+### PO-4 / PO-5 / PO-7 第十轮加固补充（F03）
+
+- `packages/engine/src/runtime/quickjs.ts` 的 `onUnhandledRejection` 使用 QuickJS 句柄 `identity` 关联 rejection 通知。记录首个未处理拒绝时通过受控 `dup()` 引用为待处理 Promise 持有租约，防止值释放后身份被复用；`isHandled=true` 仅在身份与租约匹配时清除先前错误与异步截断。身份或 `dup()` 不可用、描述变化或通知来自另一个 Promise 时失败关闭保留原错误；错误描述只用于诊断，不参与归因。
+- 租约在成功处理、结果消费（`takeQuickJSOutcomeAsyncState` / `takeQuickJSAsyncError`）、状态重置、初始化失败与实例销毁时释放；多次拒绝、描述截断与超时 / 内存耗尽等资源超限仍保持硬截断规则。`packages/verification/src/wave8-engine-quickjs-vm.test.ts` 覆盖 F03 可变消息接受、同名异 Promise 拒绝、多次拒绝与截断描述硬截断、身份不可用失败关闭、长循环释放、重放、异常退出及超时 / 内存耗尽。
 
 ## 4. 形式化证明（z3）
 

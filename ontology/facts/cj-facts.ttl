@@ -139,6 +139,7 @@ cj:engineModule a cj:EngineModule ;
     cj:modulePath "packages/engine" ;
     cj:usesRuntime cj:quickjsRuntime , cj:vmRuntime ;
     cj:hasComponent cj:quickjsRuntimeComponent , cj:vmRuntimeComponent ,
+        cj:quickjsPromiseAttributionComponent ,
         cj:runtimeNormalizeComponent , cj:shimComponent , cj:verifyComponent ,
         cj:closedRuntimeComponent , cj:equivalenceComponent ,
         cj:quickjsSandboxComponent , cj:sandboxComponent , cj:snapshotComponent ,
@@ -923,17 +924,26 @@ cj:decisionSchemaComponent a cj:Component ;
 
 cj:quickjsRuntimeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/quickjs.ts"@en ;
-    rdfs:comment "quickjs-wasi（QuickJS-NG）驱动；独立 WASM 堆，强宿主隔离。超时只来自真实中断状态，异步错误描述按 maxStringLength 有界化，dispose 幂等且失败关闭；宿主侧 describeHandle / describeThrownObject 只沿自有 / 原型数据描述符读取 name / message / code（Proxy 拒绝、限定 32 跳并释放句柄、不触发 guest getter）；结果/日志/定时器排空改用 runtime/dump.ts 的 descriptor-safe dump（协议深度/条目计入 descriptor 包装层），解码沙箱只接受原始值且失败消息按 maxStringLength 有界化；prepareReplays 不复用单次 prepare 缓存并始终执行双 VM 重放检查；captureGlobal 使用 descriptor-safe getFunction、中断预算、严格删除验证，并在捕获与删除成功后把句柄登记到会话私有 WeakSet；invokeCaptured 在调用目标前校验 VM 身份、释放状态与归属，外来 / 伪造 / 跨实例 / 跨后端 / 已销毁来源或调用方的句柄返回 ok:false 且 truncated:true 而不执行目标。第九轮将 async 错误状态记录 / 清理 / 取出拆至 quickjs-async.ts：跨求值携带 advance / drain 异步错误，已挂接 handler（isHandled=true）时清除先前记录的异步错误与截断标志，单一有界异步错误标记 asyncOnlyTruncated，多个不同异步错误与新增定时器排空错误强制硬截断。"@zh ;
+    rdfs:comment "quickjs-wasi（QuickJS-NG）驱动；独立 WASM 堆，强宿主隔离。超时只来自真实中断状态，异步错误描述按 maxStringLength 有界化，dispose 幂等且失败关闭；宿主侧 describeHandle / describeThrownObject 只沿自有 / 原型数据描述符读取 name / message / code（Proxy 拒绝、限定 32 跳并释放句柄、不触发 guest getter）；结果/日志/定时器排空改用 runtime/dump.ts 的 descriptor-safe dump（协议深度/条目计入 descriptor 包装层），解码沙箱只接受原始值且失败消息按 maxStringLength 有界化；prepareReplays 不复用单次 prepare 缓存并始终执行双 VM 重放检查；captureGlobal 使用 descriptor-safe getFunction、中断预算、严格删除验证，并在捕获与删除成功后把句柄登记到会话私有 WeakSet；invokeCaptured 在调用目标前校验 VM 身份、释放状态与归属，外来 / 伪造 / 跨实例 / 跨后端 / 已销毁来源或调用方的句柄返回 ok:false 且 truncated:true 而不执行目标。第九轮将 async 错误状态记录 / 清理 / 取出拆至 quickjs-async.ts：跨求值携带 advance / drain 异步错误，已挂接 handler（isHandled=true）时清除先前记录的异步错误与截断标志，单一有界异步错误标记 asyncOnlyTruncated，多个不同异步错误与新增定时器排空错误强制硬截断。F03 起 onUnhandledRejection 按 Promise 句柄 identity 关联通知并为待处理拒绝持有 dup() 租约，描述仅用于诊断，初始化失败 / 实例销毁 / 结果消费 / 状态重置释放租约。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/quickjs.ts" ;
-    cj:evidence "packages/verification/src/engine/adversarial.test.ts, wave6-engine-runtime.test.ts, wave8-engine-quickjs-vm.test.ts and engine/probes.test.ts cover QuickJS interrupt spoof refusal, dispose idempotency, bounded async errors, handled rejection clearing, carried async state, trap-free descriptor-safe captureGlobal with interrupt/delete validation, captured-handle ownership refusal in the shared vm/quickjs contract and cross-backend handle refusal with symbol throw descriptions; residual quickjs-wasi JSException eager getter reads are documented in packages/engine/src/README.md" ;
+    cj:evidence "packages/verification/src/engine/adversarial.test.ts, wave6-engine-runtime.test.ts, wave8-engine-quickjs-vm.test.ts and engine/probes.test.ts cover QuickJS interrupt spoof refusal, dispose idempotency, bounded async errors, handled rejection clearing, carried async state, trap-free descriptor-safe captureGlobal with interrupt/delete validation, captured-handle ownership refusal in the shared vm/quickjs contract and cross-backend handle refusal with symbol throw descriptions; identity-based handled rejection clearing with dup() lease lifecycle, handle VM/disposal validation and symbol throw descriptions; residual quickjs-wasi JSException eager getter reads are documented in packages/engine/src/README.md" ;
+
     cj:dependsOn cj:quickjsAsyncComponent ;
     cj:limitation "quickjs-wasi-js-exception-eager-getter" .
 
 cj:quickjsAsyncComponent a cj:Component ;
     rdfs:label "runtime/quickjs-async.ts"@en ;
-    rdfs:comment "QuickJS 异步状态辅助：recordQuickJSAsyncError（首个有界错误记 asyncError 并置 asyncTruncated；已有错误或描述截断升级 settleTruncated / 硬截断）、clearHandledQuickJSAsyncError（isHandled=true 且描述一致时清除先前异步错误与 asyncTruncated，避免同步捕获的 rejection 误判截断）与 takeQuickJSOutcomeAsyncState（按 outcome 取出并清空 asyncError / asyncTruncated / settleTruncated）。"@zh ;
+    rdfs:comment "QuickJS 异步状态辅助：recordQuickJSAsyncError（首个有界错误记 asyncError 并置 asyncTruncated，仅在记录时惰性创建 Promise 租约；已有错误或描述截断升级 settleTruncated / 硬截断）、clearHandledQuickJSAsyncError（isHandled=true 仅按 Promise identity 匹配租约并释放，身份不可用或不同 Promise 保留原错误，错误描述不参与归因）与 takeQuickJSOutcomeAsyncState / takeQuickJSAsyncError / clearQuickJSAsyncState（取出、重置或销毁时释放待处理 Promise 租约并清空状态）。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/quickjs-async.ts" ;
-    cj:evidence "packages/verification/src/wave8-engine-quickjs-vm.test.ts, engine/probes.test.ts and engine/adversarial.test.ts cover single async truncation, multiple rejection truncation, handled rejection clearing and cross-outcome async state" .
+    cj:evidence "packages/verification/src/wave8-engine-quickjs-vm.test.ts, engine/probes.test.ts and engine/adversarial.test.ts cover single async truncation, multiple rejection truncation, identity-based handled rejection clearing, fail-closed unavailable identity, lease release lifecycle and cross-outcome async state" .
+
+cj:quickjsPromiseAttributionComponent a cj:EngineRuntimeComponent ;
+    rdfs:label "QuickJS promise rejection attribution / handle release"@en ;
+    rdfs:comment "QuickJS 未处理拒绝按 Promise 句柄 identity 归因：记录首个拒绝时为待处理 Promise 持有受控 dup() 引用，防止值释放后身份被复用；isHandled=true 仅在身份匹配时清除并释放；身份或 dup 不可用、描述变化或来自其他 Promise 均失败关闭保留原错误，错误描述仅用于诊断；结果消费、状态重置、初始化失败与实例销毁释放引用，并保留多次拒绝、描述截断与资源超限的硬截断规则。"@zh ;
+    cj:sourceFile "packages/engine/src/runtime/quickjs-async.ts" ;
+    cj:evidence "packages/verification/src/wave8-engine-quickjs-vm.test.ts covers F03 mutable-message acceptance, same-message other-promise refusal, multiple-rejection and descriptor-truncation hard truncation, identity-unavailable fail-closed, long-loop release, replay, exceptional exit, timeout/memory exhaustion and lease lifecycle" ;
+    cj:dependsOn cj:quickjsAsyncComponent , cj:quickjsRuntimeComponent ;
+    cj:documentedIn cj:engineVerificationDoc , cj:engineReadmeDoc .
 
 cj:vmRuntimeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/vm.ts"@en ;
@@ -3047,7 +3057,7 @@ cj:coreHardeningNinthComponent a cj:Component ;
 
 cj:engineRuntimeHardeningNinthComponent a cj:EngineRuntimeComponent ;
     rdfs:label "engine runtime / shim / probes ninth-round hardening"@en ;
-    rdfs:comment "QuickJS 异步错误按 name / message / code 去重，单一有界异步错误判 asyncOnlyTruncated、多个不同错误或新增排空错误判硬截断；跨求值携带 advance / drain 异步错误并在 rejection 挂接 handler 后清除先前状态（quickjs-async.ts）；VM 单一未截断异步错误同时标记 truncated 与 asyncOnlyTruncated；bigint 位预算改为 ceil(maxStringLength·log2(10))（上限 65,536），quickjs-sandbox 拒绝超限原始 bigint 结果、按实际位宽计算缓存字节、将超限结果固定缓存为 result too large 并在淘汰时计入被替换条目；DateTimeFormat 使用实例解析 locale；探针状态控制器（state.ts + intrinsics.ts）枚举内建及原型全部自有键（含 symbol）并回读校验 timer / cookie / storage / 窗口 / 全局 / 描述符恢复，恢复失败产生 state-restoration-failed 并中止后续探针。"@zh ;
+    rdfs:comment "closed.ts 跨结果异步错误信号按 name / message / code 去重，单一有界异步错误判 asyncOnlyTruncated、多个不同错误或新增排空错误判硬截断；QuickJS 异步错误跨求值携带 advance / drain 并在 rejection 挂接 handler 后按 Promise identity 清除先前状态（quickjs-async.ts，见 cj:quickjsPromiseAttributionComponent）；VM 单一未截断异步错误同时标记 truncated 与 asyncOnlyTruncated；bigint 位预算改为 ceil(maxStringLength·log2(10))（上限 65,536），quickjs-sandbox 拒绝超限原始 bigint 结果、按实际位宽计算缓存字节、将超限结果固定缓存为 result too large 并在淘汰时计入被替换条目；DateTimeFormat 使用实例解析 locale；探针状态控制器（state.ts + intrinsics.ts）枚举内建及原型全部自有键（含 symbol）并回读校验 timer / cookie / storage / 窗口 / 全局 / 描述符恢复，恢复失败产生 state-restoration-failed 并中止后续探针。"@zh ;
     cj:sourceFile "packages/engine/src/closed.ts" ;
     cj:evidence "packages/verification/src/wave8-engine-quickjs-vm.test.ts, wave8-engine-shim-probes.test.ts, engine/probes.test.ts, engine/stealth.test.ts, wave7-engine-shim.test.ts and engine/adversarial.test.ts cover async truncation classification, handled rejection clearing, bigint bounds/cache, locale formatting and probe state restoration acceptance/refusal" ;
     cj:dependsOn cj:quickjsRuntimeComponent , cj:quickjsAsyncComponent ,
