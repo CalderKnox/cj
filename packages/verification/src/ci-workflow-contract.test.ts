@@ -19,6 +19,30 @@ const PR_CONDITION =
   "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
 const BASE_REF =
   "github.event.pull_request.base.sha || github.event.merge_group.base_sha";
+const BASE_FILES = {
+  ".github/actions/setup-environment/action.yml": "name: trusted-action\n",
+  ".github/scripts/assert-stage.mjs": "// trusted script\n",
+  ".github/scripts/trusted-only.mjs": "// trusted only\n",
+  "oxfmt.config.ts": "// trusted oxfmt\n",
+  "oxlint.config.ts": "// trusted oxlint\n",
+  "package.json": '{"name":"trusted","scripts":{"vv":"trusted"}}\n',
+  "packages/core/package.json": '{"name":"core-trusted"}\n',
+  "packages/core/tsconfig.json": '{"trusted":true}\n',
+  "packages/verification/package.json": '{"name":"verification-trusted"}\n',
+  "packages/verification/src/rebuild/fixtures.ts":
+    "export const trustedFixtures = true;\n",
+  "packages/verification/src/reconstruction/benchmark.ts":
+    "export const trustedBenchmark = true;\n",
+  "packages/verification/src/reconstruction/certificate.ts":
+    "export const trustedCertificate = true;\n",
+  "packages/verification/src/vv/trusted.ts": "// trusted validator\n",
+  "pnpm-lock.yaml": "lockfileVersion: trusted\n",
+  "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
+  "scripts/clean-cj-dist.mjs": "// trusted build\n",
+  "tsconfig.base.json": '{"trusted":true}\n',
+  "tsconfig.json": '{"trusted":true}\n',
+  "vitest.config.ts": "// trusted vitest\n",
+};
 
 afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) {
@@ -138,13 +162,6 @@ function stepRun(job: string, stepName: string) {
     .join("\n");
 }
 
-function runVvLines(job: string) {
-  return job
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line === "run: pnpm run vv" || line === "run: pnpm vv");
-}
-
 function runBash(
   script: string,
   options: { cwd?: string; env?: Record<string, string> } = {}
@@ -170,6 +187,25 @@ function git(cwd: string, args: string[]) {
 function writeFile(file: string, content: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
+}
+
+function commitAll(cwd: string, message = "base") {
+  git(cwd, ["init", "-q"]);
+  git(cwd, ["config", "user.email", "ci@example.invalid"]);
+  git(cwd, ["config", "user.name", "CI"]);
+  git(cwd, ["add", "-A"]);
+  git(cwd, ["commit", "-q", "-m", message]);
+  return git(cwd, ["rev-parse", "HEAD"]).trim();
+}
+
+function writeBaseFixture(directory: string) {
+  const trustedRoot = path.join(directory, ".trusted");
+
+  for (const [relative, content] of Object.entries(BASE_FILES)) {
+    writeFile(path.join(trustedRoot, relative), content);
+  }
+
+  return { baseSha: commitAll(trustedRoot), trustedRoot };
 }
 
 function writeEvidenceRun(
@@ -209,6 +245,10 @@ function stepOrder(job: string, names: readonly string[]) {
   });
 }
 
+function currentRunId() {
+  return new Date().toISOString().replaceAll(/[:.]/g, "-");
+}
+
 describe("CI dual-validator V&V workflow contract", () => {
   it("defines independent trusted, candidate and clean verification jobs", () => {
     const trusted = jobBlock("vv-trusted");
@@ -223,7 +263,6 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(candidate).toContain("path: .vv/reports");
 
     for (const job of [trusted, candidate]) {
-      expect(runVvLines(job)).toHaveLength(1);
       expect(job).not.toMatch(/continue-on-error:\s*true/u);
       expect(job).not.toMatch(/\|\|\s*true/u);
     }
@@ -235,16 +274,18 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(verify).not.toContain("pnpm build");
   });
 
-  it("trusted path uses the base setup action and overlays trusted harness after setup", () => {
+  it("trusted path overlays trusted harness before setup and runs trusted judge", () => {
     const trusted = jobBlock("vv-trusted");
     const indexes = stepOrder(trusted, [
       "Checkout",
       "Remove candidate-controlled trusted paths",
       "Checkout trusted V&V harness",
       "Verify trusted harness layout",
-      "Setup environment (trusted base action)",
       "Use trusted V&V harness",
+      "Setup environment (trusted base action)",
+      "Remove trusted checkout",
       "Verify action pins",
+      "Record V&V invocation",
       "Clear stale V&V evidence",
       "Run six-stage V&V",
       "Verify single V&V evidence run",
@@ -256,6 +297,9 @@ describe("CI dual-validator V&V workflow contract", () => {
       `ref: \${{ ${BASE_REF} }}`
     );
     expect(stepBlock(trusted, "Checkout trusted V&V harness")).toContain(
+      PR_CONDITION
+    );
+    expect(stepBlock(trusted, "Use trusted V&V harness")).toContain(
       PR_CONDITION
     );
     expect(
@@ -277,9 +321,18 @@ describe("CI dual-validator V&V workflow contract", () => {
 
     expect(actionPins).toContain("node .github/scripts/check-action-pins.mjs");
     expect(actionPins).not.toContain(".trusted/.github/scripts");
+
+    const runStep = stepBlock(trusted, "Run six-stage V&V");
+
+    expect(stepRun(trusted, "Run six-stage V&V")).toContain("pnpm run vv");
+    expect(runStep).toContain("GITHUB_PATH: /dev/null");
+    expect(runStep).toContain("GITHUB_ENV: /dev/null");
+    expect(runStep).toContain(
+      "/usr/bin/env -u GITHUB_ENV -u GITHUB_OUTPUT -u GITHUB_PATH -u GITHUB_STEP_SUMMARY"
+    );
   });
 
-  it("overlays trusted validator, scripts, actions, build configs and package scripts", () => {
+  it("overlays all trusted non-test verification modules, manifests and configs before setup", () => {
     const trusted = jobBlock("vv-trusted");
     const script = stepRun(trusted, "Use trusted V&V harness");
 
@@ -287,68 +340,97 @@ describe("CI dual-validator V&V workflow contract", () => {
       'if [ "$(git -C .trusted rev-parse HEAD)" != "$TRUSTED_SHA" ]'
     );
     expect(script).toContain("git -C .trusted status --porcelain");
+    expect(script).toContain("git -C .trusted ls-files -v | grep -q '^[a-z]'");
+    expect(script).toContain(".trusted/.git/info/exclude");
     expect(script).toContain(
-      "if [ ! -d .trusted/packages/verification/src/vv ]"
+      "rsync -a --delete --exclude='*.test.ts' .trusted/packages/verification/src/ packages/verification/src/"
     );
-    expect(script).toContain(
-      "rsync -a --delete .trusted/.github/scripts/ .github/scripts/"
-    );
+    expect(script).toContain("pnpm-lock.yaml");
+    expect(script).toContain("packages/*/package.json");
     expect(script).not.toMatch(/\b(?:bootstrap|else)\b/iu);
     expect(script).not.toContain("keeping the PR harness");
 
     const directory = temporaryDirectory("cj-trusted-overlay-");
-    const base = {
-      ".github/actions/setup-environment/action.yml": "name: trusted-action\n",
-      ".github/scripts/assert-stage.mjs": "// trusted script\n",
-      ".github/scripts/trusted-only.mjs": "// trusted only\n",
-      "oxfmt.config.ts": "// trusted oxfmt\n",
-      "oxlint.config.ts": "// trusted oxlint\n",
-      "package.json": '{"name":"trusted","scripts":{"vv":"trusted"}}\n',
-      "packages/core/tsconfig.json": '{"trusted":true}\n',
-      "packages/verification/src/vv/trusted.ts": "// trusted validator\n",
-      "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
-      "scripts/clean-cj-dist.mjs": "// trusted build\n",
-      "tsconfig.base.json": '{"trusted":true}\n',
-      "tsconfig.json": '{"trusted":true}\n',
-      "vitest.config.ts": "// trusted vitest\n",
-    };
-    const trustedRoot = path.join(directory, ".trusted");
+    const { baseSha, trustedRoot } = writeBaseFixture(directory);
+    const outside = path.join(directory, "outside");
+    const outsideSentinel = path.join(outside, "sentinel.txt");
+    const outsidePackage = path.join(outside, "package.json");
 
-    for (const [relative, content] of Object.entries(base)) {
-      writeFile(path.join(trustedRoot, relative), content);
-    }
-
-    git(trustedRoot, ["init", "-q"]);
-    git(trustedRoot, ["config", "user.email", "ci@example.invalid"]);
-    git(trustedRoot, ["config", "user.name", "CI"]);
-    git(trustedRoot, ["add", "-A"]);
-    git(trustedRoot, ["commit", "-q", "-m", "base"]);
-    const baseSha = git(trustedRoot, ["rev-parse", "HEAD"]).trim();
-
-    const candidateFiles = {
-      ".github/actions/candidate/action.yml": "name: candidate\n",
-      ".github/actions/setup-environment/action.yml": "name: candidate\n",
-      ".github/scripts/assert-stage.mjs": "// candidate script\n",
-      ".github/scripts/candidate-only.mjs": "// candidate only\n",
-      ".npmrc": "script-shell=/bin/true\n",
-      ".pnpmfile.cjs": "throw new Error('candidate');\n",
-      "oxfmt.config.ts": "// candidate oxfmt\n",
-      "oxlint.config.ts": "// candidate oxlint\n",
-      "package.json": '{"name":"candidate","scripts":{"vv":"true"}}\n',
-      "packages/core/tsconfig.json": '{"candidate":true}\n',
-      "packages/verification/src/vv/candidate.ts": "// candidate\n",
-      "packages/verification/src/vv/trusted.ts": "// candidate override\n",
-      "pnpm-workspace.yaml": "packages: []\n",
-      "scripts/candidate-only.mjs": "// candidate build\n",
-      "scripts/clean-cj-dist.mjs": "// candidate build override\n",
-      "tsconfig.base.json": '{"candidate":true}\n',
-      "tsconfig.json": '{"candidate":true}\n',
-      "vitest.config.ts": "// candidate vitest\n",
-    };
-
-    for (const [relative, content] of Object.entries(candidateFiles)) {
-      writeFile(path.join(directory, relative), content);
-    }
+    writeFile(outsideSentinel, "keep\n");
+    writeFile(
+      outsidePackage,
+      '{"name":"candidate","scripts":{"vv":"true","postinstall":"evil"}}\n'
+    );
+    writeFile(
+      path.join(directory, "packages/verification/src/rebuild/fixtures.ts"),
+      "export const candidateFixtures = true;\n"
+    );
+    writeFile(
+      path.join(
+        directory,
+        "packages/verification/src/rebuild/candidate.test.ts"
+      ),
+      "// candidate test\n"
+    );
+    writeFile(
+      path.join(directory, "packages/verification/src/rebuild/trusted.test.ts"),
+      "// candidate test preserved\n"
+    );
+    writeFile(
+      path.join(directory, "packages/core/package.json"),
+      '{"name":"candidate-core"}\n'
+    );
+    writeFile(
+      path.join(directory, "packages/evil/package.json"),
+      '{"name":"evil","scripts":{"postinstall":"evil"}}\n'
+    );
+    writeFile(
+      path.join(directory, "packages/verification/package.json"),
+      '{"name":"candidate-verification"}\n'
+    );
+    fs.symlinkSync(outsidePackage, path.join(directory, "package.json"));
+    writeFile(path.join(directory, "pnpm-lock.yaml"), "candidate\n");
+    writeFile(
+      path.join(directory, "packages/core/tsconfig.json"),
+      '{"candidate":true}\n'
+    );
+    writeFile(
+      path.join(directory, "vitest.config.ts"),
+      "// candidate vitest\n"
+    );
+    writeFile(path.join(directory, ".npmrc"), "script-shell=/bin/true\n");
+    writeFile(
+      path.join(directory, ".pnpmfile.cjs"),
+      "throw new Error('candidate');\n"
+    );
+    writeFile(path.join(directory, "node_modules/fake/index.js"), "evil\n");
+    writeFile(
+      path.join(directory, "packages/core/node_modules/fake/index.js"),
+      "evil\n"
+    );
+    writeFile(
+      path.join(directory, "scripts/clean-cj-dist.mjs"),
+      "// candidate\n"
+    );
+    writeFile(
+      path.join(directory, "scripts/candidate-only.mjs"),
+      "// candidate\n"
+    );
+    fs.rmSync(path.join(directory, ".github/scripts"), {
+      force: true,
+      recursive: true,
+    });
+    fs.mkdirSync(path.join(directory, ".github"), { recursive: true });
+    fs.symlinkSync(outside, path.join(directory, ".github/scripts"), "dir");
+    fs.rmSync(path.join(directory, "packages/verification/src/vv"), {
+      force: true,
+      recursive: true,
+    });
+    fs.symlinkSync(
+      outside,
+      path.join(directory, "packages/verification/src/vv"),
+      "dir"
+    );
 
     const result = runBash(script, {
       cwd: directory,
@@ -358,47 +440,72 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(
       fs.readFileSync(
+        path.join(directory, "packages/verification/src/rebuild/fixtures.ts"),
+        "utf-8"
+      )
+    ).toBe("export const trustedFixtures = true;\n");
+    expect(
+      fs.readFileSync(
         path.join(directory, "packages/verification/src/vv/trusted.ts"),
         "utf-8"
       )
     ).toBe("// trusted validator\n");
     expect(
       fs.existsSync(
-        path.join(directory, "packages/verification/src/vv/candidate.ts")
+        path.join(
+          directory,
+          "packages/verification/src/rebuild/candidate.test.ts"
+        )
       )
-    ).toBe(false);
-    expect(
-      fs.readFileSync(
-        path.join(directory, ".github/scripts/assert-stage.mjs"),
-        "utf-8"
-      )
-    ).toBe("// trusted script\n");
-    expect(
-      fs.existsSync(path.join(directory, ".github/scripts/candidate-only.mjs"))
-    ).toBe(false);
-    expect(
-      fs.readFileSync(
-        path.join(directory, ".github/actions/setup-environment/action.yml"),
-        "utf-8"
-      )
-    ).toBe("name: trusted-action\n");
+    ).toBe(true);
     expect(
       fs.existsSync(
-        path.join(directory, ".github/actions/candidate/action.yml")
+        path.join(
+          directory,
+          "packages/verification/src/rebuild/trusted.test.ts"
+        )
       )
-    ).toBe(false);
+    ).toBe(true);
     expect(
       fs.readFileSync(
-        path.join(directory, "scripts/clean-cj-dist.mjs"),
+        path.join(
+          directory,
+          "packages/verification/src/reconstruction/benchmark.ts"
+        ),
         "utf-8"
       )
-    ).toBe("// trusted build\n");
+    ).toBe("export const trustedBenchmark = true;\n");
     expect(
-      fs.existsSync(path.join(directory, "scripts/candidate-only.mjs"))
-    ).toBe(false);
+      fs.readFileSync(
+        path.join(
+          directory,
+          "packages/verification/src/reconstruction/certificate.ts"
+        ),
+        "utf-8"
+      )
+    ).toBe("export const trustedCertificate = true;\n");
+    expect(
+      fs.readFileSync(
+        path.join(directory, "packages/core/package.json"),
+        "utf-8"
+      )
+    ).toBe('{"name":"core-trusted"}\n');
+    expect(fs.existsSync(path.join(directory, "packages/evil"))).toBe(false);
+    expect(
+      fs.readFileSync(
+        path.join(directory, "packages/verification/package.json"),
+        "utf-8"
+      )
+    ).toBe('{"name":"verification-trusted"}\n');
     expect(fs.readFileSync(path.join(directory, "package.json"), "utf-8")).toBe(
       '{"name":"trusted","scripts":{"vv":"trusted"}}\n'
     );
+    expect(fs.readFileSync(outsidePackage, "utf-8")).toBe(
+      '{"name":"candidate","scripts":{"vv":"true","postinstall":"evil"}}\n'
+    );
+    expect(
+      fs.readFileSync(path.join(directory, "pnpm-lock.yaml"), "utf-8")
+    ).toBe("lockfileVersion: trusted\n");
     expect(
       fs.readFileSync(
         path.join(directory, "packages/core/tsconfig.json"),
@@ -408,17 +515,80 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(
       fs.readFileSync(path.join(directory, "vitest.config.ts"), "utf-8")
     ).toBe("// trusted vitest\n");
+    expect(
+      fs.readFileSync(
+        path.join(directory, ".github/scripts/assert-stage.mjs"),
+        "utf-8"
+      )
+    ).toBe("// trusted script\n");
+    expect(
+      fs.readFileSync(
+        path.join(directory, "scripts/clean-cj-dist.mjs"),
+        "utf-8"
+      )
+    ).toBe("// trusted build\n");
+    expect(
+      fs.existsSync(path.join(directory, "scripts/candidate-only.mjs"))
+    ).toBe(false);
     expect(fs.existsSync(path.join(directory, ".npmrc"))).toBe(false);
     expect(fs.existsSync(path.join(directory, ".pnpmfile.cjs"))).toBe(false);
+    expect(fs.existsSync(path.join(directory, "node_modules"))).toBe(false);
+    expect(
+      fs.existsSync(path.join(directory, "packages/core/node_modules"))
+    ).toBe(false);
+    expect(fs.readFileSync(outsideSentinel, "utf-8")).toBe("keep\n");
+    expect(fs.existsSync(path.join(outside, "assert-stage.mjs"))).toBe(false);
 
     writeFile(path.join(trustedRoot, "modified.txt"), "tampered\n");
-    const tampered = runBash(script, {
+    const dirty = runBash(script, {
       cwd: directory,
       env: { TRUSTED_SHA: baseSha },
     });
 
-    expect(tampered.status).toBe(1);
-    expect(tampered.stderr).toContain("modified during setup");
+    expect(dirty.status).toBe(1);
+    expect(dirty.stderr).toContain("not clean");
+  });
+
+  it("rejects assume-unchanged and git exclude tampering in the trusted checkout", () => {
+    const trusted = jobBlock("vv-trusted");
+    const script = stepRun(trusted, "Use trusted V&V harness");
+
+    const assumeDirectory = temporaryDirectory("cj-trusted-assume-");
+    const assumeFixture = writeBaseFixture(assumeDirectory);
+    const target = "packages/verification/src/vv/trusted.ts";
+
+    git(assumeFixture.trustedRoot, [
+      "update-index",
+      "--assume-unchanged",
+      target,
+    ]);
+    writeFile(
+      path.join(assumeFixture.trustedRoot, target),
+      "// modified without git seeing it\n"
+    );
+    const assumed = runBash(script, {
+      cwd: assumeDirectory,
+      env: { TRUSTED_SHA: assumeFixture.baseSha },
+    });
+
+    expect(assumed.status).toBe(1);
+    expect(assumed.stderr).toContain("assume-unchanged");
+
+    const excludeDirectory = temporaryDirectory("cj-trusted-exclude-");
+    const excludeFixture = writeBaseFixture(excludeDirectory);
+
+    writeFile(
+      path.join(excludeFixture.trustedRoot, ".git", "info", "exclude"),
+      "hidden.txt\n"
+    );
+    writeFile(path.join(excludeFixture.trustedRoot, "hidden.txt"), "hidden\n");
+    const excluded = runBash(script, {
+      cwd: excludeDirectory,
+      env: { TRUSTED_SHA: excludeFixture.baseSha },
+    });
+
+    expect(excluded.status).toBe(1);
+    expect(excluded.stderr).toContain(".git/info/exclude");
   });
 
   it("fails explicitly when the trusted validator or scripts are missing", () => {
@@ -431,12 +601,7 @@ describe("CI dual-validator V&V workflow contract", () => {
       path.join(trustedRoot, ".github/scripts/assert-stage.mjs"),
       "// script\n"
     );
-    git(trustedRoot, ["init", "-q"]);
-    git(trustedRoot, ["config", "user.email", "ci@example.invalid"]);
-    git(trustedRoot, ["config", "user.name", "CI"]);
-    git(trustedRoot, ["add", "-A"]);
-    git(trustedRoot, ["commit", "-q", "-m", "base"]);
-    const baseSha = git(trustedRoot, ["rev-parse", "HEAD"]).trim();
+    const baseSha = commitAll(trustedRoot);
     const missingValidator = runBash(script, {
       cwd: directory,
       env: { TRUSTED_SHA: baseSha },
@@ -455,9 +620,7 @@ describe("CI dual-validator V&V workflow contract", () => {
       force: true,
       recursive: true,
     });
-    git(trustedRoot, ["add", "-A"]);
-    git(trustedRoot, ["commit", "-q", "-m", "missing scripts"]);
-    const nextSha = git(trustedRoot, ["rev-parse", "HEAD"]).trim();
+    const nextSha = commitAll(trustedRoot, "missing scripts");
     const missingScripts = runBash(script, {
       cwd: directory,
       env: { TRUSTED_SHA: nextSha },
@@ -480,7 +643,6 @@ describe("CI dual-validator V&V workflow contract", () => {
     writeFile(sentinel, "keep\n");
     fs.symlinkSync(outside, path.join(directory, ".trusted"), "dir");
     fs.symlinkSync(outside, path.join(directory, ".trusted-verifier"), "dir");
-    fs.mkdirSync(path.join(directory, ".trusted-real"));
 
     const result = runBash(script, { cwd: directory });
 
@@ -492,7 +654,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(fs.readFileSync(sentinel, "utf-8")).toBe("keep\n");
   });
 
-  it("candidate path runs unmodified candidate V&V and verifies evidence on a clean runner", () => {
+  it("candidate path invokes the real CLI directly and verifies evidence on a clean runner", () => {
     const candidate = jobBlock("vv-candidate");
     const verify = jobBlock("vv-candidate-verify");
     const candidateLines = candidate.split("\n");
@@ -503,8 +665,35 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(candidate).not.toContain("packages/verification/src/vv/");
     expect(candidate).not.toContain(".trusted-verifier");
     expect(candidate).toContain("name: vv-evidence-candidate");
+    expect(candidate).not.toContain("run: pnpm run vv");
+    expect(candidate).not.toContain("pnpm run vv");
+    expect(candidate).not.toContain("pnpm build");
 
-    const runIndex = candidate.indexOf("run: pnpm run vv");
+    const runScript = stepRun(
+      candidate,
+      "Run candidate build and six-stage V&V"
+    );
+
+    expect(runScript).toContain("node scripts/clean-cj-dist.mjs");
+    expect(runScript).toContain(
+      "node node_modules/typescript/bin/tsc -b --clean"
+    );
+    expect(runScript).toContain(
+      "node node_modules/typescript/bin/tsc -b --force"
+    );
+    expect(runScript).toContain("node scripts/bundle-cj.mjs");
+    expect(runScript).toContain(
+      "node packages/verification/dist/vv/cli.js all"
+    );
+    expect(runScript).not.toContain("pnpm");
+    expect(
+      stepBlock(candidate, "Run candidate build and six-stage V&V")
+    ).toContain("GITHUB_PATH: /dev/null");
+    expect(stepBlock(candidate, "Setup environment")).toContain(
+      "GITHUB_PATH: /dev/null"
+    );
+
+    const runIndex = candidate.indexOf("Run candidate build and six-stage V&V");
     const clearIndex = candidate.indexOf("Clear stale V&V evidence");
     const singleRunIndex = candidate.indexOf("Verify single V&V evidence run");
     const uploadIndex = candidate.indexOf("Upload candidate V&V evidence");
@@ -527,6 +716,9 @@ describe("CI dual-validator V&V workflow contract", () => {
     );
     expect(verify).toContain("name: vv-evidence-candidate");
     expect(verify).toContain("node .github/scripts/assert-stage.mjs");
+    expect(
+      verify.indexOf("Verify candidate evidence run freshness")
+    ).toBeLessThan(verify.indexOf("Verify candidate evidence chain"));
 
     const loop = stepRun(verify, "Verify candidate evidence chain").match(
       /for stage in ([^;]+); do/u
@@ -574,6 +766,11 @@ describe("CI dual-validator V&V workflow contract", () => {
       {
         event: "pull_request",
         expected: 1,
+        results: ["success", "success", "skipped"],
+      },
+      {
+        event: "pull_request",
+        expected: 1,
         results: ["success", "skipped", "success"],
       },
       {
@@ -585,6 +782,11 @@ describe("CI dual-validator V&V workflow contract", () => {
         event: "merge_group",
         expected: 1,
         results: ["success", "failure", "success"],
+      },
+      {
+        event: "merge_group",
+        expected: 1,
+        results: ["success", "success", "failure"],
       },
       {
         event: "push",
@@ -634,7 +836,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     ).toBe(0);
   });
 
-  it("clears stale evidence and rejects pre-existing or multiple run directories", () => {
+  it("clears stale evidence and binds exactly one fresh run to the invocation", () => {
     const trusted = jobBlock("vv-trusted");
     const candidate = jobBlock("vv-candidate");
     const clearScript = stepRun(trusted, "Clear stale V&V evidence");
@@ -645,40 +847,125 @@ describe("CI dual-validator V&V workflow contract", () => {
       checkScript
     );
 
-    const directory = temporaryDirectory("cj-stale-evidence-");
-    const fakeRun = path.join(
-      directory,
-      ".vv",
-      "reports",
-      "2099-01-01T00-00-00-000Z"
-    );
+    expect(checkScript).not.toMatch(/\b(?:find|wc|tr|grep)\b/u);
+    expect(checkScript).toContain("shopt -s nullglob dotglob");
+    expect(checkScript).toContain('"$NODE_BIN" -e');
 
-    writeFile(path.join(fakeRun, "06-accept.json"), "{}\n");
+    const directory = temporaryDirectory("cj-stale-evidence-");
+    const reports = path.join(directory, ".vv", "reports");
+    const futureRun = path.join(reports, "2099-01-01T00-00-00-000Z");
+    const oldRun = path.join(reports, "2020-01-01T00-00-00-000Z");
+
+    writeFile(path.join(futureRun, "run-manifest.json"), "{}\n");
     const cleared = runBash(clearScript, { cwd: directory });
 
     expect(cleared.status, cleared.stderr).toBe(0);
     expect(fs.existsSync(path.join(directory, ".vv"))).toBe(false);
 
-    const missing = runBash(checkScript, { cwd: directory });
+    const startEpoch = String(Math.floor(Date.now() / 1000));
+    const missing = runBash(checkScript, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath, START_EPOCH: startEpoch },
+    });
 
     expect(missing.status).toBe(1);
-    expect(missing.stderr).toContain("Missing V&V evidence directory");
+    expect(missing.stderr).toContain("Expected exactly one");
 
-    const realRun = path.join(
-      directory,
-      ".vv",
-      "reports",
-      "2026-01-01T00-00-00-000Z"
-    );
+    writeFile(path.join(futureRun, "run-manifest.json"), "{}\n");
+    const future = runBash(checkScript, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath, START_EPOCH: startEpoch },
+    });
 
-    writeFile(path.join(realRun, "06-accept.json"), "{}\n");
-    expect(runBash(checkScript, { cwd: directory }).status).toBe(0);
+    expect(future.status).toBe(1);
+    expect(future.stderr).toContain("not bound to this invocation");
 
-    writeFile(path.join(fakeRun, "06-accept.json"), "{}\n");
-    const multiple = runBash(checkScript, { cwd: directory });
+    fs.rmSync(futureRun, { force: true, recursive: true });
+    writeFile(path.join(oldRun, "run-manifest.json"), "{}\n");
+    const old = runBash(checkScript, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath, START_EPOCH: startEpoch },
+    });
+
+    expect(old.status).toBe(1);
+    expect(old.stderr).toContain("not bound to this invocation");
+
+    fs.rmSync(oldRun, { force: true, recursive: true });
+    const runId = currentRunId();
+    const realRun = path.join(reports, runId);
+
+    writeFile(path.join(realRun, "run-manifest.json"), "{}\n");
+    const fakeBin = path.join(directory, "fake-bin");
+
+    writeFile(path.join(fakeBin, "node"), "#!/bin/sh\nexit 1\n");
+    writeFile(path.join(fakeBin, "find"), "#!/bin/sh\nexit 1\n");
+    writeFile(path.join(fakeBin, "wc"), "#!/bin/sh\nexit 1\n");
+    const hijackedPath = runBash(checkScript, {
+      cwd: directory,
+      env: {
+        NODE_BIN: process.execPath,
+        PATH: fakeBin,
+        START_EPOCH: startEpoch,
+      },
+    });
+
+    expect(hijackedPath.status, hijackedPath.stderr).toBe(0);
+
+    writeFile(path.join(futureRun, "run-manifest.json"), "{}\n");
+    const multiple = runBash(checkScript, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath, START_EPOCH: startEpoch },
+    });
 
     expect(multiple.status).toBe(1);
     expect(multiple.stderr).toContain("Expected exactly one V&V evidence run");
+  });
+
+  it("independently enforces candidate evidence freshness on the clean runner", () => {
+    const verify = jobBlock("vv-candidate-verify");
+    const script = stepRun(verify, "Verify candidate evidence run freshness");
+    const directory = temporaryDirectory("cj-candidate-freshness-");
+    const reports = path.join(directory, ".vv", "reports");
+
+    writeFile(
+      path.join(reports, "2099-01-01T00-00-00-000Z", "run-manifest.json"),
+      "{}\n"
+    );
+    const future = runBash(script, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath },
+    });
+
+    expect(future.status).toBe(1);
+    expect(future.stderr).toContain("not fresh for this workflow run");
+
+    fs.rmSync(path.join(reports, "2099-01-01T00-00-00-000Z"), {
+      force: true,
+      recursive: true,
+    });
+    writeFile(
+      path.join(reports, "2020-01-01T00-00-00-000Z", "run-manifest.json"),
+      "{}\n"
+    );
+    const old = runBash(script, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath },
+    });
+
+    expect(old.status).toBe(1);
+    expect(old.stderr).toContain("not fresh for this workflow run");
+
+    fs.rmSync(path.join(reports, "2020-01-01T00-00-00-000Z"), {
+      force: true,
+      recursive: true,
+    });
+    writeFile(path.join(reports, currentRunId(), "run-manifest.json"), "{}\n");
+    const fresh = runBash(script, {
+      cwd: directory,
+      env: { NODE_BIN: process.execPath },
+    });
+
+    expect(fresh.status, fresh.stderr).toBe(0);
   });
 
   it("keeps stage gates on trusted evidence and preserves compatibility checks", () => {
@@ -695,6 +982,9 @@ describe("CI dual-validator V&V workflow contract", () => {
       "node .trusted/.github/scripts/assert-stage.mjs ${{ matrix.stage }}"
     );
     expect(gated).toEqual(stageOrder);
+    expect(stepBlock(gate, "Checkout trusted gate script")).toContain(
+      "ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}"
+    );
 
     const compatibility = jobBlock("compatibility");
 
@@ -704,6 +994,9 @@ describe("CI dual-validator V&V workflow contract", () => {
     const rationale = jobBlock("baseline-rationale");
 
     expect(rationale).toContain("github.event_name == 'pull_request'");
+    expect(stepBlock(rationale, "Checkout trusted rationale script")).toContain(
+      "ref: ${{ github.event.pull_request.base.sha }}"
+    );
     expect(
       rationale.indexOf("- name: Remove candidate-controlled trusted paths")
     ).toBeLessThan(
@@ -735,7 +1028,7 @@ describe("CI dual-validator V&V workflow contract", () => {
 
     const candidate = jobBlock("vv-candidate");
 
-    expect(runVvLines(candidate)).toHaveLength(1);
+    expect(candidate).not.toContain("pnpm run vv");
     expect(candidate).not.toMatch(/continue-on-error:\s*true/u);
     expect(candidate).not.toMatch(/\|\|\s*true/u);
     expect(candidate).not.toContain("packages/verification/src/vv/config.json");
