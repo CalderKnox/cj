@@ -5,7 +5,7 @@
 | 目录 / 文件 | 职责 |
 | --- | --- |
 | `sandbox.ts` | 统一沙箱入口 `createSandbox()`：解析配置、构建环境源码、创建运行时并取走引导函数 |
-| `runtime/` | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动；`quickjs-async.ts` 负责 QuickJS 异步错误状态跨结果携带、按 Promise 句柄 `identity` 的已处理 rejection 清理与 `dup()` 租约释放，`normalize.ts` 统一结果树与截断标记解码，`limits.ts` 拥有资源预算 |
+| `runtime/` | 隔离/执行引擎：`quickjs`（quickjs-wasi / QuickJS-NG）与 `vm`（Node）两个驱动；`quickjs-async.ts` 负责 QuickJS 异步错误状态跨结果携带、Promise 句柄身份读取与 `dup()` 租约创建 / 释放、按 `identity` 的已处理 rejection 清理，`normalize.ts` 统一结果树与截断标记解码，`limits.ts` 拥有资源预算 |
 | `shim/` | 可配置补环境：以源码注入 guest，提供浏览器身份面、DOM、定时器等；`environment.ts` 统一清理源码与页面 URL 派生 |
 | `verify/` | 对抗性探针 + 可哈希证据；同时被 Vitest 与仓库 V&V 使用；`verify/probes/intrinsics.ts` 负责内建自有属性（含 symbol）快照与恢复 |
 | `closed.ts` / `snapshot.ts` / `describe.ts` | 封闭运行时：固定 seed / 虚拟时钟，执行后状态快照与行为指纹 |

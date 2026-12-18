@@ -30,7 +30,9 @@ import {
 import {
   clearHandledQuickJSAsyncError,
   clearQuickJSAsyncState,
+  readQuickJSPromiseIdentity,
   recordQuickJSAsyncError,
+  retainQuickJSPromise,
   takeQuickJSAsyncError,
   takeQuickJSOutcomeAsyncState,
 } from "./quickjs-async.js";
@@ -963,47 +965,6 @@ const readGuestPrimitive: (
   }
   return { found: true, kind: "other" };
 };
-
-function readQuickJSPromiseIdentity(promise: JSValueHandle) {
-  try {
-    if (promise.disposed) {
-      return null;
-    }
-    const identity = promise.identity;
-    return Number.isSafeInteger(identity) && identity > 0 ? identity : null;
-  } catch (error) {
-    void error;
-    return null;
-  }
-}
-
-/**
- * 为待处理 rejection 持有受控的 `dup()` 引用，防止 Promise 值释放后
- * 其堆身份被其他对象复用。身份不可用或复制失败时返回 null（失败关闭）。
- */
-function retainQuickJSPromise(promise: JSValueHandle) {
-  const identity = readQuickJSPromiseIdentity(promise);
-  if (identity === null) {
-    return null;
-  }
-  let duplicate: JSValueHandle;
-  try {
-    duplicate = promise.dup();
-  } catch (error) {
-    void error;
-    return null;
-  }
-  if (readQuickJSPromiseIdentity(duplicate) !== identity) {
-    disposeHandle(duplicate);
-    return null;
-  }
-  return {
-    identity,
-    release: () => {
-      disposeHandle(duplicate);
-    },
-  };
-}
 
 function disposeHandle(handle: JSValueHandle | undefined) {
   if (!handle || handle.disposed) {

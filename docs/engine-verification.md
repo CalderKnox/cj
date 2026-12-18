@@ -135,7 +135,7 @@
 
 ### PO-4 / PO-5 / PO-7 第十轮加固补充（F03）
 
-- `packages/engine/src/runtime/quickjs.ts` 的 `onUnhandledRejection` 使用 QuickJS 句柄 `identity` 关联 rejection 通知。每个待处理未处理拒绝各自通过受控 `dup()` 引用持有 Promise 租约，防止值释放后身份被复用；待处理队列按到达顺序保存并限制为 `MAX_PENDING_ASYNC_ERRORS = 100`（PO-5），超限时保留首个可见错误、强制硬截断且不再持有新租约。`isHandled=true` 仅在身份匹配时移除对应项并释放租约；首个待处理错误被处理后按队列顺序提升下一个待处理错误，因此另一个未处理 Promise 不会被同名或不同名的已处理通知清除。身份或 `dup()` 不可用、描述变化或通知来自另一个 Promise 时失败关闭保留原错误；错误描述只用于诊断，不参与归因。
+- `packages/engine/src/runtime/quickjs.ts` 的 `onUnhandledRejection` 使用 QuickJS 句柄 `identity` 关联 rejection 通知；句柄身份读取与 `dup()` 租约创建位于 `packages/engine/src/runtime/quickjs-async.ts`（`readQuickJSPromiseIdentity` / `retainQuickJSPromise`）。每个待处理未处理拒绝各自通过受控 `dup()` 引用持有 Promise 租约，防止值释放后身份被复用；待处理队列按到达顺序保存并限制为 `MAX_PENDING_ASYNC_ERRORS = 100`（PO-5），超限时保留首个可见错误、强制硬截断且不再持有新租约。`isHandled=true` 仅在身份匹配时移除对应项并释放租约；首个待处理错误被处理后按队列顺序提升下一个待处理错误，因此另一个未处理 Promise 不会被同名或不同名的已处理通知清除。身份或 `dup()` 不可用、描述变化或通知来自另一个 Promise 时失败关闭保留原错误；错误描述只用于诊断，不参与归因。
 - 租约在成功处理、结果消费（`takeQuickJSOutcomeAsyncState` / `takeQuickJSAsyncError`）、状态重置、初始化失败与实例销毁时释放；多次拒绝、描述截断与超时 / 内存耗尽等资源超限仍保持硬截断规则。`packages/verification/src/wave8-engine-quickjs-vm.test.ts` 覆盖 F03 可变消息接受、同名 / 异名 Promise 的两种处理顺序、多次拒绝与截断描述硬截断、身份不可用失败关闭、长循环释放、重放、异常退出、超时 / 内存耗尽及待处理队列上限。
 
 ## 4. 形式化证明（z3）

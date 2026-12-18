@@ -1,3 +1,5 @@
+import type { JSValueHandle } from "quickjs-wasi";
+
 import type { RuntimeLimits } from "./limits.js";
 import { boundThrownDescription } from "./result.js";
 import type { ThrownDescription } from "./result.js";
@@ -195,4 +197,57 @@ export function clearQuickJSAsyncState(state: QuickJSAsyncState) {
   state.asyncError = null;
   state.asyncTruncated = false;
   state.settleTruncated = false;
+}
+
+function disposePromiseHandle(handle: JSValueHandle) {
+  if (handle.disposed) {
+    return;
+  }
+  try {
+    handle.dispose();
+  } catch (error) {
+    void error;
+  }
+}
+
+/** 读取 QuickJS Promise 句柄的堆身份；不可用或非堆对象时返回 null。 */
+export function readQuickJSPromiseIdentity(promise: JSValueHandle) {
+  try {
+    if (promise.disposed) {
+      return null;
+    }
+    const identity = promise.identity;
+    return Number.isSafeInteger(identity) && identity > 0 ? identity : null;
+  } catch (error) {
+    void error;
+    return null;
+  }
+}
+
+/**
+ * 为待处理 rejection 持有受控的 `dup()` 引用，防止 Promise 值释放后
+ * 其堆身份被其他对象复用。身份不可用或复制失败时返回 null（失败关闭）。
+ */
+export function retainQuickJSPromise(promise: JSValueHandle) {
+  const identity = readQuickJSPromiseIdentity(promise);
+  if (identity === null) {
+    return null;
+  }
+  let duplicate: JSValueHandle;
+  try {
+    duplicate = promise.dup();
+  } catch (error) {
+    void error;
+    return null;
+  }
+  if (readQuickJSPromiseIdentity(duplicate) !== identity) {
+    disposePromiseHandle(duplicate);
+    return null;
+  }
+  return {
+    identity,
+    release: () => {
+      disposePromiseHandle(duplicate);
+    },
+  };
 }
