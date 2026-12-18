@@ -158,7 +158,10 @@ const ANALYSIS = path.resolve(
 // location matching and typed output; measured +192 (46,006 to 46,198).
 // Understanding (2026-12-17): definition lineage, shared origins and
 // falsifiable branch hypotheses; measured +219 (46,198 to 46,417).
-const BASELINE = 46417;
+// WP05 constraint collection completeness (2026-12-18): solver stops global
+// deductions when collectionTruncated and documents output-cap semantics;
+// measured +11 lines (46,417 to 46,428).
+const BASELINE = 46428;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));

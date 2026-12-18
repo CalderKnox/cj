@@ -761,9 +761,11 @@ function insightsFromConstraints(
   }
 
   // 收集阶段不完整（触顶或上游输入不完整）时，“所有已收集观察一致”可能建立
-  // 在缺失观察之上：这不是置信度问题，而是推论可能为假。失败关闭：不输出
-  // proven-*，只保留 constraint-budget 说明证据不完整。
-  if (collected.complete) {
+  // 在缺失观察之上：这不是置信度问题，而是推论可能为假。失败关闭：求解器已
+  // 停止生成全局 deductions，这里同样不输出 proven-*，只保留 constraint-budget
+  // 说明证据不完整。仅推论输出上限触顶时仍输出已可靠建立的子集，截断通过
+  // constraints-deduction-budget limitation 与降级的 complete/judgement 披露。
+  if (collected.complete && !solved.collectionTruncated) {
     for (const deduction of solved.deductions) {
       insights.push({
         code: `proven-${deduction.kind}`,

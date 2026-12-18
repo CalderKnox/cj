@@ -218,6 +218,11 @@ export function collectConstraints(context: ConstraintCollectionContext = {}) {
  * 外部调用方若同时拿到 `collectConstraints()` 的结果，必须传入
  * `collectionTruncated: !collected.complete`；否则求解器无法得知约束收集
  * 曾触顶或上游输入不完整，会错误地报告 `complete: true`。
+ *
+ * 当 `collectionTruncated === true` 时，缺失观察可能让“所有已收集观察一致”
+ * 为假，因此不生成任何全局推论（`deductions` 为空），只保留原始观察统计、
+ * 路径内矛盾与 limitations。仅达到 `maxDeductions` 输出上限时保留已可靠
+ * 建立的推论子集，并标记 `truncated` 与 `constraints-deduction-budget`。
  */
 export function solveConstraints(
   constraints: readonly CollectedConstraint[],
@@ -260,24 +265,28 @@ export function solveConstraints(
   const deductions: ConstraintDeduction[] = [];
   let truncated = false;
 
-  for (const key of [...globalFacts.keys()].sort(compareText)) {
-    const fact = globalFacts.get(key);
+  // 收集不完整时缺失的观察可能推翻任何“全部一致”的全局推论；
+  // 失败关闭：保留已收集事实的矛盾与统计，但不生成全局 deductions。
+  if (!collectionTruncated) {
+    for (const key of [...globalFacts.keys()].sort(compareText)) {
+      const fact = globalFacts.get(key);
 
-    if (!fact) {
-      continue;
-    }
-
-    for (const deduction of proposeDeductions(fact, boundStrictness)) {
-      if (deductions.length >= maxDeductions) {
-        truncated = true;
-        break;
+      if (!fact) {
+        continue;
       }
 
-      deductions.push(deduction);
-    }
+      for (const deduction of proposeDeductions(fact, boundStrictness)) {
+        if (deductions.length >= maxDeductions) {
+          truncated = true;
+          break;
+        }
 
-    if (truncated) {
-      break;
+        deductions.push(deduction);
+      }
+
+      if (truncated) {
+        break;
+      }
     }
   }
 

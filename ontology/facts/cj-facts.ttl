@@ -406,8 +406,10 @@ cj:insightCfaComponent a cj:AnalysisInfrastructure ;
 
 cj:insightConstraintsComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/constraints.ts"@en ;
-    rdfs:comment "基于约束的分析：收集符号 / 抽象 / 类型约束，按路径作用域求解并输出推论与矛盾。收集触顶会透传到求解 complete、能力状态与总体裁决；缺失观察时不输出 proven-* 推论，只保留低置信度的 constraint-budget 披露。不完整 / 未收敛的抽象结果只产生 unknown 观察、符号结果不完整或截断 / 类型结果 complete !== true 均记 constraints-input-incomplete 且 complete=false；不受支持的符号约束计入 opaque 而非静默丢弃；推论要求跨类别观察与数值边界 / typeof 一致，严格关系界参与冲突检测，NaN / 反向区间关系约束降级为 opaque，-0 / 0 等式归一；求解辅助与推论一致性检查拆至 constraint-helpers.ts 以保持单文件上限。"@zh ;
+    rdfs:comment "基于约束的分析：收集符号 / 抽象 / 类型约束，按路径作用域求解并输出推论与矛盾。收集触顶或上游不完整（collectionTruncated）时停止生成全局 deductions，仅保留原始观察统计、路径内矛盾与 limitations，缺失观察时不输出 proven-* 推论，只保留低置信度的 constraint-budget 披露；仅推论输出数量上限触顶时保留已可靠建立的推论子集并记 constraints-deduction-budget。不完整 / 未收敛的抽象结果只产生 unknown 观察、符号结果不完整或截断 / 类型结果 complete !== true 均记 constraints-input-incomplete 且 complete=false；不受支持的符号约束计入 opaque 而非静默丢弃；推论要求跨类别观察与数值边界 / typeof 一致，严格关系界参与冲突检测，NaN / 反向区间关系约束降级为 opaque，-0 / 0 等式归一；求解辅助与推论一致性检查拆至 constraint-helpers.ts 以保持单文件上限。"@zh ;
     cj:sourceFile "packages/analysis/src/constraints.ts" ;
+    cj:evidence "packages/verification/src/analysis/constraints-completeness.test.ts covers collectionTruncated suppressing all global deductions while retaining contradictions and stats, full-collection value/type/range deductions, output-cap-only reliable subset, and truncation dropping later unknown observations" ;
+    cj:evidence "packages/verification/src/analysis/constraints.test.ts and insight.test.ts cover cross-category consistency, incomplete inputs, capability/judgement downgrade and collection truncation" ;
     cj:isInfrastructure true .
 
 cj:constraintHelpersComponent a cj:Component ;
@@ -453,9 +455,10 @@ cj:analysisTaxonomyComponent a cj:Component ;
 
 cj:insightEngineComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/insight.ts"@en ;
-    rdfs:comment "洞察编排：复用一次分析运行，构造证据、解释、置信度与总体裁决。公开 investigate 入口，报告 schemaVersion=1，并校验 options 与正整数预算；约束收集不完整以 collectionTruncated: !collected.complete 贯通到求解、能力与裁决。"@zh ;
+    rdfs:comment "洞察编排：复用一次分析运行，构造证据、解释、置信度与总体裁决。公开 investigate 入口，报告 schemaVersion=1，并校验 options 与正整数预算；约束收集不完整以 collectionTruncated: !collected.complete 贯通到求解、能力与裁决，此时公开报告 deductions 为空且不输出 proven-*，仅推论输出上限触顶时保留可靠子集并披露 constraints-deduction-budget。"@zh ;
     cj:sourceFile "packages/analysis/src/insight.ts" ;
-    cj:evidence "packages/analysis/src/insight-branches.ts synthesizeBranches joins scheduled probes to bounded static and source-bound dynamic evidence; packages/verification/src/analysis/insight.test.ts covers support, conflicts, ambiguous locations and probe truncation; packages/analysis/src/insight-understanding.ts buildUnderstanding links reaching definitions, probe predictions and observational falsifiers; packages/verification/src/analysis/insight-understanding.test.ts checks scope and truncation; analysis/loc-budget.test.ts records 46,417 lines" ;
+    cj:evidence "packages/verification/src/analysis/constraints-completeness.test.ts covers public investigate() deductions empty on collection truncation and upstream incompleteness, reliable const value/type deductions, output-cap-only subset disclosure and schemaVersion compatibility" ;
+    cj:evidence "packages/analysis/src/insight-branches.ts synthesizeBranches joins scheduled probes to bounded static and source-bound dynamic evidence; packages/verification/src/analysis/insight.test.ts covers support, conflicts, ambiguous locations and probe truncation; packages/analysis/src/insight-understanding.ts buildUnderstanding links reaching definitions, probe predictions and observational falsifiers; packages/verification/src/analysis/insight-understanding.test.ts checks scope and truncation; analysis/loc-budget.test.ts records 46,428 lines" ;
     cj:isInfrastructure true .
 
 cj:insightCpgMlirComponent a cj:AnalysisInfrastructure ;
