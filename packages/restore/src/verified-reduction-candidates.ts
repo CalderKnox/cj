@@ -1,6 +1,7 @@
 import traverseModule from "@babel/traverse";
 import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import { isPureExpression } from "@cj/analysis/effect-model.js";
 import {
   isDeadBinding,
   isDirectFunctionBody,
@@ -14,6 +15,7 @@ import {
   inlineIifeExpression,
   isPrimitiveLiteral,
 } from "./iife-reduction.js";
+import { isResourceDeclaration } from "./transformer/declaration/declaration-kind.js";
 
 const traverse = traverseModule;
 
@@ -60,12 +62,22 @@ export interface ReductionCandidate {
 /**
  * 候选发现阶段：只做确定性遍历并记录候选，不做静态守卫 / 去重。
  * 输出顺序即 AST 遍历顺序，由调用方按同一顺序做验证与过滤。
+ *
+ * 声明候选仍有结构性排除：资源声明、解构声明、顶层死绑定和带副作用的
+ * 死绑定不能进入可应用的候选集合。它们没有 verifiedReduction 的候选级
+ * refusal ledger；缺少候选本身就是该 consumer 的 fail-closed 结果。
  */
 export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
   const candidates: ReductionCandidate[] = [];
   let callCount = 0;
+  let hasResourceDeclaration = false;
 
   traverse(ast, {
+    VariableDeclaration(path) {
+      if (isResourceDeclaration(path.node)) {
+        hasResourceDeclaration = true;
+      }
+    },
     Function(path) {
       if (
         !path.isFunctionDeclaration() &&
@@ -78,6 +90,10 @@ export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
       const { body, start, end } = path.node;
 
       if (!body || start == null || end == null) {
+        return;
+      }
+
+      if (containsResourceDeclaration(path)) {
         return;
       }
 
@@ -108,10 +124,34 @@ export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
         return;
       }
 
+      const declarationPath = path.parentPath;
+
+      if (!declarationPath?.isVariableDeclaration()) {
+        return;
+      }
+
+      if (isResourceDeclaration(declarationPath.node)) {
+        return;
+      }
+
+      if (containsResourceDeclaration(path)) {
+        return;
+      }
+
       const binding = path.scope.getBinding(id.name);
+      const deadBinding = isDeadBinding(binding);
+
+      if (
+        deadBinding &&
+        (declarationPath.scope.path.isProgram() ||
+          !isPureExpression(init, path.get("init")))
+      ) {
+        return;
+      }
+
       const initLength = (init.end ?? 0) - (init.start ?? 0);
 
-      if (isDeadBinding(binding)) {
+      if (deadBinding) {
         candidates.push({
           kind: "remove-declarator",
           nodeType: path.node.type,
@@ -181,6 +221,10 @@ export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
         return;
       }
 
+      if (containsResourceDeclaration(path)) {
+        return;
+      }
+
       if (!hoistableIifeAssignment(path.node)) {
         return;
       }
@@ -204,6 +248,10 @@ export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
       });
     },
     IfStatement(path) {
+      if (containsResourceDeclaration(path)) {
+        return;
+      }
+
       const statement = unwrapIfAssignment(path.node);
 
       if (!statement) {
@@ -229,6 +277,10 @@ export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
       });
     },
     ExpressionStatement(path) {
+      if (containsResourceDeclaration(path)) {
+        return;
+      }
+
       const allowVar = !path.parentPath?.isProgram();
       const analysis = analyzeIife(path.node, {
         allowVar,
@@ -276,6 +328,10 @@ export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
     CallExpression(path) {
       callCount += 1;
 
+      if (containsResourceDeclaration(path)) {
+        return;
+      }
+
       const argument = inlineIifeExpression(path.node);
 
       if (argument) {
@@ -300,7 +356,7 @@ export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
     },
   });
 
-  if (callCount > 0) {
+  if (callCount > 0 && !hasResourceDeclaration) {
     candidates.push({
       kind: "inline-simple-functions",
       nodeType: "Program",
@@ -436,6 +492,34 @@ function isStaticallyDeadFunction(path: NodePath<t.Function>) {
   }
 
   return false;
+}
+
+function containsResourceDeclaration(path: NodePath) {
+  let ancestor: NodePath | null = path;
+
+  while (ancestor) {
+    if (
+      ancestor.isVariableDeclaration() &&
+      isResourceDeclaration(ancestor.node)
+    ) {
+      return true;
+    }
+
+    ancestor = ancestor.parentPath;
+  }
+
+  let found = false;
+
+  path.traverse({
+    VariableDeclaration(variablePath) {
+      if (isResourceDeclaration(variablePath.node)) {
+        found = true;
+        variablePath.stop();
+      }
+    },
+  });
+
+  return found;
 }
 
 function functionLabel(node: t.Function) {

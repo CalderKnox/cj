@@ -1,3 +1,7 @@
+import generateModule from "@babel/generator";
+import { parse } from "@babel/parser";
+import type { ParserOptions } from "@babel/parser";
+import traverseModule from "@babel/traverse";
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { restoreProgram } from "@cj/restore/restore.js";
 import {
@@ -8,6 +12,65 @@ import { describe, expect, it } from "vitest";
 
 type RestoreResult = Awaited<ReturnType<typeof restoreProgram>>;
 type ReduceResult = Awaited<ReturnType<typeof reduceVerified>>;
+
+const generate = generateModule;
+const traverse = traverseModule;
+
+function resourceSignatures(code: string) {
+  const plugins = ["explicitResourceManagement"];
+  // SAFETY: Babel's parser supports explicit resource management syntax at runtime.
+  const ast = parse(code, {
+    sourceType: "script",
+    plugins: plugins as ParserOptions["plugins"],
+  });
+  const signatures: {
+    kind: string;
+    declarator: string;
+    initializer: string;
+    start: number | null | undefined;
+    end: number | null | undefined;
+    initializerStart: number | null | undefined;
+    initializerEnd: number | null | undefined;
+  }[] = [];
+
+  traverse(ast, {
+    VariableDeclaration(path) {
+      if (path.node.kind !== "using" && path.node.kind !== "await using") {
+        return;
+      }
+
+      for (const declarator of path.node.declarations) {
+        if (!declarator.init) {
+          throw new Error("resource declaration is missing an initializer");
+        }
+
+        signatures.push({
+          kind: path.node.kind,
+          declarator: generate(declarator).code,
+          initializer: generate(declarator.init).code,
+          start: declarator.start,
+          end: declarator.end,
+          initializerStart: declarator.init.start,
+          initializerEnd: declarator.init.end,
+        });
+      }
+    },
+  });
+
+  return signatures;
+}
+
+function resourceDeclarationEvidence(resource: {
+  kind: string;
+  declarator: string;
+  initializer: string;
+}) {
+  return {
+    kind: resource.kind,
+    declarator: resource.declarator,
+    initializer: resource.initializer,
+  };
+}
 
 function reductionOf(result: RestoreResult) {
   const audit = result.audit;
@@ -74,6 +137,187 @@ result;
 `;
 
 describe("verified reduction", () => {
+  it.each([
+    `(function () {
+  using resource = { value: 1 };
+  return 1;
+})();`,
+    `(async function () {
+  await using resource = { value: 1 };
+  return 1;
+})();`,
+  ])(
+    "preserves resource declarations in every reduction path",
+    async (code) => {
+      const options = { parserPlugins: ["explicitResourceManagement"] };
+      const originalResources = resourceSignatures(code);
+      const resource = originalResources[0];
+
+      if (!resource) {
+        throw new Error(
+          "resource fixture did not parse a resource declaration"
+        );
+      }
+
+      expect(originalResources).toHaveLength(1);
+      expect(Number.isInteger(resource.start)).toBe(true);
+      expect(Number.isInteger(resource.end)).toBe(true);
+      expect(Number.isInteger(resource.initializerStart)).toBe(true);
+      expect(Number.isInteger(resource.initializerEnd)).toBe(true);
+
+      const candidates = collectCandidates(code, options);
+
+      expect(
+        candidates.filter(
+          (candidate) =>
+            candidate.start != null &&
+            candidate.end != null &&
+            resource.start != null &&
+            resource.end != null &&
+            candidate.start <= resource.start &&
+            candidate.end >= resource.end
+        )
+      ).toHaveLength(0);
+
+      const result = await reduceVerified(code, {
+        original: code,
+        ...options,
+      });
+      const reducedResources = resourceSignatures(result.code);
+
+      expect(reducedResources.map(resourceDeclarationEvidence)).toEqual(
+        originalResources.map(resourceDeclarationEvidence)
+      );
+
+      const restored = await restoreProgram(code, {
+        parserPlugins: options.parserPlugins,
+        reduce: true,
+        transforms: { deadBindings: false },
+      });
+      const restoredResources = resourceSignatures(restored.code);
+
+      expect(restoredResources.map(resourceDeclarationEvidence)).toEqual(
+        originalResources.map(resourceDeclarationEvidence)
+      );
+    }
+  );
+
+  it("accepts an ordinary unreferenced pure local declarator", async () => {
+    const code = "(function () { const unused = {}; return 1; })();";
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(true);
+    expect(result.code).not.toContain("unused");
+    expect(result.audit.attempts).toContainEqual(
+      expect.objectContaining({
+        kind: "remove-declarator",
+        status: "accepted",
+      })
+    );
+  });
+
+  it("does not reduce functions nested inside a resource initializer", async () => {
+    const code = `(function () {
+  const secret = {};
+  using resource = { [Symbol.dispose]: function () {
+    secret.value = 1;
+    secret.other = 2;
+    secret.third = 3;
+    secret.fourth = 4;
+    secret.fifth = 5;
+  } };
+  return 1;
+})();`;
+    const candidates = collectCandidates(code, {
+      parserPlugins: ["explicitResourceManagement"],
+    });
+
+    expect(candidates).not.toContainEqual(
+      expect.objectContaining({ kind: "stub-function-body" })
+    );
+
+    const result = await reduceVerified(code, {
+      original: code,
+      parserPlugins: ["explicitResourceManagement"],
+    });
+
+    expect(result.code).toContain("secret.fifth = 5");
+  });
+
+  it.each([
+    [
+      "effectful initializer",
+      "(function () { const unused = sideEffect(); return 1; })();",
+      "unused = sideEffect()",
+    ],
+    [
+      "destructured local declarator",
+      "(function () { const { unused } = source; return 1; })();",
+      "{ unused } = source",
+    ],
+    ["top-level dead declarator", "var unused = 1;", "unused = 1"],
+  ])(
+    "does not discover a candidate over a %s",
+    async (_name, code, declaratorText) => {
+      const candidates = collectCandidates(code);
+      const start = code.indexOf(declaratorText);
+      const end = start + declaratorText.length;
+
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(
+        candidates.filter(
+          (candidate) =>
+            candidate.start != null &&
+            candidate.end != null &&
+            candidate.start <= start &&
+            candidate.end >= end &&
+            candidate.nodeType === "VariableDeclarator"
+        )
+      ).toHaveLength(0);
+
+      const result = await reduceVerified(code, { original: code });
+
+      expect(result.code).toContain("unused");
+    }
+  );
+
+  it("keeps local refusal distinct from a verified mixed-case result", async () => {
+    const code = `
+var count = 0;
+(function () {
+  const safe = {};
+  const unsafe = count++;
+  return 1;
+})();
+count;
+`;
+    const result = await reduceVerified(code, { original: code });
+
+    expect(result.changed).toBe(true);
+    expect(result.audit.status).toBe("verified");
+    expect(result.code).toContain("unsafe = count++");
+    expect(result.code).not.toContain("safe = {}");
+    expect(result.audit.attempts).not.toContainEqual(
+      expect.objectContaining({
+        kind: "remove-declarator",
+        label: "unsafe",
+        status: "accepted",
+      })
+    );
+  });
+
+  it("keeps strict global revert distinct from a local refusal", async () => {
+    const result = await restoreProgram(UNUSED_FUNCTION, {
+      reduce: true,
+      replays: 2,
+      __forceEquivalence: "different",
+    });
+
+    expect(result.audit.status).toBe("reverted");
+    expect(result.audit.rejection?.code).toBe("behavior-mismatch");
+    expect(result.code).toBe(UNUSED_FUNCTION);
+  });
+
   it("stubs an unobserved function body only when the closed runtime agrees", async () => {
     const result = await reduceVerified(UNUSED_FUNCTION, {
       original: UNUSED_FUNCTION,

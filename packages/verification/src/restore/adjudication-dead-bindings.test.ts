@@ -21,6 +21,13 @@ const PASS = "deadBindings";
 const KIND = "remove-binding";
 const ACCEPT_CHECK = "unreferenced-binding-pure-init";
 
+function resourceParserPlugins() {
+  const plugins = ["explicitResourceManagement"];
+  // SAFETY: Babel's installed parser supports this plugin even though its
+  // published PluginConfig union lags the parser feature.
+  return plugins as ParserOptions["plugins"];
+}
+
 interface Span {
   type: string;
   start: number | null | undefined;
@@ -39,13 +46,15 @@ interface RefusalCase {
   category: string;
   nodeType: string;
   span?: boolean;
+  parserPlugins?: ParserOptions["plugins"];
 }
 
 function parseProgram(
   code: string,
-  sourceType: ParserOptions["sourceType"] = "script"
+  sourceType: ParserOptions["sourceType"] = "script",
+  parserPlugins: ParserOptions["plugins"] = []
 ) {
-  const ast = parse(code, { sourceType });
+  const ast = parse(code, { sourceType, plugins: parserPlugins });
   const holder: ProgramPathHolder = { programPath: null };
 
   traverse(ast, {
@@ -66,9 +75,16 @@ function parseProgram(
 
 function runFixture(
   code: string,
-  options: { sourceType?: ParserOptions["sourceType"] } = {}
+  options: {
+    sourceType?: ParserOptions["sourceType"];
+    parserPlugins?: ParserOptions["plugins"];
+  } = {}
 ) {
-  const { ast, programPath } = parseProgram(code, options.sourceType);
+  const { ast, programPath } = parseProgram(
+    code,
+    options.sourceType,
+    options.parserPlugins
+  );
 
   const stats = createStats();
 
@@ -141,6 +157,16 @@ function expectOriginalSpan(
 }
 
 describe("deadBindings adjudication · accept", () => {
+  it("accepts an ordinary const with a pure initializer", () => {
+    const code = "(function () { const unused = {}; return 1; })();";
+    const { stats, entries } = runFixture(code);
+    const accepts = entriesWith(entries, "accept", ACCEPT_CHECK);
+
+    expect(accepts).toHaveLength(1);
+    expect(accepts[0]).toMatchObject({ nodeType: "VariableDeclarator" });
+    expect(stats.deadBindingRemoval).toBe(1);
+  });
+
   it("records each removed function declaration and declarator with its own span", () => {
     const code = [
       "(function () {",
@@ -345,6 +371,24 @@ describe("deadBindings adjudication · refuse", () => {
       nodeType: "VariableDeclarator",
     },
     {
+      name: "resource declaration",
+      code: "(function () { using resource = {}; return 1; })();",
+      family: "observable-write",
+      refusalCode: "resource-declaration",
+      category: "observable-write",
+      nodeType: "VariableDeclarator",
+      parserPlugins: resourceParserPlugins(),
+    },
+    {
+      name: "async resource declaration",
+      code: "(async function () { await using resource = {}; return 1; })();",
+      family: "observable-write",
+      refusalCode: "resource-declaration",
+      category: "observable-write",
+      nodeType: "VariableDeclarator",
+      parserPlugins: resourceParserPlugins(),
+    },
+    {
       name: "effectful initializer",
       code: "(function () { var x = sideEffect(); return 1; })();",
       family: "effect-none",
@@ -356,7 +400,9 @@ describe("deadBindings adjudication · refuse", () => {
 
   for (const testCase of cases) {
     it(`records a reject for ${testCase.name}`, () => {
-      const { stats, entries } = runFixture(testCase.code);
+      const { ast, stats, entries } = runFixture(testCase.code, {
+        parserPlugins: testCase.parserPlugins,
+      });
       const rejects = entriesWith(entries, "reject", testCase.family).filter(
         (entry) => entry.code === testCase.refusalCode
       );
@@ -389,6 +435,11 @@ describe("deadBindings adjudication · refuse", () => {
           category: testCase.category,
         })
       );
+
+      if (testCase.refusalCode === "resource-declaration") {
+        expect(entriesWith(entries, "accept", ACCEPT_CHECK)).toHaveLength(0);
+        expect(generate(ast).code).toContain("using resource");
+      }
     });
   }
 

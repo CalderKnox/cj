@@ -17,6 +17,7 @@ import {
   hasObservableGlobalTypeof,
 } from "../statement/lint-safe.js";
 import { removeStatementOrEmpty } from "../statement/statement.js";
+import { isResourceDeclaration } from "./declaration-kind.js";
 
 const PASS = "deadBindings";
 const KIND = "remove-binding";
@@ -30,7 +31,8 @@ const ACCEPT_CHECK = "unreferenced-binding-pure-init";
  * - 提升 / 顶层 / 声明位置：`hoisting`；
  * - directive：`directive-prologue`；
  * - 初始化器副作用：`effect-none`；
- * - 求值期隐藏写入 / getter / 迭代器：`observable-write`。
+ * - 求值期隐藏写入 / getter / 迭代器：`observable-write`；
+ * - `using` / `await using` 资源声明：`observable-write`，必须保留隐式 dispose。
  */
 const GUARD_DYNAMIC_SCOPE = "dynamic-scope";
 const GUARD_HOISTING = "hoisting";
@@ -317,6 +319,24 @@ function collectCandidate(
   }
 
   if (!declarationPath.isVariableDeclaration()) {
+    return;
+  }
+
+  if (isResourceDeclaration(declarationPath.node)) {
+    refuse(
+      stats,
+      "resource-declaration",
+      "observable-write",
+      "资源声明离开作用域时会隐式 dispose，不能删除"
+    );
+    recordReject(
+      stats,
+      path.node,
+      decisions,
+      GUARD_OBSERVABLE_WRITE,
+      "resource-declaration"
+    );
+
     return;
   }
 
