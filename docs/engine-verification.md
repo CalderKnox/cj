@@ -37,13 +37,13 @@
 ### PO-1 宿主隔离（QuickJS）
 
 - 声明：guest 无法通过任何标准 JS 反射路径取得宿主对象。
-- 依据：guest 运行在 WASM 线性内存中的独立 QuickJS 堆；宿主只通过 `context.evalCode` / `callFunction` 传入字符串与 guest handle，不注入宿主对象。
+- 依据：guest 运行在 WASM 线性内存中的独立 QuickJS 堆；宿主只通过 `context.evalCode` / `callFunction` 传入字符串与 guest handle，不注入宿主对象。宿主侧捕获句柄仅在创建实例的私有 `WeakSet` 中登记，其他实例或后端的句柄无法触发该实例的 guest 调用，不影响独立堆隔离声明。
 
 ### PO-2 无痕引导
 
 - 声明：用户代码执行期间 `globalThis` 上不存在 `__cj_*` 属性或符号。
 - 依据：引导期只把捕获函数挂到全局，宿主取走引用后立即 `delete`；随后才执行
-  用户代码。宿主调用序列化时使用捕获引用，而非重新读取全局。
+  用户代码。宿主调用序列化时使用捕获引用，而非重新读取全局。捕获句柄归属按实例隔离：每个运行时实例持有私有 `WeakSet`，只在函数捕获成功且临时全局属性已移除后登记；`invokeCaptured` 在调用目标前先检查实例存活与归属，外来 / 伪造 / 同后端其他实例 / 跨后端 / 来源或调用方已销毁的句柄返回 `{ ok: false, truncated: true }` 且不执行目标（`packages/verification/src/wave6-engine-runtime.test.ts` 两后端共享契约、`wave8-engine-quickjs-vm.test.ts` 跨后端用例）。QuickJS 仍额外校验 VM 身份与释放状态，`vm` 的弱隔离边界不变。
 
 ### PO-3 栈不泄漏宿主
 
@@ -80,7 +80,7 @@
 - 解码重放额外受 `maxReplaySourceLength` / `maxReplayExecutions` / `maxReplayTotalBytes` 约束；预算耗尽后剩余候选一律拒绝（fail-closed）。
 - 宿主侧解码与错误 / 日志 / 异步错误描述统一执行运行时 `limits`（深度、条目、字符串长度，含 typed array 字符串项）；超限会置 `truncated`，失败路径保留截断标志与 `droppedLogs`。QuickJS 结果 / 日志 / 定时器排空经 `packages/engine/src/runtime/dump.ts` 的 descriptor-safe dump 读取，不触发 guest getter / Proxy / 原型读取；超限 / 循环 / 不支持值失败关闭返回 null 而非截断；dump / 解码的协议深度与条目预算计入 descriptor 包装层（含 accessor 协议字段与 property 包装），直接嵌套 property 包装失败关闭；解码沙箱只接受原始值，失败消息按 `maxStringLength` 有界化。
 - 依据：QuickJS 中断处理器与内存限制；vm `runInContext` 超时；序列化器显式
-  深度/条目/字符串上限；序列化调用本身也在超时保护内；宿主 `normalize` / `result` / `serialize` 边界只读数据描述符并执行同一 limits。
+  深度/条目/字符串上限；序列化调用本身也在超时保护内；宿主 `normalize` / `result` / `serialize` 边界只读数据描述符并执行同一 limits。拒绝外来 / 伪造 / 跨实例 / 跨后端 / 已销毁句柄时在调用目标前返回，不消耗 guest 执行预算，且标记 `truncated: true`。
 
 ### PO-6 结构和 native 伪装
 
@@ -90,7 +90,7 @@
 ### PO-7 跨运行时一致性
 
 - 声明：与隔离策略无关的观测面在 `quickjs` 与 `vm` 上一致。
-- 依据：两个运行时注入同一份环境源码（`environmentHash` 相等）；错误归一化（`name` / `message` / `code`、数组 / 函数 / 普通对象抛出描述、数值 code 字符串化）与有界错误 / 日志行为在两个运行时对齐（`packages/verification/src/engine/adversarial.test.ts`）；差异只在 `isolation` 类别（代码生成策略、`Error.prepareStackTrace` 的可观察性，以及 `vm` 将 `Error` 全局绑定与 `Error.prepareStackTrace` 锁定为不可写 / 不可配置）。
+- 依据：两个运行时注入同一份环境源码（`environmentHash` 相等）；错误归一化（`name` / `message` / `code`、数组 / 函数 / 普通对象抛出描述、数值 code 字符串化）与有界错误 / 日志行为在两个运行时对齐（`packages/verification/src/engine/adversarial.test.ts`）；捕获句柄归属契约在两个运行时一致（合法句柄重复调用、外来 / 伪造 / 跨实例 / 跨后端 / 销毁实例拒绝均返回 `ok: false` 与 `truncated: true` 且不执行目标），同时保留各自信任边界：QuickJS 依赖独立堆与 VM 身份 / 释放 / 归属校验，`vm` 仅为宿主侧调用接口的归属防护，不构成安全边界；差异只在 `isolation` 类别（代码生成策略、`Error.prepareStackTrace` 的可观察性，以及 `vm` 将 `Error` 全局绑定与 `Error.prepareStackTrace` 锁定为不可写 / 不可配置）。
 
 ### PO-8 去特征面
 
@@ -170,7 +170,7 @@
 ### 6.3 `vm` 的隔离
 
 `vm` 与宿主同进程、共享 V8 isolate 的部分能力，历史上存在多条逃逸路径。默认
-配置关闭了字符串代码生成并把 `globalThis.constructor` 固定到 guest `Window`，显著缩小攻击面，但不构成安全边界证明。不可信样本必须使用 `quickjs`。
+配置关闭了字符串代码生成并把 `globalThis.constructor` 固定到 guest `Window`，显著缩小攻击面，但不构成安全边界证明。不可信样本必须使用 `quickjs`。捕获句柄归属检查只约束宿主侧的 `captureGlobal` / `invokeCaptured` 接口，不改变 `vm` 的弱隔离边界。
 
 ### 6.4 Web 平台完整性
 

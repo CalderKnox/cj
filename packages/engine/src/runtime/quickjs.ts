@@ -58,6 +58,7 @@ interface QuickJSSession {
   readonly limits: RuntimeLimits;
   readonly state: QuickJSRuntimeState;
   readonly capturedHandles: JSValueHandle[];
+  readonly ownedHandles: WeakSet<object>;
   readonly defaultFilename: string;
 }
 
@@ -165,6 +166,7 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
       limits,
       state,
       capturedHandles: [],
+      ownedHandles: new WeakSet<object>(),
       defaultFilename: browserScriptUrl(options.config),
     };
     return {
@@ -227,6 +229,9 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
           throw new Error(`missing bootstrap function ${name}`);
         }
         session.capturedHandles.push(handle);
+        // Ownership is recorded only after capture and global removal both
+        // succeed.
+        session.ownedHandles.add(handle);
         // SAFETY: JSValueHandle is the QuickJS-specific engine handle; the
         // facade returns it unchanged to this same runtime.
         return handle as EngineHandle;
@@ -244,10 +249,20 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
             truncated: true,
           });
         }
+        const target = ownedQuickJSHandle(session, handle);
+        if (!target) {
+          return buildFailure(
+            "SandboxError",
+            "captured guest handle is invalid",
+            {
+              truncated: true,
+            }
+          );
+        }
         // 直接 callFunction，不注入临时全局：快照会枚举 globalThis，
         // 临时键会让同一程序的指纹在不同重放间漂移。
         return runQuickJSOutcome(session, Date.now(), null, () =>
-          vm.callFunction(quickjsHandleOf(vm, handle), vm.undefined)
+          vm.callFunction(target, vm.undefined)
         );
       },
       advance(ms) {
@@ -732,15 +747,19 @@ async function disposeQuickJS(session: QuickJSSession) {
   }
 }
 
-function quickjsHandleOf(vm: QuickJS, handle: EngineHandle) {
+function ownedQuickJSHandle(session: QuickJSSession, handle: EngineHandle) {
   if (typeof handle !== "object" || handle === null) {
-    throw new TypeError("captured guest handle is not callable");
+    return null;
   }
-  // SAFETY: EngineHandle is opaque; runtime-created handles are JSValueHandles
-  // owned by this same VM, validated by the identity and disposal checks below.
+  // SAFETY: EngineHandle is opaque; object handles returned to callers are
+  // JSValueHandles validated by VM identity, disposal, and capture ownership.
   const candidate = handle as JSValueHandle;
-  if (candidate.vm !== vm || candidate.disposed) {
-    throw new TypeError("captured guest handle is invalid");
+  if (
+    candidate.vm !== session.vm ||
+    candidate.disposed ||
+    !session.ownedHandles.has(candidate)
+  ) {
+    return null;
   }
   return candidate;
 }

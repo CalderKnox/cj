@@ -58,59 +58,6 @@ describe("wave 6: vm bridge and async guard hardening", () => {
     }
   });
 
-  it("captures and removes globals after globalThis replacement and ignores accessors", async () => {
-    const runtime = getRuntime("vm");
-    const instance = await runtime.create({
-      config: resolveConfig({}),
-      limits: normalizeLimits({ timeoutMs: 500 }),
-    });
-
-    try {
-      const setup = instance.evaluate(`(function () {
-        var root = globalThis;
-        root.touched = 0;
-        Object.defineProperty(root, "__cj_getter", {
-          configurable: true,
-          get: function () {
-            root.touched += 1;
-            return function () { return 1; };
-          }
-        });
-        root.__cj_target = function () { return 7; };
-        Object.defineProperty(root, "__cj_fixed", {
-          value: function () {},
-          configurable: false
-        });
-        root.globalThis = null;
-        return 0;
-      })()`);
-
-      expect(setup.ok).toBe(true);
-      expect(() => instance.captureGlobal?.("__cj_getter")).toThrow(
-        /missing bootstrap/
-      );
-      expect(instance.evaluate("touched").value).toBe(0);
-
-      const captureGlobal = instance.captureGlobal;
-
-      if (!captureGlobal) {
-        throw new Error("vm runtime must expose captureGlobal");
-      }
-
-      const handle = captureGlobal("__cj_target");
-      const invoked = instance.invokeCaptured?.(handle);
-
-      expect(invoked?.ok).toBe(true);
-      expect(invoked?.value).toBe(7);
-      expect(instance.evaluate("typeof __cj_target").value).toBe("undefined");
-
-      expect(() => captureGlobal("__cj_fixed")).toThrow(/remove bootstrap/);
-      expect(instance.evaluate("typeof __cj_fixed").value).toBe("function");
-    } finally {
-      await instance.dispose();
-    }
-  });
-
   it("attributes async rejections to the originating vm sandbox", async () => {
     const first = await createSandbox({
       runtime: "vm",
@@ -151,77 +98,171 @@ describe("wave 6: vm bridge and async guard hardening", () => {
   });
 });
 
-describe("wave 6: quickjs captured handle hardening", () => {
-  it("refuses accessor globals without invoking getters and works after globalThis replacement", async () => {
-    const runtime = getRuntime("quickjs");
-    const instance = await runtime.create({
-      config: resolveConfig({}),
-      limits: normalizeLimits({ timeoutMs: 500 }),
-    });
-    const other = await runtime.create({
-      config: resolveConfig({}),
-      limits: normalizeLimits({ timeoutMs: 500 }),
-    });
+const CAPTURE_RUNTIMES = ["vm", "quickjs"] as const;
+const CAPTURE_LIMITS = normalizeLimits({ timeoutMs: 500 });
 
-    try {
-      const setup = instance.evaluate(`(function () {
-        var root = globalThis;
-        root.touched = 0;
-        Object.defineProperty(root, "__cj_getter", {
-          configurable: true,
-          get: function () {
-            root.touched += 1;
-            return function () { return 1; };
-          }
-        });
-        root.__cj_target = function () { return 7; };
-        Object.defineProperty(root, "__cj_fixed", {
-          value: function () {},
-          configurable: false
-        });
-        root.globalThis = null;
-        return 0;
-      })()`);
-
-      expect(setup.ok).toBe(true);
-      expect(() => instance.captureGlobal?.("__cj_getter")).toThrow(
-        /missing bootstrap/
-      );
-      expect(instance.evaluate("touched").value).toBe(0);
-
-      const captureGlobal = instance.captureGlobal;
-
-      if (!captureGlobal) {
-        throw new Error("quickjs runtime must expose captureGlobal");
-      }
-
-      const handle = captureGlobal("__cj_target");
-      const invoked = instance.invokeCaptured?.(handle);
-
-      expect(invoked?.ok).toBe(true);
-      expect(invoked?.value).toBe(7);
-      expect(instance.evaluate("typeof __cj_target").value).toBe("undefined");
-
-      expect(() => captureGlobal("__cj_fixed")).toThrow(/delete|remove/i);
-      expect(instance.evaluate("typeof __cj_fixed").value).toBe("function");
-
-      const otherCapture = other.captureGlobal;
-
-      if (!otherCapture) {
-        throw new Error("quickjs runtime must expose captureGlobal");
-      }
-
-      other.evaluate("globalThis.__cj_other = function () { return 1; }; 0");
-      const foreign = otherCapture("__cj_other");
-      const refused = instance.invokeCaptured?.(foreign);
-
-      expect(refused?.ok).toBe(false);
-      expect(refused?.error?.message).toMatch(/invalid/);
-    } finally {
-      await instance.dispose();
-      await other.dispose();
-    }
+async function openCaptureRuntime(
+  runtimeId: (typeof CAPTURE_RUNTIMES)[number]
+) {
+  const instance = await getRuntime(runtimeId).create({
+    config: resolveConfig({}),
+    limits: CAPTURE_LIMITS,
   });
+  const captureGlobal = instance.captureGlobal;
+  const invokeCaptured = instance.invokeCaptured;
+
+  if (!captureGlobal || !invokeCaptured) {
+    throw new Error(`${runtimeId} runtime must expose capture APIs`);
+  }
+
+  return { instance, captureGlobal, invokeCaptured };
+}
+
+describe("wave 6: captured handle ownership contract", () => {
+  for (const runtimeId of CAPTURE_RUNTIMES) {
+    it(`${runtimeId}: captures, removes globals and invokes owned handles repeatedly`, async () => {
+      const { instance, captureGlobal, invokeCaptured } =
+        await openCaptureRuntime(runtimeId);
+
+      try {
+        const setup = instance.evaluate(`(function () {
+          var root = globalThis;
+          root.touched = 0;
+          root.__cj_count = 0;
+          Object.defineProperty(root, "__cj_getter", {
+            configurable: true,
+            get: function () {
+              root.touched += 1;
+              return function () { return 1; };
+            }
+          });
+          root.__cj_target = function () {
+            root.__cj_count += 1;
+            return root.__cj_count * 7;
+          };
+          Object.defineProperty(root, "__cj_fixed", {
+            value: function () {},
+            configurable: false
+          });
+          root.globalThis = null;
+          return 0;
+        })()`);
+
+        expect(setup.ok).toBe(true);
+        expect(() => captureGlobal("__cj_getter")).toThrow(/missing bootstrap/);
+        expect(instance.evaluate("touched").value).toBe(0);
+
+        const handle = captureGlobal("__cj_target");
+
+        for (const expected of [7, 14, 21]) {
+          const invoked = invokeCaptured(handle);
+
+          expect(invoked.ok).toBe(true);
+          expect(invoked.value).toBe(expected);
+          expect(invoked.truncated).toBe(false);
+        }
+
+        expect(instance.evaluate("typeof __cj_target").value).toBe("undefined");
+        expect(instance.evaluate("__cj_count").value).toBe(3);
+
+        expect(() => captureGlobal("__cj_fixed")).toThrow(/delete|remove/i);
+        expect(instance.evaluate("typeof __cj_fixed").value).toBe("function");
+      } finally {
+        await instance.dispose();
+      }
+    });
+
+    it(`${runtimeId}: refuses live foreign handles without executing them`, async () => {
+      const owner = await openCaptureRuntime(runtimeId);
+      const caller = await openCaptureRuntime(runtimeId);
+
+      try {
+        owner.instance.evaluate(`globalThis.__cj_side_effects = 0;
+          globalThis.__cj_foreign = function () {
+            globalThis.__cj_side_effects += 1;
+            return 11;
+          }; 0`);
+        const foreign = owner.captureGlobal("__cj_foreign");
+        const refused = caller.invokeCaptured(foreign);
+
+        expect(refused.ok).toBe(false);
+        expect(refused.truncated).toBe(true);
+        expect(refused.error?.message).toMatch(/invalid/);
+        expect(owner.instance.evaluate("__cj_side_effects").value).toBe(0);
+
+        const stillOwned = owner.invokeCaptured(foreign);
+
+        expect(stillOwned.ok).toBe(true);
+        expect(stillOwned.value).toBe(11);
+        expect(owner.instance.evaluate("__cj_side_effects").value).toBe(1);
+      } finally {
+        await owner.instance.dispose();
+        await caller.instance.dispose();
+      }
+    });
+
+    it(`${runtimeId}: refuses forged and disposed-instance handles without executing them`, async () => {
+      const forgedEffects = { count: 0 };
+      const forged = () => {
+        forgedEffects.count += 1;
+        return 1;
+      };
+      const live = await openCaptureRuntime(runtimeId);
+      const source = await openCaptureRuntime(runtimeId);
+      const caller = await openCaptureRuntime(runtimeId);
+
+      try {
+        // SAFETY: tests intentionally pass a host function to verify forged
+        // handle refusal.
+        const forgedHandle = forged as never;
+        const forgedResult = live.invokeCaptured(forgedHandle);
+
+        expect(forgedResult.ok).toBe(false);
+        expect(forgedResult.truncated).toBe(true);
+        expect(forgedResult.error?.message).toMatch(/invalid/);
+        expect(forgedEffects.count).toBe(0);
+
+        // SAFETY: tests intentionally pass a malformed handle object.
+        const malformedHandle = {} as never;
+        const objectResult = live.invokeCaptured(malformedHandle);
+
+        expect(objectResult.ok).toBe(false);
+        expect(objectResult.truncated).toBe(true);
+        expect(objectResult.error?.message).toMatch(/invalid/);
+
+        source.instance.evaluate(
+          'globalThis.__cj_source = function () { throw new Error("should-not-run"); }; 0'
+        );
+        const sourceHandle = source.captureGlobal("__cj_source");
+
+        await source.instance.dispose();
+
+        const fromDisposedSource = live.invokeCaptured(sourceHandle);
+
+        expect(fromDisposedSource.ok).toBe(false);
+        expect(fromDisposedSource.truncated).toBe(true);
+        expect(fromDisposedSource.error?.message).toMatch(/invalid/);
+        expect(fromDisposedSource.error?.message).not.toMatch(/should-not-run/);
+
+        caller.instance.evaluate(
+          'globalThis.__cj_caller = function () { throw new Error("should-not-run"); }; 0'
+        );
+        const callerHandle = caller.captureGlobal("__cj_caller");
+
+        await caller.instance.dispose();
+
+        const fromDisposedCaller = caller.invokeCaptured(callerHandle);
+
+        expect(fromDisposedCaller.ok).toBe(false);
+        expect(fromDisposedCaller.truncated).toBe(true);
+        expect(fromDisposedCaller.error?.message).toMatch(/disposed/);
+      } finally {
+        await live.instance.dispose();
+        await source.instance.dispose();
+        await caller.instance.dispose();
+      }
+    });
+  }
 });
 
 describe("wave 6: snapshot observation fail-closed hardening", () => {

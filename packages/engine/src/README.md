@@ -68,7 +68,8 @@ createSandbox(options)
 1. 环境源码在 guest 内构建 shim，并把宿主需要的函数挂到 `globalThis.__cj_*`；
 2. 宿主立刻取走这些函数的引用；
 3. 宿主执行 `delete globalThis.__cj_serialize` 等清理；
-4. **之后**才允许用户代码执行。
+4. **之后**才允许用户代码执行；
+5. 每个运行时实例持有私有 `WeakSet`，只在捕获成功且临时全局属性已删除后登记句柄；`invokeCaptured` 在调用目标前检查实例存活与归属，外来 / 伪造 / 同后端其他实例 / 跨后端 / 已销毁来源或调用方的句柄返回 `ok: false` 且 `truncated: true`，不执行目标（`vm` 的弱隔离边界不变）。
 
 因此用户代码运行时，`Object.getOwnPropertyNames(globalThis)` 中不存在任何 `__cj_*`；即使 guest 事后伪造同名全局，宿主仍持有原始引用，不受影响。对应的
 证据是 `isolation.bootstrap-traces` 与 `adversarial.test.ts` 的伪造测试。
@@ -142,6 +143,7 @@ pnpm vv                   # 包含 validate/engine lane，结果进入 V&V 证�
    事件循环与 Worker 线程；相关探测会暴露缺口。
 5. **不保证 `Error.prepareStackTrace` 的隐蔽性。** `vm` 运行时为了清理宿主栈
    帧会安装该属性（不可枚举、已 native 伪装），并在引导后把该属性与 `Error` 全局绑定锁定为不可写 / 不可配置以防 guest 关闭或覆盖过滤；高级检测仍可通过 `typeof Error.prepareStackTrace` 观察，且 `globalThis.Error` 的描述符因此与浏览器不同；`quickjs` 不安装它。
+6. **不保证捕获句柄归属检查能替代隔离边界。** 它只拒绝外来 / 伪造 / 跨实例 / 跨后端 / 已销毁实例的宿主侧 `captureGlobal` 句柄调用，并保留两个后端各自的信任边界；`vm` 仍不是安全边界，不可信样本必须使用 `quickjs`。
 
 ## 已知检测缺口
 

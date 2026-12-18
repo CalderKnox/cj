@@ -444,6 +444,7 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
     asyncSink,
     readGlobalFunction: bridge.readGlobalFunction,
     removeGlobalProperty: bridge.removeGlobalProperty,
+    ownedHandles: new WeakSet<GuestFunction>(),
     isDisposed: () => disposed,
   };
   return {
@@ -879,6 +880,7 @@ interface VmSession {
   readonly asyncSink: VmAsyncSink;
   readonly readGlobalFunction: GuestFunction;
   readonly removeGlobalProperty: GuestFunction;
+  readonly ownedHandles: WeakSet<GuestFunction>;
   readonly isDisposed: () => boolean;
 }
 
@@ -906,7 +908,10 @@ function captureGlobalVm(session: VmSession, name: string) {
     throw new Error(`failed to remove bootstrap function ${name}`);
   }
   // SAFETY: the typeof check above establishes a callable guest function.
-  return value as GuestFunction;
+  const fn = value as GuestFunction;
+  // Ownership is recorded only after capture and global removal both succeed.
+  session.ownedHandles.add(fn);
+  return fn;
 }
 
 /** 调用被捕获的 guest 函数，并用 capture 阶段的序列化器编码返回值。 */
@@ -916,10 +921,15 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
       truncated: true,
     });
   }
+  const fn = ownedGuestFunction(session, handle);
+  if (!fn) {
+    return buildFailure("SandboxError", "captured guest handle is invalid", {
+      truncated: true,
+    });
+  }
   const started = Date.now();
   let runStartedAt: bigint | null = null;
   try {
-    const fn = guestFunctionOf(handle);
     runStartedAt = process.hrtime.bigint();
     const value = callGuarded(
       session.context,
@@ -1137,12 +1147,13 @@ const callGuarded: CallGuarded = (context, fn, args, timeoutMs) => {
   }
 };
 
-function guestFunctionOf(handle: EngineHandle) {
+function ownedGuestFunction(session: VmSession, handle: EngineHandle) {
   if (typeof handle !== "function") {
-    throw new TypeError("captured guest handle is not callable");
+    return null;
   }
-  // SAFETY: the typeof guard above establishes the branded handle is callable.
-  return handle as GuestFunction;
+  // SAFETY: the typeof guard above establishes a callable guest function.
+  const fn = handle as GuestFunction;
+  return session.ownedHandles.has(fn) ? fn : null;
 }
 
 /* oxlint-enable sonarjs/code-eval */

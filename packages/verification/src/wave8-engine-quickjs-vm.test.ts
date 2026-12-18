@@ -181,6 +181,60 @@ describe("wave 8: runtime advance and drain input validation", () => {
   }
 });
 
+describe("wave 8: cross-backend captured handle isolation", () => {
+  it("refuses vm and quickjs handles passed to the other backend", async () => {
+    const vmSandbox = await createSandbox({ runtime: "vm", limits: LIMITS });
+    const quickjsSandbox = await createSandbox({
+      runtime: "quickjs",
+      limits: LIMITS,
+    });
+
+    try {
+      vmSandbox.evaluate(`globalThis.__cj_side_effects = 0;
+        globalThis.__cj_vm_target = function () {
+          globalThis.__cj_side_effects += 1;
+          return 5;
+        }; 0`);
+      quickjsSandbox.evaluate(`globalThis.__cj_side_effects = 0;
+        globalThis.__cj_quickjs_target = function () {
+          globalThis.__cj_side_effects += 1;
+          return 6;
+        }; 0`);
+      const vmHandle = vmSandbox.captureGlobal("__cj_vm_target");
+      const quickjsHandle = quickjsSandbox.captureGlobal("__cj_quickjs_target");
+
+      const vmOnQuickjs = quickjsSandbox.invokeCaptured(vmHandle);
+
+      expect(vmOnQuickjs.ok).toBe(false);
+      expect(vmOnQuickjs.truncated).toBe(true);
+      expect(vmOnQuickjs.error?.message).toMatch(/invalid/);
+
+      const quickjsOnVm = vmSandbox.invokeCaptured(quickjsHandle);
+
+      expect(quickjsOnVm.ok).toBe(false);
+      expect(quickjsOnVm.truncated).toBe(true);
+      expect(quickjsOnVm.error?.message).toMatch(/invalid/);
+
+      expect(vmSandbox.evaluate("__cj_side_effects").value).toBe(0);
+      expect(quickjsSandbox.evaluate("__cj_side_effects").value).toBe(0);
+      expect(vmSandbox.evaluate("typeof __cj_vm_target").value).toBe(
+        "undefined"
+      );
+      expect(quickjsSandbox.evaluate("typeof __cj_quickjs_target").value).toBe(
+        "undefined"
+      );
+
+      expect(vmSandbox.invokeCaptured(vmHandle).value).toBe(5);
+      expect(quickjsSandbox.invokeCaptured(quickjsHandle).value).toBe(6);
+      expect(vmSandbox.evaluate("__cj_side_effects").value).toBe(1);
+      expect(quickjsSandbox.evaluate("__cj_side_effects").value).toBe(1);
+    } finally {
+      await vmSandbox.dispose();
+      await quickjsSandbox.dispose();
+    }
+  });
+});
+
 describe("wave 8: vm async guard correlation hardening", () => {
   it("drains multiple guest rejections per sink and keeps the first", async () => {
     const first = await createSandbox({ runtime: "vm", limits: LIMITS });

@@ -923,9 +923,9 @@ cj:decisionSchemaComponent a cj:Component ;
 
 cj:quickjsRuntimeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/quickjs.ts"@en ;
-    rdfs:comment "quickjs-wasi（QuickJS-NG）驱动；独立 WASM 堆，强宿主隔离。超时只来自真实中断状态，异步错误描述按 maxStringLength 有界化，dispose 幂等且失败关闭；宿主侧 describeHandle / describeThrownObject 只沿自有 / 原型数据描述符读取 name / message / code（Proxy 拒绝、限定 32 跳并释放句柄、不触发 guest getter）；结果/日志/定时器排空改用 runtime/dump.ts 的 descriptor-safe dump（协议深度/条目计入 descriptor 包装层），解码沙箱只接受原始值且失败消息按 maxStringLength 有界化；prepareReplays 不复用单次 prepare 缓存并始终执行双 VM 重放检查；captureGlobal 使用 descriptor-safe getFunction、中断预算、严格删除验证与 VM 身份 / 释放校验。第九轮将 async 错误状态记录 / 清理 / 取出拆至 quickjs-async.ts：跨求值携带 advance / drain 异步错误，已挂接 handler（isHandled=true）时清除先前记录的异步错误与截断标志，单一有界异步错误标记 asyncOnlyTruncated，多个不同异步错误与新增定时器排空错误强制硬截断。"@zh ;
+    rdfs:comment "quickjs-wasi（QuickJS-NG）驱动；独立 WASM 堆，强宿主隔离。超时只来自真实中断状态，异步错误描述按 maxStringLength 有界化，dispose 幂等且失败关闭；宿主侧 describeHandle / describeThrownObject 只沿自有 / 原型数据描述符读取 name / message / code（Proxy 拒绝、限定 32 跳并释放句柄、不触发 guest getter）；结果/日志/定时器排空改用 runtime/dump.ts 的 descriptor-safe dump（协议深度/条目计入 descriptor 包装层），解码沙箱只接受原始值且失败消息按 maxStringLength 有界化；prepareReplays 不复用单次 prepare 缓存并始终执行双 VM 重放检查；captureGlobal 使用 descriptor-safe getFunction、中断预算、严格删除验证，并在捕获与删除成功后把句柄登记到会话私有 WeakSet；invokeCaptured 在调用目标前校验 VM 身份、释放状态与归属，外来 / 伪造 / 跨实例 / 跨后端 / 已销毁来源或调用方的句柄返回 ok:false 且 truncated:true 而不执行目标。第九轮将 async 错误状态记录 / 清理 / 取出拆至 quickjs-async.ts：跨求值携带 advance / drain 异步错误，已挂接 handler（isHandled=true）时清除先前记录的异步错误与截断标志，单一有界异步错误标记 asyncOnlyTruncated，多个不同异步错误与新增定时器排空错误强制硬截断。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/quickjs.ts" ;
-    cj:evidence "packages/verification/src/engine/adversarial.test.ts, wave6-engine-runtime.test.ts, wave8-engine-quickjs-vm.test.ts and engine/probes.test.ts cover QuickJS interrupt spoof refusal, dispose idempotency, bounded async errors, handled rejection clearing, carried async state, trap-free descriptor-safe captureGlobal with interrupt/delete validation, handle VM/disposal validation and symbol throw descriptions; residual quickjs-wasi JSException eager getter reads are documented in packages/engine/src/README.md" ;
+    cj:evidence "packages/verification/src/engine/adversarial.test.ts, wave6-engine-runtime.test.ts, wave8-engine-quickjs-vm.test.ts and engine/probes.test.ts cover QuickJS interrupt spoof refusal, dispose idempotency, bounded async errors, handled rejection clearing, carried async state, trap-free descriptor-safe captureGlobal with interrupt/delete validation, captured-handle ownership refusal in the shared vm/quickjs contract and cross-backend handle refusal with symbol throw descriptions; residual quickjs-wasi JSException eager getter reads are documented in packages/engine/src/README.md" ;
     cj:dependsOn cj:quickjsAsyncComponent ;
     cj:limitation "quickjs-wasi-js-exception-eager-getter" .
 
@@ -937,10 +937,18 @@ cj:quickjsAsyncComponent a cj:Component ;
 
 cj:vmRuntimeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/vm.ts"@en ;
-    rdfs:comment "Node vm 驱动；同进程 V8 context，弱隔离，不是安全边界。引导后锁定 Error.prepareStackTrace 与 Error 全局绑定（不可写 / 不可配置）以防宿栈过滤被改写；调用桥通过顶层 this[...] 与带超时 / 删除校验的捕获调用，避免 guest 改写 globalThis；调用桥临时属性改由继承载体隐藏；dispose 与异步错误文件名引用计数幂等；异步错误按 sandbox realm sink 隔离并守护 descriptor-only stack 检查，超时判定要求原生 Error 且宿主单调耗时达到 timeoutMs - min(5, timeoutMs * 0.1) ms（容忍 watchdog 毫秒计时器提前触发）；unhandledRejection 只在拒绝原因或 rejected Promise 属于 host-captured guest realm 时归入沙箱，宿主 rejection 不被吸收；单一未截断异步错误同时标记 truncated 与 asyncOnlyTruncated，多个 / 截断错误保持硬截断。"@zh ;
+    rdfs:comment "Node vm 驱动；同进程 V8 context，弱隔离，不是安全边界。引导后锁定 Error.prepareStackTrace 与 Error 全局绑定（不可写 / 不可配置）以防宿栈过滤被改写；调用桥通过顶层 this[...] 与带超时 / 删除校验的捕获调用，避免 guest 改写 globalThis；调用桥临时属性改由继承载体隐藏；每个会话持有私有 WeakSet，仅在 captureGlobal 捕获成功且临时全局属性删除验证成功后登记句柄，invokeCaptured 在调用目标前先检查实例存活与归属，外来 / 伪造 / 同后端其他实例 / 跨后端 / 来源或调用方已销毁的句柄返回 ok:false 且 truncated:true 而不执行目标；dispose 与异步错误文件名引用计数幂等；异步错误按 sandbox realm sink 隔离并守护 descriptor-only stack 检查，超时判定要求原生 Error 且宿主单调耗时达到 timeoutMs - min(5, timeoutMs * 0.1) ms（容忍 watchdog 毫秒计时器提前触发）；unhandledRejection 只在拒绝原因或 rejected Promise 属于 host-captured guest realm 时归入沙箱，宿主 rejection 不被吸收；单一未截断异步错误同时标记 truncated 与 asyncOnlyTruncated，多个 / 截断错误保持硬截断。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/vm.ts" ;
-    cj:evidence "packages/verification/src/engine/stealth.test.ts covers VM stack-tamper resistance; descriptors.test.ts covers deterministic VM bridge snapshot/fingerprint; wave6-engine-runtime.test.ts and wave8-engine-quickjs-vm.test.ts cover top-level this[...] bridge capture, timeout/delete validation, realm-sink async error isolation and asyncOnlyTruncated classification" ;
+    cj:evidence "packages/verification/src/engine/stealth.test.ts covers VM stack-tamper resistance; descriptors.test.ts covers deterministic VM bridge snapshot/fingerprint; wave6-engine-runtime.test.ts and wave8-engine-quickjs-vm.test.ts cover top-level this[...] bridge capture, timeout/delete validation, captured-handle ownership refusal in the shared vm/quickjs contract with unchanged foreign side-effect counters, cross-backend handle refusal, realm-sink async error isolation and asyncOnlyTruncated classification" ;
     cj:limitation "vm-is-not-a-security-boundary" .
+
+cj:capturedHandleOwnershipComponent a cj:EngineRuntimeComponent ;
+    rdfs:label "runtime captured handle ownership (WP02)"@en ;
+    rdfs:comment "运行时捕获句柄的实例归属不变量：每个 quickjs / vm 会话持有私有 WeakSet，仅在 captureGlobal 捕获成功且临时全局属性删除验证成功后登记句柄；invokeCaptured 在运行目标前先检查实例存活与归属（QuickJS 同时校验 VM 身份与释放状态），外来 / 伪造 / 同后端其他实例 / 跨后端 / 来源或调用方已销毁的句柄一律返回 ok:false 且 truncated:true，不执行目标函数；该不变量不改变 vm 的弱隔离边界。"@zh ;
+    cj:sourceFile "packages/engine/src/runtime/vm.ts" ;
+    cj:evidence "packages/verification/src/wave6-engine-runtime.test.ts shared vm/quickjs ownership contract covers repeated owned invocation, global removal, live foreign handle refusal with unchanged side-effect counter, forged handle refusal and disposed source/caller refusal; packages/verification/src/wave8-engine-quickjs-vm.test.ts covers cross-backend handle refusal with unchanged side-effect counters" ;
+    cj:dependsOn cj:vmRuntimeComponent , cj:quickjsRuntimeComponent ;
+    cj:documentedIn cj:engineVerificationDoc , cj:engineReadmeDoc .
 
 cj:runtimeDumpComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/dump.ts"@en ;
