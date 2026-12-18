@@ -963,6 +963,24 @@ function applyEvidenceRequirement(
   );
 }
 
+function applyRequirementsTraceability(
+  entries: readonly ArtifactCheck[],
+  requirements: readonly RequirementRow[]
+) {
+  const failures = requirements.filter((entry) => entry.status !== "pass");
+  const status = failures.length === 0 ? "pass" : "fail";
+  const detail: JsonValue =
+    failures.length === 0
+      ? { total: requirements.length }
+      : { failures: [...failures] };
+
+  return entries.map((entry) =>
+    entry.name === "requirements-traceability"
+      ? { ...entry, status, detail }
+      : entry
+  );
+}
+
 function confirmSummary(
   result: StageArtifact,
   checks: readonly ArtifactCheck[],
@@ -1006,15 +1024,16 @@ function failPreflightResult(
     // SAFETY: confirm artifacts store CheckRecord-shaped entries compatible
     // with ArtifactCheck; only name / status / detail are read or updated.
     const entries = (result.checks ?? []) as readonly ArtifactCheck[];
-    const checks = applyCheckIssues(
+    const updatedChecks = applyCheckIssues(
       applyCheckIssues(entries, "artifact-binding", digestIssues),
       "chain-integrity",
       chainIssues
     );
     const requirements = applyEvidenceRequirement(
       result.requirements ?? [],
-      checks
+      updatedChecks
     );
+    const checks = applyRequirementsTraceability(updatedChecks, requirements);
     const next: StageArtifact = {
       ...result,
       status: "fail",

@@ -770,6 +770,9 @@ describe("V&V orchestration failure handling", () => {
     const bindingCheck = result.checks?.find(
       (entry) => Reflect.get(entry, "name") === "artifact-binding"
     );
+    const traceabilityCheck = result.checks?.find(
+      (entry) => Reflect.get(entry, "name") === "requirements-traceability"
+    );
     const failed = numericField(result, "summary", "checks", "failed");
     const passed = numericField(result, "summary", "checks", "passed");
     const total = numericField(result, "summary", "checks", "total");
@@ -785,6 +788,15 @@ describe("V&V orchestration failure handling", () => {
     expect(
       numericField(result, "summary", "requirements", "failed")
     ).toBeGreaterThanOrEqual(1);
+    expect(traceabilityCheck?.status).toBe("fail");
+    expect(
+      failuresFromEntry(traceabilityCheck).some(
+        (entry) =>
+          typeof entry === "object" &&
+          entry !== null &&
+          Reflect.get(entry, "id") === "VV-EVID-1"
+      )
+    ).toBe(true);
     expect(fs.readFileSync(manifestFile, "utf-8")).toBe(beforeManifest);
     expect(fs.readFileSync(acceptFile, "utf-8")).toBe(beforeAccept);
 
