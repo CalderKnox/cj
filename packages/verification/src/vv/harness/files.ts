@@ -4,8 +4,10 @@ import path from "node:path";
 import { compareText } from "./stable.js";
 
 const DEFAULT_IGNORE_DIRS = new Set([
-  "node_modules",
   ".git",
+  ".claude",
+  ".orca",
+  "node_modules",
   "reports",
   "coverage",
   "dist",
