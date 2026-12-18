@@ -10,6 +10,11 @@ import { parse } from "@babel/parser";
 import type { Binding, NodePath } from "@babel/traverse";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
+import {
+  staticMemberKey,
+  staticObjectPropertyName,
+} from "@cj/core/utils/globals-alias-values.js";
+import { collectGlobalTaint } from "@cj/core/utils/globals.js";
 import { cleanBundle } from "@cj/restore/clean.js";
 import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 import { deobfuscate } from "@cj/restore/deobfuscate.js";
@@ -71,10 +76,9 @@ interface MarkerOptions {
   parserPlugins?: readonly string[];
 }
 
-/** 能识别为字符串表 / 对象表的初始化表达式。 */
-interface TableDescription {
-  kind: "array" | "object";
-  entries: number;
+interface LiteralTable {
+  readonly keys: ReadonlySet<string>;
+  readonly stable: boolean;
 }
 
 /** 解析器接受的 case 形状。 */
@@ -141,37 +145,44 @@ export function collectObfuscationMarkers(
     attachComment: false,
   });
 
-  const tables = new Map<Binding, TableDescription>();
+  let hasDynamicScope = false;
+
+  traverse(ast, {
+    Program(path) {
+      const taint = collectGlobalTaint(path);
+      hasDynamicScope =
+        taint.hasDirectEval || taint.hasDynamicCode || taint.hasWith;
+      path.stop();
+    },
+  });
+
+  const tables = new Map<Binding, LiteralTable>();
   const decoders = new Set<Binding>();
   const counts = createMarkerCounts();
   let nodes = 0;
 
   traverse(ast, {
     VariableDeclarator(path) {
-      const table = describeTable(path.node.init);
+      const { id, init } = path.node;
+      if (!t.isIdentifier(id) || init == null) return;
 
-      if (table && t.isIdentifier(path.node.id)) {
-        const binding = path.scope.getBinding(path.node.id.name);
+      const binding = path.scope.getBinding(id.name);
+      if (!binding) return;
 
-        if (binding) {
-          tables.set(binding, table);
-          counts.stringTables += 1;
-          counts.tableEntries += table.entries;
-        }
+      const keys = literalTableKeys(init);
+      if (keys) {
+        tables.set(binding, {
+          keys,
+          stable: !hasDynamicScope && isStableLiteralTable(binding),
+        });
+        counts.stringTables += 1;
+        counts.tableEntries += keys.size;
       }
 
-      if (
-        t.isIdentifier(path.node.id) &&
-        path.node.init != null &&
-        // SAFETY: VariableDeclarator.init is a single expression path here.
-        isDecoderFunction(path.get("init") as NodePath | null)
-      ) {
-        const binding = path.scope.getBinding(path.node.id.name);
-
-        if (binding) {
-          decoders.add(binding);
-          counts.decoderFunctions += 1;
-        }
+      // SAFETY: VariableDeclarator.init is a single expression path here.
+      if (isDecoderFunction(path.get("init") as NodePath | null)) {
+        decoders.add(binding);
+        counts.decoderFunctions += 1;
       }
     },
     FunctionDeclaration(path) {
@@ -210,6 +221,9 @@ export function collectObfuscationMarkers(
       countUnary(path, counts);
     },
     MemberExpression(path) {
+      countMember(path, counts, tables);
+    },
+    OptionalMemberExpression(path) {
       countMember(path, counts, tables);
     },
     CallExpression(path) {
@@ -532,42 +546,114 @@ function reduction(
   return 1 - after / before;
 }
 
-function describeTable(node: t.Node | null | undefined) {
-  if (t.isArrayExpression(node)) {
-    const values = node.elements.filter((element) => element != null);
-    const literal = values.every(
-      (element) => t.isStringLiteral(element) || t.isNumericLiteral(element)
-    );
+function isTableValue(node: t.Node) {
+  return t.isStringLiteral(node) || t.isNumericLiteral(node);
+}
 
-    if (literal && values.length >= 2) {
-      return {
-        kind: "array",
-        entries: values.length,
-      } satisfies TableDescription;
-    }
-
+/** 只记录初始化器的自有字面量键；匹配不代表运行时表项未被改写。 */
+function literalTableKeys(node: t.Node | null | undefined) {
+  if (!t.isArrayExpression(node) && !t.isObjectExpression(node)) {
     return null;
   }
 
-  if (t.isObjectExpression(node)) {
-    const properties = node.properties.filter(
-      (property) => t.isObjectProperty(property) && !property.computed
-    );
+  const keys = new Set<string>();
+  if (t.isArrayExpression(node)) {
+    for (const [index, element] of node.elements.entries()) {
+      if (element == null) continue;
+      if (!isTableValue(element)) return null;
+      keys.add(String(index));
+    }
+  } else {
+    for (const property of node.properties) {
+      if (!t.isObjectProperty(property) || !isTableValue(property.value)) {
+        return null;
+      }
 
-    const literal = properties.every(
-      (property) =>
-        t.isStringLiteral(property.value) || t.isNumericLiteral(property.value)
-    );
-
-    if (literal && properties.length >= 2) {
-      return {
-        kind: "object",
-        entries: properties.length,
-      } satisfies TableDescription;
+      const key = staticObjectPropertyName(property);
+      if (key === null || key === "__proto__" || keys.has(key)) {
+        return null;
+      }
+      keys.add(key);
     }
   }
 
-  return null;
+  return keys.size >= 2 ? keys : null;
+}
+
+function isStableLiteralTable(binding: Binding) {
+  if (!binding.constant || !binding.path.isVariableDeclarator()) {
+    return false;
+  }
+
+  const init = binding.path.node.init;
+  const initEnd = init?.end;
+
+  if (!init || initEnd == null) {
+    return false;
+  }
+
+  return binding.referencePaths.every((reference) => {
+    if (reference.node.start == null || reference.node.start < initEnd) {
+      return false;
+    }
+
+    const member = reference.parentPath;
+
+    if (
+      (!member?.isMemberExpression() &&
+        !member?.isOptionalMemberExpression()) ||
+      member.node.object !== reference.node
+    ) {
+      return false;
+    }
+
+    const consumer = member.parentPath;
+
+    if (!consumer) {
+      return true;
+    }
+
+    if (
+      (consumer.isAssignmentExpression() &&
+        consumer.node.left === member.node) ||
+      consumer.isUpdateExpression() ||
+      (consumer.isUnaryExpression({ operator: "delete" }) &&
+        consumer.node.argument === member.node) ||
+      (consumer.isCallExpression() && consumer.node.callee === member.node) ||
+      (consumer.isOptionalCallExpression() &&
+        consumer.node.callee === member.node) ||
+      isPatternMemberWrite(member)
+    ) {
+      return false;
+    }
+
+    return true;
+  });
+}
+
+function isPatternMemberWrite(
+  member: NodePath<t.MemberExpression | t.OptionalMemberExpression>
+) {
+  let target: NodePath = member;
+  let parent: NodePath | null = target.parentPath;
+
+  while (
+    parent &&
+    (parent.isArrayPattern() ||
+      parent.isObjectPattern() ||
+      parent.isObjectProperty() ||
+      parent.isAssignmentPattern() ||
+      parent.isRestElement())
+  ) {
+    target = parent;
+    parent = target.parentPath;
+  }
+
+  return (
+    (parent?.isAssignmentExpression() && parent.node.left === target.node) ||
+    ((parent?.isForInStatement() || parent?.isForOfStatement()) &&
+      parent.node.left === target.node)
+  );
 }
 
 function isDecoderFunction(functionPath: NodePath | null | undefined) {
@@ -634,9 +720,9 @@ function countUnary(path: NodePath<t.UnaryExpression>, counts: MarkerCounts) {
 }
 
 function countMember(
-  path: NodePath<t.MemberExpression>,
+  path: NodePath<t.MemberExpression | t.OptionalMemberExpression>,
   counts: MarkerCounts,
-  tables: Map<Binding, TableDescription>
+  tables: Map<Binding, LiteralTable>
 ) {
   const { node } = path;
 
@@ -670,26 +756,10 @@ function countMember(
 
   counts.stringTableLookups += 1;
 
-  if (resolveTableEntry(table, node)) {
+  const key = staticMemberKey(node);
+  if (key !== null && table.stable && table.keys.has(key)) {
     counts.resolvedTableLookups += 1;
   }
-}
-
-function resolveTableEntry(
-  table: TableDescription,
-  member: t.MemberExpression
-) {
-  if (table.kind === "array" && member.computed) {
-    return t.isNumericLiteral(member.property);
-  }
-
-  if (table.kind === "object") {
-    return (
-      t.isStringLiteral(member.property) || t.isIdentifier(member.property)
-    );
-  }
-
-  return false;
 }
 
 function countCall(
