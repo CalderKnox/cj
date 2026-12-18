@@ -2,17 +2,17 @@
 
 ## Context
 
-- 仓库已有 **CJIR v1**（`docs/analysis-ir.md` + `src/insights/ir.js` / `ir-verify.js` / `call-op.js`）：MLIR 形状的**只读投影式** IR，只有 `js.call` 与 `js.tagged_template` 两个 op，绑定到 `cfg.js` 的语句级 CFG；SSA / Region / lowering 明确列为 NO-GO。
+- 仓库已有 **CJIR v1**（`docs/analysis-ir.md` + 历史快照中的 src/insights/ir.js / ir-verify.js / call-op.js）：MLIR 形状的**只读投影式** IR，只有 `js.call` 与 `js.tagged_template` 两个 op，绑定到 `cfg.js` 的语句级 CFG；SSA / Region / lowering 明确列为 NO-GO。
 - v1 的结构性缺口（设计文档 §1 要带出处）：① 250 个 Babel 节点类型里只有 2 个有 op；② 数据流是语句粒度，语句内求值顺序不可见，造成 `facts.js` 的 `same-node-write` 与 `hybrid-analysis.js#uniqueDefinition` 的同节点拒绝；③ 没有表达式级 use-def、Region、SSA；④ 源码保真不保留（`source-text-not-preserved`）。
 - google/jsir（Apache-2.0，`main` 于 2026-12-09 抓取）可借鉴的核心：每个 AST 节点一个 op（后序）、SSA value、l-value / r-value 拆分、Region 表达结构化控制流（`expr_region_end` / `exprs_region_end`）、流敏感 + 条件数据流、可无损提升回源码。
-- **本次交付只有三份文档**，落在 `docs/`，不改 `src/`、`tests/`、`ontology/`。
+- **本次交付只有三份文档**，落在 `docs/`，不改历史快照中的 `src/`、`tests/`、`ontology/`。
 
 ## 已拍板的决策（用户，2026-12-09）
 
 | 决策 | 取值 |
 | --- | --- |
 | 定位 | 可逆设计，先分析后变换：第一天起机器验证「AST→IR→AST 无损往返」；首批消费者是数据流分析；restore 变换仍改 Babel AST，变换 pass 另立规格 |
-| 代码落点 | 原地替换 v1：`src/insights/` 顶层，`IR_VERSION → 2`，迁移 CPG / callgraph / taint / type-system / dug / `index.js` |
+| 代码落点 | 原地替换 v1：`packages/analysis/src/` 顶层，`IR_VERSION → 2`，迁移 CPG / callgraph / taint / type-system / dug / `index.js` |
 | Op 覆盖 | 全覆盖为目标，分 Cut 交付；中间 Cut 的未覆盖节点用不透明透传 op 保底 |
 | 本次范围 | 三份文档；按 AGENTS.md 复核本体事实并更新 CHANGELOG |
 
@@ -25,7 +25,7 @@
 | § | 内容 |
 | --- | --- |
 | 0 | 状态、摘要、到规格与计划的链接 |
-| 1 | v1 缺口及实测出处（2/250 个 op；`facts.js:50` 的 `same-node-write`；`hybrid-analysis.js#uniqueDefinition`；三套支配者实现：`cfa.js` / `cdg.js` / `transformer/control-flow/dominator-tree.js`） |
+| 1 | v1 缺口及实测出处（2/250 个 op；`facts.js:50` 的 `same-node-write`；`hybrid-analysis.js#uniqueDefinition`；三套支配者实现：`packages/analysis/src/cfa.ts` / `packages/analysis/src/cdg.ts` / `packages/restore/src/transformer/control-flow/dominator-tree.ts`） |
 | 2 | 目标与非目标（可逆、先分析后变换） |
 | 3 | google/jsir 借鉴矩阵：**采纳**（op-per-node 后序、SSA 结果、l-value/r-value、Region 种类与 `*_region_end`、接口即 trait、流敏感条件数据流）；**调整**（见下表）；**不采纳**（MLIR 运行时 / Bazel / TableGen、`!jsir.any` 之外的类型系统、IR 内置 QuickJS 动态常量、变换 pass） |
 | 4 | 三个平面：**结构**（分析用的语义属性）/ **trivia**（Babel `extra`、注释、位置，原样搬运）/ **注解**（分析派生、按快照版本化、可失效，对齐 `program-analysis.md` 的事实合同） |
@@ -87,7 +87,7 @@
 | V2-1 | 端到端骨架 + F0 族；其余透传；新增 `ir-core.js` / `ir-ops.js` / `ir-lower.js` / `ir-lift.js`，重写 `ir-verify.js`，改 `ir.js` | lowering 与 lifting 同刀落地；全语料往返成立；默认报告逐字节一致 | +1,300 |
 | V2-2 | 核心全覆盖（F1、F2）+ `ir-print.js` | 核心族零 `unlowered` | +1,050 |
 | V2-3 | op 级 CFG + 条件数据流引擎：`ir-cfg.js` / `ir-dataflow.js`；对 `cfg.js` 的差分测试 | 可达性与边种类等价；`cfg.js` 不动 | +700 |
-| V2-4a | 首个消费者：`src/restore/transformer/analysis/op-facts.js`，接 `facts.js` / `scalar-propagation.js` | 原 `same-node-write` 中可证的用例转 `proven`，拒绝例不变；A06–A10 与成本门限通过；默认关闭 | +80 |
+| V2-4a | 首个消费者：`packages/restore/src/transformer/analysis/op-facts.ts`，接 `facts.ts` / `scalar-propagation.ts` | 原 `same-node-write` 中可证的用例转 `proven`，拒绝例不变；A06–A10 与成本门限通过；默认关闭 | +80 |
 | V2-4b | callgraph / CPG 在 v2 op 上的投影：`call-op.js` / `cpg.js` / `callgraph.js` | 报告逐字节一致 | ≤ 0 |
 | V2-5 | 删除 v1 残留，`IR_VERSION = 2`，收敛本体 / taxonomy / LOC 基线 | `pnpm vv` ACCEPTED | ≤ 0（硬） |
 
@@ -98,8 +98,8 @@ ATDD 场景 `B01–B22` 覆盖：往返一致、悬空操作数拒绝、注释 /
 **风险表 R1–R13 要进设计文档**，其中三条需要在计划里写成显式规则：
 
 - **R1 LOC 门禁**：`loc-budget.test.js` 当前 25,633 / 25,750，只剩 117 行；估算净增约 +2,590（±40%，评审估计，非实测），即基线约 28,300。**在现行基线下这项工作是被阻断的**，V2-0 的第一件事就是请你批准包络。
-- **R2 不得绕过门禁**：不用 `src/insights/<子目录>/`、也不把 op 表做成 JSON 来躲开非递归的 LOC 统计、taxonomy 登记与 INV-8 前缀检查。
-- **R3 `same-node-write`**：op 级精度不会自动让 `tests/optimization/known-counterexamples.test.js` 的三个反例变可证；建议保留该原因码给仍不可证的同语句先写后读，只让可证用例从 `unknown` 转 `proven`。这是合同取舍，计划里标为「待你确认」。
+- **R2 不得绕过门禁**：不用 `packages/analysis/src/<子目录>/`、也不把 op 表做成 JSON 来躲开非递归的 LOC 统计、taxonomy 登记与 INV-8 前缀检查。
+- **R3 `same-node-write`**：op 级精度不会自动让 `packages/verification/src/optimization/known-counterexamples.test.ts` 的三个反例变可证；建议保留该原因码给仍不可证的同语句先写后读，只让可证用例从 `unknown` 转 `proven`。这是合同取舍，计划里标为「待你确认」。
 
 其余：绑定键按首次调用顺序编号（lowering 不得抢在 `extractReferences` 之前调用 `keyOf`）；`scope.crawl()` 会换 Binding 对象身份（lowering 不 crawl，绑定以字符串捕获）；默认路径不构建 v2（惰性）；`ir.js` 必须恰好含一处 `createBindingTable()`；dead-code lane 把导出视为已使用（无测试的 v2 模块不得合入）；op 级 IR 对标量传播成本的影响是待测假设，不是承诺。
 
@@ -113,8 +113,8 @@ ATDD 场景 `B01–B22` 覆盖：往返一致、悬空操作数拒绝、注释 /
 | `docs/analysis-ir.md:4` | 顺手修正过期的基线数字（25,450 / 25,306 → 25,750 / 25,633） |
 
 - **本体不新增事实**：按 v1 §10「词汇不得先于代码」，文档阶段不加 `OpDefinition` / `AnalysisInfrastructure` 个体；逐刀的本体增量写进计划。AGENTS.md 要求的复核结论（无受影响事实）记入 CHANGELOG 条目。
-- `docs/insight-engine.md`、`docs/cpg.md`、`src/insights/README.md` 里对 v1 的描述在代码落地前仍然为真，不改。
-- `tests/agent-text/inventory.tsv:30` 的字节数本来就过期，没有任何门禁读它，不改。
+- `docs/insight-engine.md`、`docs/cpg.md`、`packages/analysis/src/README.md` 里对 v1 的描述在代码落地前仍然为真，不改。
+- 调研快照中的 `tests/agent-text/inventory.tsv:30` 字节数已过期，且当前仓库没有该路径；它不属于现行门禁，不改。
 - 不提交：除非你要求，否则只改工作区。当前工作区除 `s1.js` / `s2.js` 外是干净的。
 
 ## 验证

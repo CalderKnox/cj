@@ -62,7 +62,7 @@
 
 ### WP-2：restore 结构守卫和拒绝矩阵（restore，P0/P1）
 
-**范围**：`packages/restore/src/transformer/declaration/declaration-kind.ts`、`dead-bindings.ts`、`verified-reduction-candidates.ts`、`model/stats.ts`、`model/decision.ts`，以及对应 `packages/verification/src/restore/*` 测试。
+**范围**：`packages/restore/src/transformer/declaration/declaration-kind.ts`、`packages/restore/src/transformer/declaration/dead-bindings.ts`、`packages/restore/src/verified-reduction-candidates.ts`、`packages/restore/src/model/stats.ts`、`packages/restore/src/model/decision.ts`，以及对应 `packages/verification/src/restore/*` 测试。
 
 **目标**：共享“这是资源声明”的结构事实，但不把“结构事实”升级成“语义安全”结论；效果、绑定、求值次数和 adjudication 仍由各调用方负责。
 
@@ -85,7 +85,7 @@
 
 ### WP-4：scoreboard 纯语义拆分与性能比较（verification，P1）
 
-**范围**：`packages/verification/src/vv/scoreboard.ts`、`scoreboard.test.ts`、必要时 `vv/harness/static-analysis.ts` 和 scoreboard CLI。
+**范围**：`packages/verification/src/vv/scoreboard.ts`、`packages/verification/src/vv/scoreboard.test.ts`、必要时 `packages/verification/src/vv/harness/static-analysis.ts` 和 scoreboard CLI。
 
 **目标**：将 marker 收集、静态表键、深度测量、case transformation、summary 聚合拆成窄职责纯函数，同时保持公共 export 和结果 schema。
 
@@ -97,7 +97,7 @@
 
 ### WP-5：共享 contract fixture 与证据可观测性（verification / restore，P1/P2）
 
-**范围**：`packages/verification/src/restore/adjudication-fixtures.ts`、`packages/restore/src/model/decision.ts`、`packages/verification/src/vv/validate/adjudication.ts`、`vv/run.ts`、`vv/evidence.ts`。
+**范围**：`packages/verification/src/restore/adjudication-fixtures.ts`、`packages/restore/src/model/decision.ts`、`packages/verification/src/vv/validate/adjudication.ts`、`packages/verification/src/vv/run.ts`、`packages/verification/src/vv/evidence.ts`。
 
 **目标**：提供三种明确 fixture：accepted transform、local refusal but verified result、global revert/unverified result；统一检查 parseability、determinism、idempotence、behavior、拒绝源不变、audit hash 和 decision order。
 
