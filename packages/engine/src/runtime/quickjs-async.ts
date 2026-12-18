@@ -18,8 +18,20 @@ export interface QuickJSPromiseLease {
   readonly release: () => void;
 }
 
-/** 仅在记录首个异步错误时创建 Promise 租约的惰性工厂。 */
+/** 仅在记录未处理异步错误时创建 Promise 租约的惰性工厂。 */
 export type QuickJSPromiseLeaseFactory = () => QuickJSPromiseLease | null;
+
+/** 待处理异步错误描述及其可选的 Promise 租约。 */
+export interface QuickJSPendingAsyncError {
+  readonly description: ThrownDescription;
+  readonly promise: QuickJSPromiseLease | null;
+}
+
+/**
+ * 待处理异步错误队列上限（与 VM 异步错误上限一致）。
+ * 超限时保留队列中的首个可见错误并强制硬截断，不再持有新的 Promise 租约。
+ */
+export const MAX_PENDING_ASYNC_ERRORS = 100;
 
 /** QuickJS 运行时中异步结算相关的可变状态。 */
 export interface QuickJSAsyncState {
@@ -27,7 +39,7 @@ export interface QuickJSAsyncState {
   settleTruncated: boolean;
   asyncTruncated: boolean;
   asyncError: ThrownDescription | null;
-  asyncErrorPromise: QuickJSPromiseLease | null;
+  pendingErrors: QuickJSPendingAsyncError[];
 }
 
 function releasePromiseLease(lease: QuickJSPromiseLease | null) {
@@ -41,18 +53,24 @@ function releasePromiseLease(lease: QuickJSPromiseLease | null) {
   }
 }
 
-function releasePendingPromise(state: QuickJSAsyncState) {
-  const lease = state.asyncErrorPromise;
-  state.asyncErrorPromise = null;
-  releasePromiseLease(lease);
+function releasePendingErrors(state: QuickJSAsyncState) {
+  const pending = state.pendingErrors.splice(0);
+  for (const entry of pending) {
+    releasePromiseLease(entry.promise);
+  }
+}
+
+function syncVisibleAsyncError(state: QuickJSAsyncState) {
+  state.asyncError = state.pendingErrors[0]?.description ?? null;
 }
 
 /**
- * 记录一次 guest 异步错误；已有未处理错误或描述截断时升级为硬截断。
+ * 记录一次 guest 异步错误；多个待处理错误或描述截断升级为硬截断。
  *
- * `retainPromise` 仅在记录首个错误时调用；返回 `null` 表示身份不可用或
- * 无法持有 `dup()` 引用，此时错误保留但后续 `isHandled=true` 不会清除它
- * （失败关闭）。
+ * 每个待处理拒绝最多持有一个 `retainPromise` 租约；仅在队列未满且身份
+ * 尚未登记时调用。返回 `null` 表示身份不可用或无法持有 `dup()` 引用，
+ * 此时错误保留但后续 `isHandled=true` 不会清除它（失败关闭）。
+ * 队列按到达顺序保存：首个待处理错误保持可见，处理后可提升下一个待处理错误。
  */
 export function recordQuickJSAsyncError(
   state: QuickJSAsyncState,
@@ -67,18 +85,11 @@ export function recordQuickJSAsyncError(
     described ?? { name: "Error", message: "", code: null },
     limits.maxStringLength
   );
-  if (state.asyncError) {
+  if (state.pendingErrors.length >= MAX_PENDING_ASYNC_ERRORS) {
     state.settleTruncated = true;
     state.asyncTruncated = false;
     return;
   }
-  if (bounded.truncated || described?.truncated) {
-    state.settleTruncated = true;
-    state.asyncTruncated = false;
-  } else {
-    state.asyncTruncated = true;
-  }
-  state.asyncError = bounded.description;
   let lease: QuickJSPromiseLease | null = null;
   if (retainPromise) {
     try {
@@ -92,8 +103,28 @@ export function recordQuickJSAsyncError(
     releasePromiseLease(lease);
     lease = null;
   }
-  releasePendingPromise(state);
-  state.asyncErrorPromise = lease;
+  if (
+    lease &&
+    state.pendingErrors.some(
+      (entry) =>
+        entry.promise !== null && entry.promise.identity === lease.identity
+    )
+  ) {
+    releasePromiseLease(lease);
+    return;
+  }
+  const hadPending = state.pendingErrors.length > 0;
+  state.pendingErrors.push({
+    description: bounded.description,
+    promise: lease,
+  });
+  if (hadPending || bounded.truncated || described?.truncated) {
+    state.settleTruncated = true;
+    state.asyncTruncated = false;
+  } else {
+    state.asyncTruncated = true;
+  }
+  syncVisibleAsyncError(state);
 }
 
 /**
@@ -101,7 +132,8 @@ export function recordQuickJSAsyncError(
  * `isHandled=false`，随后挂接 handler 时再以 `isHandled=true` 回调。
  * 后一次回调说明该 rejection 已被 guest 处理，不应继续保留为截断标志。
  *
- * 只按 Promise 身份匹配；身份不可用或属于另一个 Promise 时保留原错误。
+ * 只按 Promise 身份匹配并移除对应待处理项；身份不可用或属于另一个
+ * Promise 时保留原错误。首个待处理错误被移除后提升下一个待处理错误。
  * 错误描述仅用于诊断，不参与归因。
  */
 export function clearHandledQuickJSAsyncError(
@@ -110,7 +142,6 @@ export function clearHandledQuickJSAsyncError(
 ) {
   if (
     state.disposed ||
-    !state.asyncError ||
     promiseIdentity === null ||
     !Number.isSafeInteger(promiseIdentity) ||
     promiseIdentity <= 0
@@ -118,14 +149,20 @@ export function clearHandledQuickJSAsyncError(
     return;
   }
 
-  const lease = state.asyncErrorPromise;
-  if (!lease || lease.identity !== promiseIdentity) {
+  const index = state.pendingErrors.findIndex(
+    (entry) =>
+      entry.promise !== null && entry.promise.identity === promiseIdentity
+  );
+  if (index < 0) {
     return;
   }
 
-  releasePendingPromise(state);
-  state.asyncError = null;
+  const [removed] = state.pendingErrors.splice(index, 1);
+  if (removed) {
+    releasePromiseLease(removed.promise);
+  }
   state.asyncTruncated = false;
+  syncVisibleAsyncError(state);
 }
 
 /** 取出并清空当前待报告的异步错误与截断标志。 */
@@ -136,7 +173,7 @@ export function takeQuickJSOutcomeAsyncState(state: QuickJSAsyncState) {
     settleTruncated: state.settleTruncated,
   };
 
-  releasePendingPromise(state);
+  releasePendingErrors(state);
   state.asyncError = null;
   state.asyncTruncated = false;
   state.settleTruncated = false;
@@ -144,17 +181,17 @@ export function takeQuickJSOutcomeAsyncState(state: QuickJSAsyncState) {
   return asyncState;
 }
 
-/** 取走当前异步错误并释放待处理 Promise 引用。 */
+/** 取走当前异步错误并释放全部待处理 Promise 引用。 */
 export function takeQuickJSAsyncError(state: QuickJSAsyncState) {
   const error = state.asyncError;
-  releasePendingPromise(state);
+  releasePendingErrors(state);
   state.asyncError = null;
   return error;
 }
 
-/** 清空异步错误状态并释放待处理 Promise 引用（重置 / 初始化失败 / 销毁）。 */
+/** 清空异步错误状态并释放全部待处理 Promise 引用（重置 / 初始化失败 / 销毁）。 */
 export function clearQuickJSAsyncState(state: QuickJSAsyncState) {
-  releasePendingPromise(state);
+  releasePendingErrors(state);
   state.asyncError = null;
   state.asyncTruncated = false;
   state.settleTruncated = false;

@@ -121,7 +121,7 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
     asyncTruncated: false,
     settling: false,
     asyncError: null,
-    asyncErrorPromise: null,
+    pendingErrors: [],
   };
   let ownedVm: QuickJS | null = null;
   let handles: QuickJSCapturedHandles | null = null;
