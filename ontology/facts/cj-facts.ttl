@@ -374,7 +374,7 @@ cj:analysisCpgCdgComponent a cj:AnalysisInfrastructure ;
     rdfs:comment "反向 CFG 复用 packages/core/src/shared/dominators.ts 的立即支配者固定点与 graph-traversal.ts 的可达 / 逆后序遍历；构造直接后支配者和 FOW 控制依赖边，属于结构层投影，不是路径可行性证明；工作/迭代预算未收敛时置 truncated=true 且 complete=false。"@zh ;
     cj:sourceFile "packages/analysis/src/cdg.ts" ;
     cj:dependsOn cj:graphTraversalComponent , cj:dominatorsComponent ;
-    cj:evidence "analysis/cdg.ts imports solveImmediateDominators plus reachableFrom / reversePostorderOf; failed domination returns no partial CDG and budget non-convergence sets truncated=true; packages/verification/src/analysis/cdg.test.ts covers budget exhaustion" ;
+    cj:evidence "packages/analysis/src/cdg.ts imports solveImmediateDominators plus reachableFrom / reversePostorderOf; failed domination returns no partial CDG and budget non-convergence sets truncated=true; packages/verification/src/analysis/cdg.test.ts covers budget exhaustion" ;
     cj:documentedIn cj:cpgDoc ;
     cj:isInfrastructure true .
 
@@ -390,7 +390,7 @@ cj:analysisCpgVerifyComponent a cj:AnalysisInfrastructure ;
     rdfs:comment "CPG 结构校验：id、端点、重复、作用域、绑定一致性、CONTAINS 环与 JSON 安全（祖先环被拒绝，非环共享引用允许，JSON 深度上限 MAX_JSON_DEPTH = 128）；环检测复用 dependencyCycles，只报告，不修复。"@zh ;
     cj:sourceFile "packages/analysis/src/cpg-verify.ts" ;
     cj:dependsOn cj:graphTraversalComponent ;
-    cj:evidence "analysis/cpg-verify.ts implements hasContainsCycle as !dependencyCycles(adjacency).next().done, bounds isJsonSafe depth, rejects malformed graph shapes and non-finite values and dedups edges by labels/role/resolution/bindingKey" ;
+    cj:evidence "packages/analysis/src/cpg-verify.ts implements hasContainsCycle as !dependencyCycles(adjacency).next().done, bounds isJsonSafe depth, rejects malformed graph shapes and non-finite values and dedups edges by labels/role/resolution/bindingKey" ;
     cj:documentedIn cj:cpgDoc ;
     cj:isInfrastructure true .
 
@@ -399,7 +399,7 @@ cj:insightCfaComponent a cj:AnalysisInfrastructure ;
     rdfs:comment "控制流分析：支配、自然循环、SCC、可归约性与沿已解析调用的函数可达性。CFG 与调用图 SCC 通过两次迭代 DFS（Kosaraju）求出并稳定排序。正向 CFG 用 packages/core/src/shared/dominators.ts 迭代求解。支配关系保存 O(V) idom 并用支配树区间做 O(1) 查询，默认 maxNodes=100000 不再平方级。"@zh ;
     cj:sourceFile "packages/analysis/src/cfa.ts" ;
     cj:dependsOn cj:graphTraversalComponent , cj:dominatorsComponent ;
-    cj:evidence "analysis/cfa.ts uses postorderFrom for Kosaraju SCC traversal, reversePostorderOf / reachableFrom for CFG domains and solveImmediateDominators for reverse-postorder dominance" ;
+    cj:evidence "packages/analysis/src/cfa.ts uses postorderFrom for Kosaraju SCC traversal, reversePostorderOf / reachableFrom for CFG domains and solveImmediateDominators for reverse-postorder dominance" ;
     cj:documentedIn cj:insightDoc ;
     cj:isInfrastructure true .
 
@@ -657,7 +657,7 @@ cj:vvSuiteModule a cj:VvSuiteModule ;
     cj:sourceFile "packages/verification/src/vv/index.ts" ;
     cj:modulePath "packages/verification/src/vv" ;
     cj:dependsOn cj:libraryModule , cj:cliModule ;
-    cj:evidence "packages/verification/src/vv/config.ts validates declared keys, rejects __proto__/constructor/prototype and non-object overrides, validates requireUpstream and non-blank waivers; evidence paths reject traversal and unknown stages; execute.ts isolates context realm; detect/corpus/verify/test/accept/confirm lanes fail closed on malformed evidence and use executed test counts; standalone CLI binds current environment and rejects empty/all --skip; transform cache keys include source SHA-256; worktree hashing rejects escaping paths and hashes symlink targets; wave6 hardening covered by wave6-validation.test.ts and vv/hardening.test.ts; vv/cli.ts selects stages through STAGE_ORDER; vv/report.ts renders the same six-stage contract and marks missing artifacts; evidence canonicalization/hashing preserves own __proto__ keys and follows JSON toJSON / boxed-primitive semantics including controlled cycle TypeError, proxy array lengths with JSON integer coercion, internal-brand util checks (spoofed tags handled as plain objects) and invalid Date description without throwing; corpus/check/confirm ordering uses UTF-16 code units; baseline lookup and check aggregation are own-property/Map safe; check/api-compat fails closed on invalid baselines and compares own properties; refuse-path output comparison requires string code and no throw; runtime-monitor independently clones and deep-freezes options per case; reconstruction oracle compares same Error name/code/normalized message" ;
+    cj:evidence "packages/verification/src/vv/config.ts validates declared keys, rejects __proto__/constructor/prototype and non-object overrides, validates requireUpstream and non-blank waivers; evidence paths reject traversal and unknown stages; execute.ts isolates context realm; detect/corpus/verify/test/accept/confirm lanes fail closed on malformed evidence, stale envelope timestamps, manifest case-binding mismatches and missing executed test counts; standalone CLI binds current environment and rejects empty/all --skip; transform cache keys include source SHA-256; worktree hashing rejects escaping paths and hashes symlink targets; wave6 hardening covered by packages/verification/src/wave6-validation.test.ts and packages/verification/src/vv/hardening.test.ts; packages/verification/src/vv/cli.ts selects stages through STAGE_ORDER; packages/verification/src/vv/report.ts renders the same six-stage contract and marks missing artifacts; evidence canonicalization/hashing preserves own __proto__ keys and follows JSON toJSON / boxed-primitive semantics including controlled cycle TypeError, proxy array lengths with JSON integer coercion, internal-brand util checks (spoofed tags handled as plain objects) and invalid Date description without throwing; corpus/check/confirm ordering uses UTF-16 code units; baseline lookup and check aggregation are own-property/Map safe; check/api-compat fails closed on invalid baselines and compares own properties; refuse-path output comparison requires string code and no throw; runtime-monitor independently clones and deep-freezes options per case; reconstruction oracle compares same Error name/code/normalized message; packages/verification/src/vv/scoreboard.ts binds table markers by lexical binding, preserves occupied array positions and literal object keys, rejects duplicate or ambiguous literal keys, TDZ reads, dynamic scope and escaped or mutated tables, counts every bound member reference in stringTableLookups, and increments resolvedTableLookups only when a static key exists in a stable initializer; packages/verification/src/vv/scoreboard.test.ts covers missing, dynamic, sparse, out-of-range, mutation, escape and duplicate-key lookups" ;
     cj:documentedIn cj:verificationValidationDoc .
 
 # ---------------------------------------------------------------------------
@@ -757,9 +757,9 @@ cj:globalsPrototypeBuiltinsComponent a cj:Component ;
 
 cj:fileSafetyComponent a cj:Component ;
     rdfs:label "core/utils/fs.ts"@en ;
-    rdfs:comment "文件读写安全原语：canonicalPath 从最近存在祖先 realpath 后重接缺失段并保留原始绝对路径语义（symlink/.. 由原生 realpath 解析、NFC 折叠）；路径冲突检测同时比较 realpath、stat dev:ino 与大小写不敏感文件系统上的折叠路径（探测不确定时失败关闭）；writeTextFile 使用随机后缀（basename 截断至 32 字符）wx 独占临时文件、fsync、fchmod 保留既有 mode，仅在独占创建成功后清理临时文件。"@zh ;
+    rdfs:comment "文件读写安全原语：canonicalPath 从最近存在祖先 realpath 后重接缺失段并保留原始绝对路径语义（symlink/.. 由原生 realpath 解析、NFC 折叠）；路径冲突检测同时比较 realpath、stat dev:ino 与大小写不敏感文件系统上的折叠路径（探测不确定时失败关闭）；writeTextFile 使用随机后缀（basename 截断至 32 字符）wx 独占临时文件、fsync、fchmod 保留既有 mode，仅在独占创建成功后清理临时文件；readTextFile 使用 fatal UTF-8 且 ignoreBOM 保留源文件首个 BOM，使 CLI source hash 与输入字节一致。"@zh ;
     cj:sourceFile "packages/core/src/utils/fs.ts" ;
-    cj:evidence "packages/verification/src/core-fs.test.ts and wave6-core-shared.test.ts cover atomic write/cleanup, exclusive-creation-only cleanup, NAME_MAX-capped temp names, native realpath symlink/.. resolution, fchmod mode restoration, symlink/hardlink/case-insensitive collision refusal and fail-closed case probe" .
+    cj:evidence "packages/verification/src/core-fs.test.ts and wave6-core-shared.test.ts cover atomic write/cleanup, exclusive-creation-only cleanup, NAME_MAX-capped temp names, native realpath symlink/.. resolution, fchmod mode restoration, symlink/hardlink/case-insensitive collision refusal and fail-closed case probe; core-fs.test.ts, cli.test.ts and analysis/cli.test.ts cover BOM preservation, byte-bound source hashes and dynamic evidence matching" .
 
 cj:globalsDynamicCodeComponent a cj:Component ;
     rdfs:label "core/utils/globals-dynamic-code.ts"@en ;
@@ -962,7 +962,7 @@ cj:shimComponent a cj:RuntimeComponent ;
     rdfs:label "engine/shim"@en ;
     rdfs:comment "CLEANUP_SOURCE 与 browserScriptUrl 由两个运行时共用；browserScriptUrl 仅接受可解析的 http(s) href，畸形 config / location / href 或恶意 / 抛错读取回退到 https://example.com/。以源码注入 guest 的可配置浏览器身份面、DOM、storage、timers、crypto、Intl、现代平台 API 与去特征层；宿主侧 installer / helper 使用命名配置与 helper-bag 类型，类型在注入前擦除，不改变 guest 源码证据边界。"@zh ;
     cj:sourceFile "packages/engine/src/shim/environment.ts" ;
-    cj:evidence "engine report digest 64ce677dec2abd71224cf9174b2ba8f2aed3d86c58f3e4700876c9eefd2ff9c8: quickjs 64/64, vm 64/64, determinism/differential/environment pass; wave6-engine-shim.test.ts covers config unsafe-key dropping/location derivation, descriptor-safe stack/serializer brand checks, Date/Intl/events/network/platform/WebAPI/Storage fixes and config-aware probes" ;
+    cj:evidence "packages/verification/src/wave6-engine-shim.test.ts covers config unsafe-key dropping/location derivation, descriptor-safe stack/serializer brand checks, Date/Intl/events/network/platform/WebAPI/Storage fixes and config-aware probes" ;
     cj:evidence "CLEANUP_SOURCE and browserScriptUrl are defined in packages/engine/src/shim/environment.ts and imported by both runtime/quickjs.ts and runtime/vm.ts" ;
     cj:evidence "packages/engine/src/shim/environment.ts returns browserScriptUrl only for non-array object config and location values with a parseable http(s) string href; malformed config/location/href and hostile or throwing reads fall back to https://example.com/" ;
     cj:evidence "packages/verification/src/engine/runtime-boundary-guards.test.ts accepts a resolved profile URL and refuses null config, array location, non-string href, unparseable URL, non-http URL and throwing Proxy location reads" ;
@@ -1027,7 +1027,7 @@ cj:verifyComponent a cj:RuntimeComponent ;
     rdfs:label "engine/verify"@en ;
     rdfs:comment "64 条 strict TypeScript 对抗性探针 + 可哈希证据；统一 Probe / ProbeContext / ProbeValue 契约由 runner 消费，被 Vitest 与 V&V 使用；probe digest 纳入 valuesHash，location / stack / timezone 探针从 config 派生期望并校验 href 同步与小数时区。"@zh ;
     cj:sourceFile "packages/engine/src/verify/index.ts" ;
-    cj:evidence "engine report digest 64ce677dec2abd71224cf9174b2ba8f2aed3d86c58f3e4700876c9eefd2ff9c8: quickjs/vm shared digest 58bfea4bf9480dff4f21659c9b77376c741f39d503d3b2e536de7aa534b4c892" .
+    cj:evidence "packages/verification/src/engine/probes.test.ts verifies deterministic probe digests for identical sandboxes and shared quickjs/vm probe results; packages/verification/src/wave6-engine-shim.test.ts verifies probe digest sensitivity to values" .
 
 cj:closedRuntimeComponent a cj:EngineRuntimeComponent ;
     rdfs:label "engine/closed.ts"@en ;
@@ -1257,11 +1257,12 @@ cj:constantTestNoHoistingGuard a cj:Guard ;
 
 cj:unreferencedBindingPureInitGuard a cj:Guard ;
     rdfs:label "unreferenced-binding-pure-init"@en ;
-    rdfs:comment "零引用、零写入 / 重复声明、初始化器纯、仅函数作用域。"@zh ;
+    rdfs:comment "零引用、零写入 / 重复声明、初始化器纯、仅函数作用域；using / await using 资源声明因离开作用域时的隐式 dispose 保守拒绝，并保留对应拒绝裁决。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/declaration/dead-bindings.ts" ;
     cj:guardCode "unreferenced-binding-pure-init" ;
     cj:documentedIn cj:bundleRebuildDoc ;
-    cj:verifiedBy cj:formalLane , cj:rebuildLane .
+    cj:verifiedBy cj:formalLane , cj:rebuildLane ;
+    cj:evidence "packages/verification/src/restore/adjudication-dead-bindings.test.ts covers ordinary const acceptance and using / await using refusal with resource-declaration audit entries; packages/verification/src/restore/reduction.test.ts confirms resource declarations and functions nested in resource initializers produce no covering reduction candidate" .
 
 cj:unusedCatchBindingGuard a cj:Guard ;
     rdfs:label "unused-catch-binding"@en ;
@@ -1387,7 +1388,7 @@ cj:deadBindingsPass a cj:StructuralTransformPass ;
     cj:sourceFile "packages/restore/src/transformer/declaration/dead-bindings.ts" ;
     cj:hasGuard cj:unreferencedBindingPureInitGuard ;
     cj:hasEffectCategory cj:effectBind ;
-    cj:refusesOn "program-scope, annex-b-function, class-declaration, destructuring-declaration, for-head-binding, effectful-initializer, directive-promotion, direct-eval, with-statement" ;
+    cj:refusesOn "program-scope, annex-b-function, class-declaration, destructuring-declaration, resource-declaration, for-head-binding, effectful-initializer, directive-promotion, direct-eval, with-statement" ;
     cj:documentedIn cj:bundleRebuildDoc .
 
 cj:es6SyntaxPass a cj:TransformPass ;
@@ -1613,11 +1614,12 @@ cj:dropUnusedCatchBindingPass a cj:TransformPass ;
 
 cj:sequenceHoistGuard a cj:Guard ;
     rdfs:label "sequence-hoist-safety"@en ;
-    rdfs:comment "两元素逗号表达式前导元素提升：目标语句在语句列表内、位于函数内部（脚本完成值可被宿主观察）、前导元素属于 lint 安全语句表达式白名单（调用 / 赋值 / update / new / await / yield / delete）、不在无条件终止语句之后、不是 directive 位置的字符串；for 只处理初始化器，不处理每次迭代执行的 update；程序存在直接 eval / with 时整体跳过。"@zh ;
+    rdfs:comment "两元素逗号表达式前导元素提升：目标语句在语句列表内、位于函数内部（脚本完成值可被宿主观察）、前导元素属于 lint 安全语句表达式白名单（调用 / 赋值 / update / new / await / yield / delete）、不在无条件终止语句之后、不把匿名函数 / 箭头 / 类（含 TypeScript / Flow 类型断言包裹）直接变成标识符初始化器（避免 name inference）、不是 directive 位置的字符串；for 只处理初始化器，不处理每次迭代执行的 update；程序存在直接 eval / with 时整体跳过。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/statement/split-sequences.ts" ;
     cj:guardCode "sequence-hoist-safety" ;
     cj:documentedIn cj:readmeDoc ;
-    cj:verifiedBy cj:testUnitLane .
+    cj:verifiedBy cj:testUnitLane ;
+    cj:evidence "packages/verification/src/restore/sequence-split.test.ts covers scalar and named-definition acceptance plus anonymous function / arrow / class name-inference refusal, including TypeScript / Flow assertion wrappers, across deobfuscate and rebuild" .
 
 cj:splitSequencesPass a cj:TransformPass ;
     rdfs:label "splitSequences"@en ;
