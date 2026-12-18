@@ -156,7 +156,7 @@ console.log(sourceHash(readFileSync('target.js', 'utf8')));
 
 ### 5.4 写入完成协议
 
-注入的 `CliOutput` 可以在 `write` 之外声明可选的 `completion` 字段，明确指定自定义 writer 的完成协议：
+注入的 `CliOutput` 可以在 `write` 之外声明可选的 `completion` 字段，明确指定自定义 writer 的完成协议（实现位于 `packages/cj/src/cli/write-completion.ts`）：
 
 | `completion` | 完成语义 |
 | --- | --- |
