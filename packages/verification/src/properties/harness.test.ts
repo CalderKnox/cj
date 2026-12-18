@@ -392,15 +392,12 @@ describe("property harness infrastructure", () => {
       predicate() {},
     };
 
-    withEnv(
-      { CJ_PROPERTY_EXTENDED: "1", CJ_PROPERTY_RUNS: undefined },
-      () => {
-        const options = resolvePropertyOptions(spec);
+    withEnv({ CJ_PROPERTY_EXTENDED: "1", CJ_PROPERTY_RUNS: undefined }, () => {
+      const options = resolvePropertyOptions(spec);
 
-        expect(options.extended).toBe(true);
-        expect(options.numRuns).toBe(1000);
-      }
-    );
+      expect(options.extended).toBe(true);
+      expect(options.numRuns).toBe(1000);
+    });
 
     withEnv({ CJ_PROPERTY_EXTENDED: "0", CJ_PROPERTY_RUNS: "7" }, () => {
       const options = resolvePropertyOptions(spec);
@@ -416,9 +413,14 @@ describe("property harness infrastructure", () => {
     });
 
     for (const bad of ["0", "abc", "1.5", "-2"]) {
-      withEnv({ CJ_PROPERTY_EXTENDED: undefined, CJ_PROPERTY_RUNS: bad }, () => {
-        expect(() => resolvePropertyOptions(spec)).toThrow(/CJ_PROPERTY_RUNS/u);
-      });
+      withEnv(
+        { CJ_PROPERTY_EXTENDED: undefined, CJ_PROPERTY_RUNS: bad },
+        () => {
+          expect(() => resolvePropertyOptions(spec)).toThrow(
+            /CJ_PROPERTY_RUNS/u
+          );
+        }
+      );
     }
   });
 

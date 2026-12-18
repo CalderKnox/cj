@@ -14,6 +14,14 @@ const DEFAULT_IGNORE_DIRS = new Set([
   "build",
 ]);
 
+/** Agent worktrees live under `.claude/` or `.orca/`; skip them when scanning those roots. */
+function isAgentWorktreeDir(current: string, name: string) {
+  return (
+    name === "worktrees" &&
+    (path.basename(current) === ".claude" || path.basename(current) === ".orca")
+  );
+}
+
 interface ListFilesOptions {
   extensions?: string[];
   ignoreDirs?: Set<string>;
@@ -68,7 +76,10 @@ export function listFiles(
       }
 
       if (entry.isDirectory()) {
-        if (ignoreDirs.has(entry.name)) {
+        if (
+          ignoreDirs.has(entry.name) ||
+          isAgentWorktreeDir(current, entry.name)
+        ) {
           continue;
         }
 
