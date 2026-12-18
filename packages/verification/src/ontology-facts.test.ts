@@ -48,6 +48,8 @@ const EVIDENCE_FILE_SUFFIXES = [
 ] as const;
 const REPOSITORY_SKIP_DIRS = new Set([
   ".git",
+  ".claude",
+  ".orca",
   "node_modules",
   "dist",
   "build",
