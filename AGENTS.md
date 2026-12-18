@@ -1,10 +1,28 @@
 # Repository contribution rules
 
-**结论：每项架构、分析、API、引擎或 V&V 变更都必须同时满足三件事：落在正确的所有权边界，更新可追溯的本体事实，并由对应的接受 / 拒绝证据验证。**
+**结论：每项架构、分析、API、引擎或 V&V 变更都必须同时满足三件事——落在正确的所有权边界，更新可追溯的本体事实，并由对应的接受 / 拒绝证据验证。三者缺一，变更不算完成。**
 
-按以下顺序审查：先用[架构与工程实践](README.md#架构与工程实践)定位责任边界，再根据变更类型选择测试与 V&V 门禁，最后检查文档、事实和源码证据是否保持一致。
+## 金字塔：一个结论，三根支柱
 
-- Review architecture, pass, analysis, API, engine and V&V changes against the [ontology](ontology/README.md).
-- Update affected [facts](ontology/facts/cj-facts.ttl) with source evidence in the same change.
-- Exercise both acceptance and refusal for a new guard.
-- Review runtime changes against the [proof boundaries](docs/engine-verification.md).
+```text
+交付目标：任何变更都可审查、可回滚，且证据与实现同源
+│
+├── 1. 所有权边界    代码落在唯一负责的包与层，不跨层复制能力
+├── 2. 可追溯事实    语义约束登记在 ontology，并绑定源码 / 测试证据
+└── 3. 接受 / 拒绝   新守卫同时给出通过样例与拒绝样例，接入 V&V 门禁
+```
+
+## 审查顺序
+
+1. **定位责任边界**：先用[架构与工程实践](README.md#架构与工程实践)确认变更属于哪个包、哪一层，以及是否会改变公共契约。
+2. **核对事实**：对照 [ontology](ontology/README.md) 审查架构、pass、分析、API、引擎与 V&V 变更；受影响的事实必须与源码证据在同一个变更内更新。
+3. **补齐正反证据**：新守卫必须同时覆盖接受与拒绝；运行时变更对照[证明边界](docs/engine-verification.md)确认可观察范围与残余限制。
+4. **运行门禁**：按变更类型选择测试与 `pnpm vv` 阶段，并同步受影响的文档、[本体事实](ontology/facts/cj-facts.ttl)与测试清单。
+
+## 不可省略的清单
+
+- [ ] 变更位于正确的所有权边界，没有把验证逻辑放进发布产物。
+- [ ] 受影响的 [ontology/facts/cj-facts.ttl](ontology/facts/cj-facts.ttl) 已更新，并带有源码证据。
+- [ ] 新 guard 同时有接受样例和拒绝样例；失败路径 fail-closed。
+- [ ] 运行时 / 引擎变更已对照[运行时证明义务](docs/engine-verification.md)。
+- [ ] 文档、事实、测试与基线变更保持一致；基线变化写明理由。
