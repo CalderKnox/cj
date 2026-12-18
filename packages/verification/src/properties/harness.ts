@@ -6,12 +6,14 @@ import path from "node:path";
 import fc from "fast-check";
 
 import {
+  PropertyAbortedError,
   PropertyBudgetExceededError,
   PropertyFailureError,
   safeStringify,
 } from "./errors.js";
 
 export {
+  PropertyAbortedError,
   PropertyBudgetExceededError,
   PropertyFailureError,
   safeStringify,
@@ -25,8 +27,8 @@ export const EXTENDED_SAMPLES = 1_000;
 export const DEFAULT_SAMPLE_TIMEOUT_MS = 2_000;
 /** 单条性质的默认总预算。 */
 export const DEFAULT_TOTAL_BUDGET_MS = 60_000;
-/** 每个样本允许的跳过次数；超过即显式失败。 */
-export const DEFAULT_MAX_SKIPS_PER_RUN = 1;
+/** 每个样本允许的跳过次数；默认 0，任何跳过均显式失败，除非调用方显式放宽。 */
+export const DEFAULT_MAX_SKIPS_PER_RUN = 0;
 
 /** 性质运行的固定配置与可覆盖项。 */
 export interface PropertyRunOptions {
@@ -35,6 +37,7 @@ export interface PropertyRunOptions {
   readonly totalBudgetMs?: number;
   readonly maxSkipsPerRun?: number;
   readonly artifactDirectory?: string | null;
+  readonly signal?: AbortSignal;
 }
 
 /** 解析后的性质运行选项。 */
@@ -48,15 +51,24 @@ export interface ResolvedPropertyOptions {
   readonly artifactDirectory: string | null;
 }
 
+/** 传给性质谓词的解析后上下文（包含名称与资源预算）。 */
+export interface PropertyExecutionContext extends ResolvedPropertyOptions {
+  readonly name: string;
+}
+
 /** 一条可缩减、可重放的性质。 */
 export interface PropertySpec<T> {
   readonly name: string;
   readonly seed: number;
   readonly arbitrary: fc.Arbitrary<T>;
-  readonly predicate: (input: T) => void | Promise<void>;
+  readonly predicate: (
+    input: T,
+    context: PropertyExecutionContext
+  ) => void | Promise<void>;
   readonly sampleTimeoutMs?: number;
   readonly totalBudgetMs?: number;
   readonly artifactDirectory?: string | null;
+  readonly signal?: AbortSignal;
 }
 
 /** 性质失败类别；超预算与跳过不会静默通过。 */
@@ -72,11 +84,14 @@ export interface PropertyFailureReport<T> {
   readonly kind: PropertyFailureKind;
   readonly seed: number;
   readonly shrinkPath: string | null;
+  readonly hasCounterexample: boolean;
   readonly counterexample: T | null;
+  readonly counterexampleText: string | null;
   readonly options: ResolvedPropertyOptions;
   readonly difference: string;
   readonly numRuns: number;
   readonly numShrinks: number;
+  readonly numSkips: number;
   readonly artifactPath?: string;
 }
 
@@ -87,7 +102,9 @@ export interface PropertyRunResult<T> {
   readonly seed: number;
   readonly numRuns: number;
   readonly numShrinks: number;
+  readonly numSkips: number;
   readonly shrinkPath: string | null;
+  readonly hasCounterexample: boolean;
   readonly counterexample: T | null;
   readonly difference: string | null;
   readonly kind: "passed" | PropertyFailureKind;
@@ -100,9 +117,11 @@ export interface PropertyReplayResult<T> {
   readonly seed: number;
   readonly shrinkPath: string;
   readonly failed: boolean;
+  readonly hasCounterexample: boolean;
   readonly counterexample: T | null;
   readonly difference: string | null;
   readonly kind: "passed" | PropertyFailureKind;
+  readonly numSkips: number;
   readonly options: ResolvedPropertyOptions;
 }
 
@@ -252,32 +271,88 @@ function runWithSampleBudget<T>(
   label: string,
   input: unknown,
   timeoutMs: number,
-  task: () => T | Promise<T>
+  task: () => T | Promise<T>,
+  signal?: AbortSignal
 ) {
+  if (signal?.aborted) {
+    return Promise.reject(new PropertyAbortedError(label, input));
+  }
+
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let abortListener: (() => void) | undefined;
   // oxlint-disable-next-line promise/avoid-new -- the sample budget bridges a timer into a rejection
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       reject(new PropertyBudgetExceededError(label, timeoutMs, input));
     }, timeoutMs);
   });
+  const abort = signal
+    ? // oxlint-disable-next-line promise/avoid-new -- external cancellation bridges AbortSignal into the sample race
+      new Promise<never>((_resolve, reject) => {
+        abortListener = () => {
+          reject(new PropertyAbortedError(label, input));
+        };
+        signal.addEventListener("abort", abortListener, { once: true });
+      })
+    : null;
+  const raced = abort
+    ? Promise.race([Promise.resolve().then(task), timeout, abort])
+    : Promise.race([Promise.resolve().then(task), timeout]);
 
-  return Promise.race([Promise.resolve().then(task), timeout]).finally(() => {
+  return raced.finally(() => {
     if (timer !== undefined) {
       clearTimeout(timer);
+    }
+
+    if (signal && abortListener) {
+      signal.removeEventListener("abort", abortListener);
     }
   });
 }
 
-function buildAsyncProperty<T>(
+function propertyContext<T>(
   spec: PropertySpec<T>,
   options: ResolvedPropertyOptions
 ) {
+  return { ...options, name: spec.name };
+}
+
+function buildAsyncProperty<T>(
+  spec: PropertySpec<T>,
+  options: ResolvedPropertyOptions,
+  signal?: AbortSignal
+) {
+  const context = propertyContext(spec, options);
+
   return fc.asyncProperty(spec.arbitrary, async (input: T) => {
-    await runWithSampleBudget(spec.name, input, options.sampleTimeoutMs, () =>
-      spec.predicate(input)
+    await runWithSampleBudget(
+      spec.name,
+      input,
+      options.sampleTimeoutMs,
+      () => spec.predicate(input, context),
+      signal
     );
   });
+}
+
+function abortedResult<T>(
+  spec: PropertySpec<T>,
+  options: ResolvedPropertyOptions
+) {
+  return {
+    passed: false,
+    property: spec.name,
+    seed: options.seed,
+    numRuns: 0,
+    numShrinks: 0,
+    numSkips: 0,
+    shrinkPath: null,
+    hasCounterexample: false,
+    counterexample: null,
+    difference: "property aborted before start",
+    kind: "interrupted" as const,
+    options,
+  };
 }
 
 function resultFromDetails<T>(
@@ -285,16 +360,23 @@ function resultFromDetails<T>(
   options: ResolvedPropertyOptions,
   details: fc.RunDetails<[T]>
 ) {
-  const counterexample = details.counterexample?.[0] ?? null;
+  const tuple = details.counterexample;
+  const hasCounterexample = Array.isArray(tuple);
+  const counterexample = hasCounterexample ? tuple[0] : null;
+  const skipBudget = options.maxSkipsPerRun * options.numRuns;
+  const tooManySkips = details.numSkips > skipBudget;
+  const failed = details.failed || tooManySkips;
 
-  if (!details.failed) {
+  if (!failed) {
     return {
       passed: true,
       property: spec.name,
       seed: details.seed,
       numRuns: details.numRuns,
       numShrinks: details.numShrinks,
+      numSkips: details.numSkips,
       shrinkPath: details.counterexamplePath,
+      hasCounterexample,
       counterexample,
       difference: null,
       kind: "passed" as const,
@@ -304,7 +386,9 @@ function resultFromDetails<T>(
 
   let kind: PropertyFailureKind;
 
-  if (counterexample !== null) {
+  if (details.errorInstance instanceof PropertyAbortedError) {
+    kind = "interrupted";
+  } else if (hasCounterexample) {
     kind =
       details.errorInstance instanceof PropertyBudgetExceededError
         ? "budget-exhausted"
@@ -321,7 +405,7 @@ function resultFromDetails<T>(
     difference = describeError(details.errorInstance);
   } else if (kind === "interrupted") {
     difference = `property interrupted after total budget ${String(options.totalBudgetMs)}ms`;
-  } else if (kind === "too-many-skips") {
+  } else if (kind === "too-many-skips" || tooManySkips) {
     difference = `property exhausted skip budget after ${String(details.numSkips)} skips`;
   } else {
     difference = "property failed without an error instance";
@@ -333,7 +417,9 @@ function resultFromDetails<T>(
     seed: details.seed,
     numRuns: details.numRuns,
     numShrinks: details.numShrinks,
+    numSkips: details.numSkips,
     shrinkPath: details.counterexamplePath,
+    hasCounterexample,
     counterexample,
     difference,
     kind,
@@ -353,11 +439,16 @@ function failureReportFromResult<T>(result: PropertyRunResult<T>) {
     kind: result.kind,
     seed: result.seed,
     shrinkPath: result.shrinkPath,
+    hasCounterexample: result.hasCounterexample,
     counterexample: result.counterexample,
+    counterexampleText: result.hasCounterexample
+      ? safeStringify(result.counterexample)
+      : null,
     options: result.options,
     difference: result.difference ?? "property failed",
     numRuns: result.numRuns,
     numShrinks: result.numShrinks,
+    numSkips: result.numSkips,
   };
 }
 
@@ -380,13 +471,22 @@ export async function checkProperty<T>(
   overrides: PropertyRunOptions = {}
 ) {
   const options = resolvePropertyOptions(spec, overrides);
-  const property = buildAsyncProperty(spec, options);
-  const details = await fc.check(property, {
+  const signal = overrides.signal ?? spec.signal;
+
+  if (signal?.aborted) {
+    return abortedResult(spec, options);
+  }
+
+  const property = buildAsyncProperty(spec, options, signal);
+  const details = await fc.check<[T]>(property, {
     seed: options.seed,
     numRuns: options.numRuns,
     maxSkipsPerRun: options.maxSkipsPerRun,
-    interruptAfterTimeLimit: options.totalBudgetMs,
-    markInterruptAsFailure: true,
+    plugins: [
+      fc.interruptAfterTimeLimit(options.totalBudgetMs, {
+        failOnInterrupt: true,
+      }),
+    ],
   });
 
   return resultFromDetails(spec, options, details);
@@ -442,15 +542,19 @@ export async function replayProperty<T>(
     { ...spec, seed: recorded.seed },
     overrides
   );
-  const property = buildAsyncProperty(spec, options);
-  const details = await fc.check(property, {
+  const signal = overrides.signal ?? spec.signal;
+  const property = buildAsyncProperty(spec, options, signal);
+  const details = await fc.check<[T]>(property, {
     seed: options.seed,
     path: recorded.shrinkPath,
     endOnFailure: true,
     numRuns: 1,
     maxSkipsPerRun: options.maxSkipsPerRun,
-    interruptAfterTimeLimit: options.totalBudgetMs,
-    markInterruptAsFailure: true,
+    plugins: [
+      fc.interruptAfterTimeLimit(options.totalBudgetMs, {
+        failOnInterrupt: true,
+      }),
+    ],
   });
   const result = resultFromDetails(spec, options, details);
 
@@ -459,9 +563,11 @@ export async function replayProperty<T>(
     seed: options.seed,
     shrinkPath: recorded.shrinkPath,
     failed: !result.passed,
+    hasCounterexample: result.hasCounterexample,
     counterexample: result.counterexample,
     difference: result.difference,
     kind: result.kind,
+    numSkips: result.numSkips,
     options,
   };
 }
@@ -473,21 +579,33 @@ export async function runMinimalCounterexample<T>(
   overrides: PropertyRunOptions = {}
 ) {
   const options = resolvePropertyOptions(spec, overrides);
+  const context = propertyContext(spec, options);
+  const signal = overrides.signal ?? spec.signal;
 
   try {
-    await runWithSampleBudget(spec.name, input, options.sampleTimeoutMs, () =>
-      spec.predicate(input)
+    await runWithSampleBudget(
+      spec.name,
+      input,
+      options.sampleTimeoutMs,
+      () => spec.predicate(input, context),
+      signal
     );
 
     return { passed: true, difference: null, kind: "passed" as const };
   } catch (error) {
+    let kind: "counterexample" | "budget-exhausted" | "interrupted" =
+      "counterexample";
+
+    if (error instanceof PropertyBudgetExceededError) {
+      kind = "budget-exhausted";
+    } else if (error instanceof PropertyAbortedError) {
+      kind = "interrupted";
+    }
+
     return {
       passed: false,
       difference: describeError(error),
-      kind:
-        error instanceof PropertyBudgetExceededError
-          ? ("budget-exhausted" as const)
-          : ("counterexample" as const),
+      kind,
     };
   }
 }

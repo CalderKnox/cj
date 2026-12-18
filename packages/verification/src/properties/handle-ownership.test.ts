@@ -31,14 +31,17 @@ async function checkOwnershipCase(input: HandleOwnershipCase) {
     runtime: input.ownerBackend,
     limits: LIMITS,
   });
-  const other = await createSandbox({
-    runtime: input.otherBackend,
-    limits: LIMITS,
-  });
   const ownerState = { disposed: false };
   const otherState = { disposed: false };
+  let other: Sandbox | null = null;
 
   try {
+    const otherSandbox = await createSandbox({
+      runtime: input.otherBackend,
+      limits: LIMITS,
+    });
+
+    other = otherSandbox;
     owner.evaluate(
       "globalThis.__cj_invocations = 0; globalThis.__cj_probe = function () { globalThis.__cj_invocations += 1; return 7; }; 0"
     );
@@ -68,7 +71,7 @@ async function checkOwnershipCase(input: HandleOwnershipCase) {
       target: "owner" | "other",
       expectedSuccess: boolean
     ) => {
-      const sandbox = target === "owner" ? owner : other;
+      const sandbox = target === "owner" ? owner : otherSandbox;
       const targetBackend =
         target === "owner" ? input.ownerBackend : input.otherBackend;
       const targetDisposed =
@@ -132,7 +135,7 @@ async function checkOwnershipCase(input: HandleOwnershipCase) {
         break;
       }
       case "other-only": {
-        await disposeOnce(otherState, other);
+        await disposeOnce(otherState, otherSandbox);
         break;
       }
       case "owner-only": {
@@ -141,11 +144,11 @@ async function checkOwnershipCase(input: HandleOwnershipCase) {
       }
       case "owner-then-other": {
         await disposeOnce(ownerState, owner);
-        await disposeOnce(otherState, other);
+        await disposeOnce(otherState, otherSandbox);
         break;
       }
       case "other-then-owner": {
-        await disposeOnce(otherState, other);
+        await disposeOnce(otherState, otherSandbox);
         await disposeOnce(ownerState, owner);
         break;
       }
@@ -167,7 +170,10 @@ async function checkOwnershipCase(input: HandleOwnershipCase) {
     }
   } finally {
     await disposeOnce(ownerState, owner);
-    await disposeOnce(otherState, other);
+
+    if (other !== null) {
+      await disposeOnce(otherState, other);
+    }
   }
 }
 

@@ -1,13 +1,19 @@
-/* oxlint-disable max-classes-per-file, anti-slop/no-unknown-parameters, jsdoc-js/require-jsdoc -- property runner exposes two failure types and serializes arbitrary generated counterexamples verbatim */
+/* oxlint-disable max-classes-per-file, anti-slop/no-unknown-parameters, jsdoc-js/require-jsdoc -- property runner exposes structured failure types and serializes arbitrary generated counterexamples verbatim */
 
 import type { PropertyFailureReport } from "./harness.js";
 
 /** 将任意值稳定序列化为报告文本；无法序列化时返回可读回退。 */
 export function safeStringify(value: unknown) {
   try {
-    return JSON.stringify(value, (_key, nested: unknown) =>
+    const serialized = JSON.stringify(value, (_key, nested: unknown) =>
       typeof nested === "bigint" ? `${nested.toString()}n` : nested
     );
+
+    if (serialized === undefined) {
+      return String(value);
+    }
+
+    return serialized;
   } catch (error) {
     void error;
 
@@ -31,6 +37,19 @@ export class PropertyBudgetExceededError extends Error {
     );
     this.name = "PropertyBudgetExceededError";
     this.timeoutMs = timeoutMs;
+    this.label = label;
+    this.input = input;
+  }
+}
+
+/** 性质被外部 AbortSignal 中止时抛出；由性质运行器显式报告为 interrupted。 */
+export class PropertyAbortedError extends Error {
+  readonly label: string;
+  readonly input: unknown;
+
+  constructor(label: string, input: unknown) {
+    super(`property ${label} aborted: ${safeStringify(input)}`);
+    this.name = "PropertyAbortedError";
     this.label = label;
     this.input = input;
   }

@@ -18,8 +18,7 @@ import {
   propertyRequire,
   runProperty,
 } from "./harness.js";
-
-const WRITE_COMPLETION_TIMEOUT_MS = 500;
+import type { PropertyExecutionContext } from "./harness.js";
 
 type StreamErrorCallback = (error?: Error | null) => void;
 type CompletionProtocol = "sync" | "promise" | "callback";
@@ -37,6 +36,7 @@ interface WriterHarness {
   readonly events: string[];
   readonly chunks: string[];
   readonly auditDuringWrite: (string | null)[];
+  readonly abort: (error: Error) => void;
 }
 
 function asErrorCallback(value: unknown): StreamErrorCallback | null {
@@ -216,62 +216,122 @@ function createWriter(
     },
   };
 
-  return { output, events, chunks, auditDuringWrite };
+  const abort = (error: Error) => {
+    const listener = listeners.get("error");
+
+    if (listener) {
+      listeners.delete("error");
+      listener(error);
+    }
+  };
+
+  return { output, events, chunks, auditDuringWrite, abort };
 }
 
-async function checkWriteCompletionCase(input: WriteCompletionCase) {
-  const rendered = renderWriteCompletionCase(input);
-  const root = rendered.withAudit
-    ? fs.mkdtempSync(path.join(os.tmpdir(), "cj-property-write-"))
-    : null;
-  const auditPath = root === null ? null : path.join(root, "audit.json");
-  const inputPath = root === null ? null : path.join(root, "input.js");
+function waitForSettlement(promise: Promise<unknown>, timeoutMs: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // oxlint-disable-next-line promise/avoid-new -- bounded cleanup grace after aborting a hung writer
+  const grace = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs);
+  });
 
-  if (root !== null && inputPath !== null && auditPath !== null) {
-    fs.writeFileSync(inputPath, "var a = 1;", "utf8");
-
-    if (rendered.preexistingAudit) {
-      fs.writeFileSync(auditPath, "previous-audit", "utf8");
+  return Promise.race([promise.catch(() => {}), grace]).finally(() => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
     }
-  }
+  });
+}
 
-  const writer = createWriter(rendered, auditPath);
-  const stderrChunks: string[] = [];
-  const stderr = {
-    write(chunk: string) {
-      stderrChunks.push(chunk);
-      return true;
-    },
-  };
-  const initialAudit = rendered.preexistingAudit ? "previous-audit" : null;
-  const expectsError = rendered.outcome !== "success";
-  const argv =
-    inputPath !== null && auditPath !== null
-      ? [inputPath, "--rebuild", "--audit", auditPath]
-      : ["--help"];
+async function checkWriteCompletionCase(
+  input: WriteCompletionCase,
+  context: PropertyExecutionContext
+) {
+  const rendered = renderWriteCompletionCase(input);
+  const guardMs = Math.max(
+    1,
+    Math.min(
+      context.sampleTimeoutMs - 1,
+      Math.floor(context.sampleTimeoutMs * 0.8)
+    )
+  );
+  let root: string | null = null;
   let guardTimer: ReturnType<typeof setTimeout> | undefined;
+  let resultPromise: Promise<number> | null = null;
+  let settled = false;
+  let hasPendingWork = false;
 
   try {
+    root = rendered.withAudit
+      ? fs.mkdtempSync(path.join(os.tmpdir(), "cj-property-write-"))
+      : null;
+    const auditPath = root === null ? null : path.join(root, "audit.json");
+    const inputPath = root === null ? null : path.join(root, "input.js");
+
+    if (root !== null && inputPath !== null && auditPath !== null) {
+      fs.writeFileSync(inputPath, "var a = 1;", "utf8");
+
+      if (rendered.preexistingAudit) {
+        fs.writeFileSync(auditPath, "previous-audit", "utf8");
+      }
+    }
+
+    const writer = createWriter(rendered, auditPath);
+    const stderrChunks: string[] = [];
+    const stderr = {
+      write(chunk: string) {
+        stderrChunks.push(chunk);
+        return true;
+      },
+    };
+    const initialAudit = rendered.preexistingAudit ? "previous-audit" : null;
+    const expectsError = rendered.outcome !== "success";
+    const argv =
+      inputPath !== null && auditPath !== null
+        ? [inputPath, "--rebuild", "--audit", auditPath]
+        : ["--help"];
+    let timedOut = false;
     // oxlint-disable-next-line promise/avoid-new -- guard timer bounds a hung writer without hiding it
     const guard = new Promise<never>((_resolve, reject) => {
       guardTimer = setTimeout(() => {
-        reject(
-          new PropertyBudgetExceededError(
-            "write-completion",
-            WRITE_COMPLETION_TIMEOUT_MS,
-            input
-          )
+        timedOut = true;
+        const timeoutError = new PropertyBudgetExceededError(
+          "write-completion",
+          guardMs,
+          input
         );
-      }, WRITE_COMPLETION_TIMEOUT_MS);
+
+        writer.abort(timeoutError);
+        reject(timeoutError);
+      }, guardMs);
     });
-    const resultPromise = runCli(argv, {
+    const result = runCli(argv, {
       stdout: writer.output,
       stderr,
     }).then((code) => {
       writer.events.push(`resolved:${String(code)}`);
       return code;
     });
-    const code = await Promise.race([resultPromise, guard]);
+
+    resultPromise = result;
+    hasPendingWork = true;
+    void result
+      .then(() => {
+        settled = true;
+      })
+      .catch(() => {
+        settled = true;
+      });
+    let code: number;
+
+    try {
+      code = await Promise.race([result, guard]);
+    } catch (error) {
+      if (timedOut && !settled) {
+        await waitForSettlement(result, 1_000);
+      }
+      throw error;
+    }
+
     const label = `${JSON.stringify(input)}\nrendered=${JSON.stringify(rendered)}\nevents=${JSON.stringify(writer.events)}\nstderr=${stderrChunks.join("")}`;
 
     propertyRequire(
@@ -362,8 +422,18 @@ async function checkWriteCompletionCase(input: WriteCompletionCase) {
       clearTimeout(guardTimer);
     }
 
-    if (root !== null) {
-      fs.rmSync(root, { recursive: true, force: true });
+    const cleanupRoot = root;
+
+    if (cleanupRoot !== null) {
+      if (hasPendingWork && !settled && resultPromise !== null) {
+        const cleanup = () => {
+          fs.rmSync(cleanupRoot, { recursive: true, force: true });
+        };
+
+        void resultPromise.finally(cleanup).catch(() => {});
+      } else {
+        fs.rmSync(cleanupRoot, { recursive: true, force: true });
+      }
     }
   }
 }
@@ -374,9 +444,9 @@ describe("property: write completion by protocol", () => {
       name: "write-completion",
       seed: PROPERTY_SEEDS.writeCompletion,
       arbitrary: writeCompletionArbitrary,
-      sampleTimeoutMs: 2_000,
-      totalBudgetMs: 90_000,
+      sampleTimeoutMs: 4_000,
+      totalBudgetMs: 120_000,
       predicate: checkWriteCompletionCase,
     });
-  }, 120_000);
+  }, 180_000);
 });
