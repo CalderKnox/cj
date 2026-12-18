@@ -47,7 +47,7 @@
 - **恢复与语义边界**：`shorthand-properties.ts` 只放行可静态证明的不可调用原始值写入；函数、别名、条件结果、未知值与 getter 可调用返回一律拒绝。保留构造性、原型、`super`、spread 与逃逸检查，并以默认 `restoreProgram` 与封闭运行时差分验证行为一致。
 - **引擎与运行时**：VM / QuickJS 会话以私有 `WeakSet` 绑定捕获句柄归属，校验存活与实例后调用；QuickJS Promise 拒绝按句柄身份关联与清理，支持待处理队列、租约释放与失败关闭；异步状态辅助拆入 `packages/engine/src/runtime/quickjs-async.ts`，行为保持不变。
 - **分析与 CLI**：约束收集截断时不再生成全局 deductions（保留观察、矛盾、统计与 limitations）；CLI 写入层拆至 `packages/cj/src/cli/write-completion.ts`，自定义 writer 可显式声明 `completion`，同步抛错、Promise 拒绝与延迟 EPIPE 均返回失败且不发布成功审计。
-- **V&V 证据与门禁**：工作树摘要绑定文件类型并校验版本链；预检与 `assert-stage.mjs` 重算证据摘要，失败时同步 traceability；Agent worktree 在文档 / 本体扫描与 V&V harness 中被安全跳过；`.github/` 可作为事实证据路径。
+- **V&V 证据与门禁**：工作树摘要绑定文件类型并校验版本链；预检与 `assert-stage.mjs` 重算证据摘要，失败时同步 traceability；Agent worktree 在文档 / 本体扫描与 V&V harness 中被安全跳过；`.github/` 可作为事实证据路径；默认报告目录名与 manifest `runId` 复用同一时间戳，测试夹具隔离 `CJ_VV_TRUSTED_BASELINE` 以保持可信 / 候选模式断言确定。
 - **CI 双路径**：`reusable-ci.yml` 拆分为 `vv-trusted`（base 裁判覆盖、候选业务源码与测试受测）、`vv-candidate`（候选原样构建与真实 CLI 入口）与独立 `vv-candidate-verify`（clean runner 核验证据）；gate 始终运行并显式失败。基线理由脚本丢弃未闭合 HTML 注释并接受 `<!-->` / `<!--->` / `--!>` 闭合，防止理由豁免被绕过。
 - **本体与测试设施**：新增 `INV-14` 全图恰一默认命令；事实契约测试绑定 `DEFAULT_MODE` 与选项注册表；新增性质测试基础设施（固定种子、缩减、反例重放与报告）、测试清单双向核对及定向变异 harness。
 - **文档与验收**：新增改进计划与验收记录；同步更新 CLI、引擎验证、洞察、重建范围、V&V 规范、组织文档与本体事实；根文档统一为“结论先行 + 金字塔结构”。

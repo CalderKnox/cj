@@ -462,6 +462,36 @@ describe("V&V CLI skip and stale evidence hardening", () => {
       "keep\n"
     );
   });
+
+  it("binds the default report directory to the manifest runId across a clock tick", async () => {
+    const cwd = prepareCwd();
+    let calls = 0;
+    const tickingNow = () => {
+      const value = calls === 0 ? NOW : LATER;
+      calls += 1;
+      return value;
+    };
+    const io = makeIo();
+    const code = await runVvCli(["detect", "--json"], io, {
+      ...depsFor(cwd),
+      now: tickingNow,
+    });
+
+    expect(code).toBe(0);
+    expect(io.stderrText()).toBe("");
+
+    const reports = path.join(cwd, ".vv", "reports");
+    const directories = fs.readdirSync(reports);
+
+    expect(directories).toEqual([NOW.toISOString().replaceAll(/[:.]/g, "-")]);
+
+    const manifest = readJson<{ runId: string; startedAt: string }>(
+      path.join(reports, directories[0] ?? "", "run-manifest.json")
+    );
+
+    expect(manifest.runId).toBe(directories[0]);
+    expect(manifest.startedAt).toBe(NOW.toISOString());
+  }, 30_000);
 });
 
 describe("V&V standalone evidence persistence", () => {

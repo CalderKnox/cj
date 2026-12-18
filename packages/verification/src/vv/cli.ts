@@ -475,12 +475,13 @@ async function runVvCliInternal(
     }
 
     const stages = selectStages(command, parsed.skip);
+    const startedAt = now();
     let outDir: string;
 
     try {
       outDir = parsed.out
         ? path.resolve(cwd, parsed.out)
-        : path.join(cwd, ".vv", "reports", createRunId(now()));
+        : path.join(cwd, ".vv", "reports", createRunId(startedAt));
       assertWritableOut(outDir, parsed.force);
       if (parsed.force) {
         clearStaleEvidence(outDir);
@@ -496,11 +497,11 @@ async function runVvCliInternal(
       environment,
       stages,
       outDir,
+      startedAt,
       stdout,
       stderr,
       corpus,
       configHash,
-      now,
     });
   } catch (error) {
     return reportError(stderr, error);
@@ -514,11 +515,11 @@ interface FreshRunInput {
   environment: VvEnvironment;
   stages: readonly StageName[];
   outDir: string;
+  startedAt: Date;
   stdout: VvTextWriter;
   stderr: VvTextWriter;
   corpus: LoadedCorpus;
   configHash: string;
-  now: () => Date;
 }
 
 async function executeFreshRun({
@@ -528,11 +529,11 @@ async function executeFreshRun({
   environment,
   stages,
   outDir,
+  startedAt,
   stdout,
   stderr,
   corpus,
   configHash,
-  now,
 }: FreshRunInput) {
   let writer: EvidenceWriter | null = null;
   let ctx: VvContext | null = null;
@@ -543,7 +544,9 @@ async function executeFreshRun({
       command,
       stages,
       environment,
-      now,
+      // Reuse the timestamp that named the default report directory so the
+      // manifest runId and directory always match, even across a clock tick.
+      now: () => startedAt,
     });
 
     writer = createEvidenceWriter({
