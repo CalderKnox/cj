@@ -336,7 +336,99 @@ describe("analyze CLI output", () => {
     expect(report.dynamic.confirmed).toBe(1);
     expect(report.dynamic.contradicted).toBe(0);
     expect(report.dynamic.complete).toBe(true);
+    expect(report.dynamic.observations.unbound).toBe(false);
+    expect(report.dynamic.observations.errors).toEqual([]);
     expect(fs.readFileSync(inputPath, "utf-8")).toBe(FIXTURE);
+  });
+
+  it("accepts a BOM-prefixed JSON evidence file without changing source identity", async () => {
+    fs.writeFileSync(inputPath, FIXTURE, "utf-8");
+    const dynamicPath = path.join(directory, "bom-json-observations.json");
+    const evidence = JSON.stringify({
+      runtime: "test",
+      sourceHash: sourceHash(FIXTURE),
+      complete: true,
+      branches: [{ line: 9, taken: true }],
+    });
+    fs.writeFileSync(
+      dynamicPath,
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(evidence)])
+    );
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "--dynamic", dynamicPath], io)
+    ).resolves.toBe(0);
+
+    const report = JSON.parse(io.stdoutText());
+    expect(report.dynamic.complete).toBe(true);
+    expect(report.dynamic.confirmed).toBe(1);
+    expect(report.dynamic.observations.unbound).toBe(false);
+    expect(report.dynamic.observations.errors).toEqual([]);
+    expect(report.dynamic.limitations).not.toContain("dynamic-unbound");
+  });
+
+  it("binds BOM-prefixed dynamic evidence to the byte-preserving source hash", async () => {
+    const bomFixture = `\uFEFF${FIXTURE}`;
+    fs.writeFileSync(inputPath, Buffer.from(bomFixture, "utf8"));
+    const dynamicPath = path.join(directory, "bom-observations.json");
+    fs.writeFileSync(
+      dynamicPath,
+      JSON.stringify({
+        runtime: "test",
+        sourceHash: sourceHash(bomFixture),
+        complete: true,
+        branches: [{ line: 9, taken: true }],
+      }),
+      "utf8"
+    );
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "--dynamic", dynamicPath], io)
+    ).resolves.toBe(0);
+
+    const report = JSON.parse(io.stdoutText());
+    expect(report.dynamic).not.toBeNull();
+    expect(report.dynamic.confirmed).toBe(1);
+    expect(report.dynamic.contradicted).toBe(0);
+    expect(report.dynamic.complete).toBe(true);
+    expect(report.dynamic.observations.unbound).toBe(false);
+    expect(report.dynamic.observations.errors).not.toContainEqual(
+      expect.objectContaining({ code: "dynamic-stale" })
+    );
+    expect(report.dynamic.limitations).not.toContain("dynamic-unbound");
+  });
+
+  it("rejects stale dynamic evidence for a BOM-prefixed source", async () => {
+    const bomFixture = `\uFEFF${FIXTURE}`;
+    fs.writeFileSync(inputPath, Buffer.from(bomFixture, "utf8"));
+    const dynamicPath = path.join(directory, "stale-bom-observations.json");
+    fs.writeFileSync(
+      dynamicPath,
+      JSON.stringify({
+        runtime: "test",
+        // Hashing the BOM-stripped text must not bind to the BOM-preserving source.
+        sourceHash: sourceHash(FIXTURE),
+        complete: true,
+        branches: [{ line: 9, taken: true }],
+      }),
+      "utf8"
+    );
+
+    const io = makeIo();
+    await expect(
+      runCli([inputPath, "--analyze", "--dynamic", dynamicPath], io)
+    ).resolves.toBe(0);
+
+    const report = JSON.parse(io.stdoutText());
+    expect(report.dynamic.complete).toBe(false);
+    expect(report.dynamic.observations.unbound).toBe(true);
+    expect(report.dynamic.observations.errors).toContainEqual(
+      expect.objectContaining({ code: "dynamic-stale" })
+    );
+    expect(report.dynamic.limitations).toContain("dynamic-unbound");
+    expect(report.complete).toBe(false);
   });
 
   it("accepts fingerprint-bound dynamic inputs in the insight entry", async () => {

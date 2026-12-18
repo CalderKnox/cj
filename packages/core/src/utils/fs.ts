@@ -18,7 +18,12 @@ export function readTextFile(filePath: string) {
   const bytes = fs.readFileSync(filePath);
 
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", {
+      fatal: true,
+      // Source identity includes a leading UTF-8 BOM; JSON evidence decoding
+      // remains separate and may retain its own parser policy.
+      ignoreBOM: true,
+    }).decode(bytes);
   } catch (error) {
     throw new Error(`${filePath} is not valid UTF-8`, { cause: error });
   }

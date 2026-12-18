@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -128,6 +129,39 @@ describe(runCli, () => {
     );
     expect(io.stderrText()).toBe("");
   });
+
+  it("preserves a UTF-8 BOM in verified source hashes", async () => {
+    const source = "var a = 1;\n";
+    const bomSource = `\uFEFF${source}`;
+    fs.writeFileSync(inputPath, Buffer.from(bomSource, "utf8"));
+
+    for (const [index, mode] of [
+      "--rebuild",
+      "--restore",
+      "--clean",
+    ].entries()) {
+      const auditPath = path.join(directory, `bom-${index}.audit.json`);
+      const io = makeIo();
+
+      await expect(
+        runCli([inputPath, mode, "--audit", auditPath], io)
+      ).resolves.toBe(0);
+
+      const audit = JSON.parse(fs.readFileSync(auditPath, "utf8"));
+      const expectedHash = createHash("sha256")
+        .update(Buffer.from(bomSource, "utf8"))
+        .digest("hex");
+      const strippedHash = createHash("sha256")
+        .update(Buffer.from(source, "utf8"))
+        .digest("hex");
+
+      expect(audit.inputHash).toBe(
+        "5be44b8a6ebfe23d3ad5ec113339f9e9785c39f2b9670f6f77ca5c74c0091315"
+      );
+      expect(audit.inputHash).toBe(expectedHash);
+      expect(audit.inputHash).not.toBe(strippedHash);
+    }
+  }, 30_000);
 
   it("writes the default-clean audit manifest when requested", async () => {
     fs.writeFileSync(inputPath, "var a; a = 1;", "utf-8");

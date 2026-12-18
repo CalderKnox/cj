@@ -26,15 +26,24 @@ afterEach(() => {
 });
 
 describe("text file primitives", () => {
-  it("decodes valid UTF-8 and rejects malformed byte sequences", () => {
+  it("decodes valid UTF-8, preserves a BOM and rejects malformed byte sequences", () => {
     const directory = tempDirectory();
     const validPath = path.join(directory, "valid.js");
+    const bomPath = path.join(directory, "bom.js");
     const invalidPath = path.join(directory, "invalid.js");
 
     fs.writeFileSync(validPath, "var 值 = 1;", "utf8");
+    fs.writeFileSync(
+      bomPath,
+      Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from("var 值 = 1;", "utf8"),
+      ])
+    );
     fs.writeFileSync(invalidPath, Buffer.from([0x76, 0x61, 0x72, 0xff, 0xfe]));
 
     expect(readTextFile(validPath)).toBe("var 值 = 1;");
+    expect(readTextFile(bomPath)).toBe("\uFEFFvar 值 = 1;");
     expect(() => readTextFile(invalidPath)).toThrow(/not valid UTF-8/);
   });
 

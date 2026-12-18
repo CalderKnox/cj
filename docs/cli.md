@@ -119,7 +119,7 @@ pnpm cj -- target.js --clean --reduce --decisions --audit clean.audit.json
 }
 ```
 
-- `sourceHash` 必须等于 `sourceHash(source)`；
+- `sourceHash` 必须等于 `sourceHash(source)`；CLI 读取 JavaScript 源码时使用 fatal UTF-8 解码并保留首个 U+FEFF，因此分析 `sourceHash`（FNV-1a）与审计输入的 SHA-256 都会对含 BOM / 不含 BOM 的输入分别保持一致；
 - `complete` 必须严格为 `true`；
 - `branches` 可用 `nodeId` 或 `line` / `column` 定位；
 - `taint` 的 sink 需要 `nodeId`、`line` 或 `name`；
