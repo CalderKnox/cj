@@ -29,12 +29,29 @@ const RATIONALE_HEADING = /baseline|threshold|基线|阈值/iu;
 const MIN_RATIONALE_CHARS = 40;
 
 function withoutHtmlComments(body) {
-  return body
-    .split("<!--")
-    .map((part, index) =>
-      index === 0 ? part : part.slice(part.indexOf("-->") + 3)
-    )
-    .join("");
+  let result = "";
+  let index = 0;
+
+  while (index < body.length) {
+    const open = body.indexOf("<!--", index);
+
+    if (open < 0) {
+      result += body.slice(index);
+      break;
+    }
+
+    result += body.slice(index, open);
+
+    const close = body.indexOf("-->", open + 4);
+
+    if (close < 0) {
+      break;
+    }
+
+    index = close + 3;
+  }
+
+  return result;
 }
 
 function rationaleLength(body) {

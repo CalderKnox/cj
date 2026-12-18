@@ -3121,3 +3121,10 @@ cj:cliWriteCompletionComponent a cj:Component ;
     cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:evidence "packages/verification/src/wave8-scripts-cli.test.ts covers explicit sync rest-argument writer acceptance, promise and callback completion waits, sync throw / promise rejection / delayed EPIPE refusal, audit non-publication on stdout failure and legacy undeclared writer dispatch; packages/cj/src/cli/model.ts defines CliOutput.completion" ;
     cj:documentedIn cj:cliDoc .
+
+cj:baselineRationaleCommentComponent a cj:Component ;
+    rdfs:label "baseline rationale HTML comment handling"@en ;
+    rdfs:comment "assert-baseline-rationale.mjs 按顺序扫描 HTML 注释起止标记，未闭合注释延续至文末且其后文本不计入理由；保留中英文标题、40 个非空白字符门槛与未选复选框排除规则。"@zh ;
+    cj:sourceFile ".github/scripts/assert-baseline-rationale.mjs" ;
+    cj:evidence "packages/verification/src/baseline-rationale.test.ts covers unclosed and consecutive HTML comments, pure template, whitespace, unchecked checkboxes and 40-character acceptance/refusal" ;
+    cj:documentedIn cj:verificationValidationDoc .

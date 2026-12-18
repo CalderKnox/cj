@@ -120,6 +120,122 @@ describe("assert-baseline-rationale", () => {
     expect(result.status).toBe(1);
   });
 
+  it("accepts an English rationale outside complete HTML comments", () => {
+    const result = assertRationale(
+      baseline,
+      [
+        "<!-- Describe the intentional baseline change here. -->",
+        "### Baseline change: detection baseline",
+        "<!-- Reminder: explain which values moved and why. -->",
+        "Only generatedAt moved because the scan root changed to the verification package; no threshold changed.",
+      ].join("\n")
+    );
+
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("accepts a Chinese rationale outside complete HTML comments", () => {
+    const result = assertRationale(
+      baseline,
+      [
+        "<!-- 模板：请说明基线变化原因。 -->",
+        "### 基线 / 阈值变更原因",
+        "阈值从零点八上调到零点八五，因为新增语料使旧阈值产生误报，已在验证记录中说明输出变化与证据。",
+      ].join("\n")
+    );
+
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("rejects a rationale made of an unclosed HTML comment with filler", () => {
+    const result = assertRationale(
+      baseline,
+      `## Baseline\n<!--\n${"填充".repeat(30)}`
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/Found 0 characters/u);
+  });
+
+  it("rejects consecutive HTML comments even with filler", () => {
+    const result = assertRationale(
+      baseline,
+      [
+        "## Baseline",
+        `<!-- ${"填充".repeat(30)} --><!-- ${"填充".repeat(30)} -->`,
+      ].join("\n")
+    );
+
+    expect(result.status).toBe(1);
+  });
+
+  it("rejects a complete comment followed by an unclosed comment", () => {
+    const result = assertRationale(
+      baseline,
+      [
+        "## Baseline",
+        `<!-- ${"填充".repeat(30)} -->`,
+        `<!-- ${"填充".repeat(30)}`,
+      ].join("\n")
+    );
+
+    expect(result.status).toBe(1);
+  });
+
+  it("rejects a pure template rationale", () => {
+    const result = assertRationale(
+      baseline,
+      [
+        "## Summary",
+        "",
+        "### 基线 / 阈值变更原因",
+        "<!-- 写明哪些值有意变化、为什么这不是为了让失败消失，以及对应的输出或证据变化。 -->",
+      ].join("\n")
+    );
+
+    expect(result.status).toBe(1);
+  });
+
+  it("rejects whitespace-only rationale", () => {
+    const result = assertRationale(baseline, "## Baseline\n\n   \t  \n\n");
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/Found 0 characters/u);
+  });
+
+  it("rejects a rationale made only of unchecked checkboxes", () => {
+    const result = assertRationale(
+      baseline,
+      [
+        "### Baseline change",
+        `- [ ] ${"填充".repeat(30)}`,
+        `  - [ ] ${"填充".repeat(30)}`,
+      ].join("\n")
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/Found 0 characters/u);
+  });
+
+  it("rejects a rationale below the effective character threshold", () => {
+    const result = assertRationale(
+      baseline,
+      `## Baseline\n${"a".repeat(39)}\n`
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/Found 39 characters/u);
+  });
+
+  it("accepts a rationale at the effective character threshold", () => {
+    const result = assertRationale(
+      baseline,
+      `## Baseline\n${"a".repeat(40)}\n`
+    );
+
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it("reports a usage error for missing arguments", () => {
     const result = spawnSync(process.execPath, [script], { encoding: "utf8" });
 
