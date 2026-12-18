@@ -215,6 +215,16 @@ export function toAudit(
     audit.decisions = serializedDecisions(log);
   }
 
+  // Non-enumerable proof metadata lets in-process V&V independently recompute
+  // summary-mode hashes without changing the serialized public audit schema.
+  Object.defineProperty(audit, Symbol.for("cj.restore.decision-audit-proof"), {
+    value: {
+      decisions: serializedDecisions(log),
+      binding: clonePureData(binding ?? {}, "binding"),
+    },
+    enumerable: false,
+  });
+
   return audit;
 }
 
@@ -295,6 +305,11 @@ function normalizeDecision(decision: DecisionInput) {
     entry.evidence = requirePlainObject(decision.evidence, "decision.evidence");
 
     if (decision.evidenceHash !== undefined) {
+      // Validate caller-provided references, but derive the stored hash from
+      // the evidence payload. Some producers use evidenceHash for a stable
+      // profile/reference digest; the public decision schema stores the
+      // canonical content hash and preserves the existing normalization
+      // contract rather than rejecting an otherwise valid decision.
       requireEvidenceHash(decision.evidenceHash);
     }
 
