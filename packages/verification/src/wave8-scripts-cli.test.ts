@@ -96,7 +96,7 @@ vi.mock(import("@cj/restore"), () => {
   };
 });
 
-import { runCli } from "cj/cli.js";
+import { HELP, runCli } from "cj/cli.js";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../../..");
 const bundleScriptPath = path.join(repositoryRoot, "scripts/bundle-cj.mjs");
@@ -682,6 +682,25 @@ function captureStreams() {
   };
 }
 
+async function nextTurn() {
+  // oxlint-disable-next-line promise/avoid-new -- allow pending writes to settle one event-loop turn
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
+function deferredCompletion() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  // oxlint-disable-next-line promise/avoid-new -- tests need an externally settled completion promise
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+
+  return { promise, reject, resolve };
+}
+
 type StreamErrorCallback = (error?: Error | null) => void;
 type RestWriterArg = string | undefined | StreamErrorCallback;
 
@@ -864,6 +883,273 @@ describe("CLI callback stream forms", () => {
       setImmediate(resolve);
     });
     expect(io.stderrText()).toContain("node writable failure");
+  });
+});
+
+describe("CLI explicit write completion protocol", () => {
+  it("exits 0 for a sync rest-argument writer that never calls a callback", async () => {
+    const io = captureStreams();
+    const listeners = new Map<string, (error: Error) => void>();
+    const received: RestWriterArg[][] = [];
+    const stdout = {
+      ...eventStreamWriter((...args: RestWriterArg[]) => {
+        received.push(args);
+        return true;
+      }, listeners),
+      completion: "sync" as const,
+    };
+
+    await expect(
+      runCli(["--help"], { stderr: io.stderr, stdout })
+    ).resolves.toBe(0);
+
+    expect(received).toEqual([[HELP]]);
+    expect(io.stderrText()).toBe("");
+  });
+
+  it("waits for an explicit promise writer before completing", async () => {
+    const io = captureStreams();
+    const completion = deferredCompletion();
+    const stdout = {
+      completion: "promise" as const,
+      write: () => completion.promise,
+    };
+    const run = runCli(["--help"], { stderr: io.stderr, stdout });
+    let finished = false;
+    void run.then(() => {
+      finished = true;
+    });
+
+    await nextTurn();
+    expect(finished).toBe(false);
+    completion.resolve();
+    await expect(run).resolves.toBe(0);
+    expect(finished).toBe(true);
+    expect(io.stderrText()).toBe("");
+  });
+
+  it("returns 1 when an explicit promise writer rejects", async () => {
+    const io = captureStreams();
+    const stdout = {
+      completion: "promise" as const,
+      write: () => Promise.reject(new Error("EPIPE: promise rejection")),
+    };
+
+    await expect(
+      runCli(["--help"], { stderr: io.stderr, stdout })
+    ).resolves.toBe(1);
+
+    expect(io.stderrText()).toContain("cannot write stdout");
+    expect(io.stderrText()).toContain("EPIPE: promise rejection");
+  });
+
+  it("returns 1 when an explicit sync writer throws", async () => {
+    const io = captureStreams();
+    const listeners = new Map<string, (error: Error) => void>();
+    const stdout = {
+      ...eventStreamWriter(() => {
+        throw new Error("sync writer failure");
+      }, listeners),
+      completion: "sync" as const,
+    };
+
+    await expect(
+      runCli(["--help"], { stderr: io.stderr, stdout })
+    ).resolves.toBe(1);
+
+    expect(io.stderrText()).toContain("cannot write stdout");
+    expect(io.stderrText()).toContain("sync writer failure");
+  });
+
+  it("waits for an explicit 2-argument callback writer before completing", async () => {
+    const io = captureStreams();
+    const chunks: string[] = [];
+    let done: StreamErrorCallback | undefined;
+    let calls = 0;
+    const stdout = {
+      completion: "callback" as const,
+      write: (chunk: string, callback?: StreamErrorCallback) => {
+        calls += 1;
+        chunks.push(chunk);
+        done = callback;
+        return true;
+      },
+    };
+    const run = runCli(["--help"], { stderr: io.stderr, stdout });
+    let finished = false;
+    void run.then(() => {
+      finished = true;
+    });
+
+    await nextTurn();
+    expect(calls).toBe(1);
+    expect(chunks).toEqual([HELP]);
+    expect(done).toBeTypeOf("function");
+    expect(finished).toBe(false);
+    done?.(null);
+    await expect(run).resolves.toBe(0);
+    expect(finished).toBe(true);
+    expect(io.stderrText()).toBe("");
+  });
+
+  it("waits for an explicit 3-argument callback writer before completing", async () => {
+    const io = captureStreams();
+    let seenEncoding: string | undefined;
+    let seenCallback: StreamErrorCallback | undefined;
+    const stdout = {
+      completion: "callback" as const,
+      write: (
+        _chunk: string,
+        encoding?: string,
+        callback?: StreamErrorCallback
+      ) => {
+        seenEncoding = encoding;
+        seenCallback = callback;
+        return true;
+      },
+    };
+    const run = runCli(["--help"], { stderr: io.stderr, stdout });
+    let finished = false;
+    void run.then(() => {
+      finished = true;
+    });
+
+    await nextTurn();
+    expect(seenEncoding).toBeUndefined();
+    expect(seenCallback).toBeTypeOf("function");
+    expect(finished).toBe(false);
+    seenCallback?.(null);
+    await expect(run).resolves.toBe(0);
+    expect(finished).toBe(true);
+  });
+
+  it("passes a trailing callback to explicit rest-argument callback writers", async () => {
+    const io = captureStreams();
+    const listeners = new Map<string, (error: Error) => void>();
+    const stdout = {
+      ...eventStreamWriter((...args: RestWriterArg[]) => {
+        const done = args.at(-1);
+        setTimeout(() => {
+          if (typeof done === "function") {
+            done(null);
+          }
+        }, 10);
+        return true;
+      }, listeners),
+      completion: "callback" as const,
+    };
+    const run = runCli(["--help"], { stderr: io.stderr, stdout });
+    let finished = false;
+    void run.then(() => {
+      finished = true;
+    });
+
+    await nextTurn();
+    expect(finished).toBe(false);
+    await expect(run).resolves.toBe(0);
+    expect(finished).toBe(true);
+    expect(io.stderrText()).toBe("");
+  });
+
+  it("returns 1 on a delayed callback EPIPE", async () => {
+    const io = captureStreams();
+    const stdout = {
+      completion: "callback" as const,
+      write: (_chunk: string, callback?: StreamErrorCallback) => {
+        setTimeout(() => {
+          callback?.(new Error("EPIPE: delayed callback"));
+        }, 10);
+        return true;
+      },
+    };
+
+    await expect(
+      runCli(["--help"], { stderr: io.stderr, stdout })
+    ).resolves.toBe(1);
+
+    expect(io.stderrText()).toContain("cannot write stdout");
+    expect(io.stderrText()).toContain("EPIPE: delayed callback");
+  });
+
+  it("returns 1 on a delayed error event from an explicit writer", async () => {
+    const io = captureStreams();
+    const listeners = new Map<string, (error: Error) => void>();
+    const stdout = {
+      ...eventStreamWriter(() => {
+        setTimeout(() => {
+          listeners.get("error")?.(new Error("EPIPE: delayed event"));
+        }, 10);
+        return true;
+      }, listeners),
+      completion: "callback" as const,
+    };
+
+    await expect(
+      runCli(["--help"], { stderr: io.stderr, stdout })
+    ).resolves.toBe(1);
+
+    expect(io.stderrText()).toContain("cannot write stdout");
+    expect(io.stderrText()).toContain("EPIPE: delayed event");
+  });
+
+  it("does not publish a verified audit when an explicit stdout writer fails after a delay", async () => {
+    const directory = temporaryRoot("cj-wave8-audit-");
+    const inputPath = path.join(directory, "input.js");
+    const auditPath = path.join(directory, "audit.json");
+
+    fs.writeFileSync(inputPath, "var a = 1;", "utf8");
+    const io = captureStreams();
+    const stdout = {
+      completion: "callback" as const,
+      write: (_chunk: string, callback?: StreamErrorCallback) => {
+        setTimeout(() => {
+          callback?.(new Error("EPIPE: delayed stdout failure"));
+        }, 10);
+        return true;
+      },
+    };
+
+    await expect(
+      runCli([inputPath, "--rebuild", "--audit", auditPath], {
+        stderr: io.stderr,
+        stdout,
+      })
+    ).resolves.toBe(1);
+
+    expect(fs.existsSync(auditPath)).toBe(false);
+    expect(fs.readdirSync(directory)).toEqual(["input.js"]);
+    expect(io.stderrText()).toContain("cannot write stdout");
+    expect(io.stderrText()).toContain("EPIPE: delayed stdout failure");
+  });
+
+  it("keeps legacy heuristic dispatch for undeclared custom writers", async () => {
+    const io = captureStreams();
+    const listeners = new Map<string, (error: Error) => void>();
+    const chunks: string[] = [];
+    const syncStdout = eventStreamWriter((chunk: string) => {
+      chunks.push(chunk);
+      return true;
+    }, listeners);
+
+    await expect(
+      runCli(["--help"], { stderr: io.stderr, stdout: syncStdout })
+    ).resolves.toBe(0);
+    expect(chunks).toEqual([HELP]);
+
+    const restStdout = eventStreamWriter((...args: RestWriterArg[]) => {
+      const done = args.at(-1);
+      setTimeout(() => {
+        if (typeof done === "function") {
+          done(null);
+        }
+      }, 10);
+      return true;
+    }, listeners);
+
+    await expect(
+      runCli(["--help"], { stderr: io.stderr, stdout: restStdout })
+    ).resolves.toBe(0);
+    expect(io.stderrText()).toBe("");
   });
 });
 

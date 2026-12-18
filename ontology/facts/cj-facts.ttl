@@ -82,8 +82,9 @@ cj:cliModule a cj:CliModule ;
     cj:modulePath "packages/cj/src/cli.ts" ;
     cj:dependsOn cj:coreModule , cj:restoreModule , cj:analysisModule ,
         cj:cliOptionsModule , cj:cliAdaptersModule , cj:cliModelComponent ;
-    cj:hasComponent cj:cliModelComponent ;
+    cj:hasComponent cj:cliModelComponent , cj:cliWriteCompletionComponent ;
     cj:evidence "packages/verification/src/cli.test.ts covers staged verified output/audit publication, rollback on publish failure with copy fallback and backup reporting, stdout write failure exit 1 and standalone dash input; packages/verification/src/cli/transaction.test.ts covers transactional artifact staging, mode preservation and rollback" ;
+    cj:evidence "packages/verification/src/wave8-scripts-cli.test.ts covers explicit sync / promise / callback write completion, sync throw / promise rejection / delayed EPIPE refusal, audit non-publication on stdout failure and legacy undeclared writer dispatch" ;
     cj:documentedIn cj:readmeDoc , cj:cliDoc .
 
 cj:cliOptionsModule a cj:CliModule ;
@@ -104,7 +105,7 @@ cj:cliAdaptersModule a cj:CliModule ;
 
 cj:cliModelComponent a cj:Component ;
     rdfs:label "packages/cj/src/cli/model.ts"@en ;
-    rdfs:comment "CLI 的 strict 归一化模型：mode、input/output、meta、parser、format、analysis、engine、sandbox、verification、evidence、reduction 与 transform 分组，engine 分组承载 maxPasses / maxRounds / timerHorizonMs 预算；parser、adapters 与 runner 共用同一契约。"@zh ;
+    rdfs:comment "CLI 的 strict 归一化模型：mode、input/output、meta、parser、format、analysis、engine、sandbox、verification、evidence、reduction 与 transform 分组，engine 分组承载 maxPasses / maxRounds / timerHorizonMs 预算；parser、adapters 与 runner 共用同一契约；CliOutput 可选 completion 字段声明 sync / promise / callback 写入完成协议。"@zh ;
     cj:sourceFile "packages/cj/src/cli/model.ts" .
 
 cj:libraryModule a cj:LibraryModule ;
@@ -2759,7 +2760,7 @@ cj:readmeDoc a cj:Document ;
 
 cj:cliDoc a cj:Document ;
     rdfs:label "docs/cli.md"@en ;
-    rdfs:comment "CLI 模式表、选项组合规则、模式 × 选项兼容、典型用法、--dynamic 观察文件、退出码与帮助文本；选项定义与模式 × 选项兼容以 packages/cj/src/cli/options.ts 的 OPTION_SPECS 为准，模式推断由同文件的 resolveMode() 决定。"@zh ;
+    rdfs:comment "CLI 模式表、选项组合规则、模式 × 选项兼容、典型用法、--dynamic 观察文件、写入完成协议、退出码与帮助文本；选项定义与模式 × 选项兼容以 packages/cj/src/cli/options.ts 的 OPTION_SPECS 为准，模式推断由同文件的 resolveMode() 决定。"@zh ;
     cj:sourceFile "docs/cli.md" .
 
 cj:agentsDoc a cj:Document ;
@@ -3111,3 +3112,10 @@ cj:vvWorktreeDigestComponent a cj:Component ;
     cj:evidence "packages/verification/src/wave8-vv-harness-residual.test.ts, packages/verification/src/wave8-vv-acceptance.test.ts and packages/verification/src/wave8-vv-orchestration.test.ts cover worktree digest kind binding, symlink target stability, read failure, artifact version binding, mixed-version CLI rejection without mutation and confirm / accept revalidation acceptance and refusal" ;
     cj:dependsOn cj:vvHardeningEighthComponent ;
     cj:documentedIn cj:verificationValidationDoc .
+
+cj:cliWriteCompletionComponent a cj:Component ;
+    rdfs:label "CLI write completion protocol"@en ;
+    rdfs:comment "CliOutput 可选 completion 声明 sync 同步返回、promise 等待 Promise 或 callback 尾参数回调完成协议；Node Writable 保留原生回调结算，显式路径不检查函数源码且不以固定超时推断成功，保留 2 / 3 参数回调适配；同步抛错、Promise 拒绝与延迟 EPIPE 返回 1，stdout 失败不发布成功审计；未声明 completion 的自定义 writer 保留旧启发式分派，同步 rest 参数 writer 应声明 sync。"@zh ;
+    cj:sourceFile "packages/cj/src/cli.ts" ;
+    cj:evidence "packages/verification/src/wave8-scripts-cli.test.ts covers explicit sync rest-argument writer acceptance, promise and callback completion waits, sync throw / promise rejection / delayed EPIPE refusal, audit non-publication on stdout failure and legacy undeclared writer dispatch; packages/cj/src/cli/model.ts defines CliOutput.completion" ;
+    cj:documentedIn cj:cliDoc .

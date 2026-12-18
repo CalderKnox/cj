@@ -388,6 +388,95 @@ function writeWithSettlement(stream: EventStream, text: string) {
   });
 }
 
+type CliCompletion = NonNullable<CliOutput["completion"]>;
+
+type WritableCall = (
+  chunk: string,
+  encodingOrCallback?: undefined | StreamErrorListener,
+  callback?: StreamErrorListener
+) => StreamWriteResult;
+
+function writeWithExplicitCompletion(
+  output: CliOutput,
+  stream: EventStream | null,
+  text: string,
+  completion: CliCompletion
+) {
+  // oxlint-disable-next-line promise/avoid-new -- completion protocols bridge callbacks, events, and promises into one settlement
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const onError = (error: Error | null) => {
+      finish(error ?? new Error("stream error"));
+    };
+    const finish = (error?: Error | null, keepListener = false) => {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+      if (stream) {
+        if (keepListener) {
+          setImmediate(() => {
+            removeErrorListener(stream, onError);
+          });
+        } else {
+          removeErrorListener(stream, onError);
+        }
+      }
+
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
+    };
+
+    stream?.once("error", onError);
+
+    try {
+      if (completion === "sync") {
+        output.write(text);
+        finish();
+        return;
+      }
+      if (completion === "promise") {
+        const result = output.write(text);
+
+        if (!isPromiseLike(result)) {
+          finish(
+            new Error("promise completion writer did not return a Promise")
+          );
+          return;
+        }
+        void settleStreamPromise(result, finish);
+        return;
+      }
+
+      // SAFETY: explicit callback completion writers receive callback
+      // arguments even though CliOutput.write declares only the chunk.
+      const write = output.write as WritableCall;
+      const callback = (error?: Error | null) =>
+        finish(error ?? null, Boolean(error));
+      let result: StreamWriteResult;
+
+      if (write.length >= 3) {
+        result = write(text, undefined, callback);
+      } else if (write.length === 2) {
+        result = write(text, callback);
+      } else {
+        result = write(text, callback, callback);
+      }
+      if (isPromiseLike(result)) {
+        void Promise.resolve(result).catch((error) => {
+          finish(toError(error));
+        });
+      }
+    } catch (error) {
+      finish(toError(error));
+    }
+  });
+}
+
 async function writeChunk(output: CliOutput, text: string) {
   if (text.length === 0) {
     return;
@@ -395,6 +484,14 @@ async function writeChunk(output: CliOutput, text: string) {
 
   const stream = asEventStream(output);
 
+  if (stream && isNodeWritable(stream)) {
+    await writeWithSettlement(stream, text);
+    return;
+  }
+  if (output.completion) {
+    await writeWithExplicitCompletion(output, stream, text, output.completion);
+    return;
+  }
   if (!stream) {
     const result = output.write(text);
 

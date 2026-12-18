@@ -154,6 +154,20 @@ console.log(sourceHash(readFileSync('target.js', 'utf8')));
 - stdout / stderr 写入不再把布尔 `write()` 返回值当作回调会触发的证据：Node Writable 与 2 / 3 参数、rest-arity 及使用 `arguments` 的零 arity 回调式 writer 都会等待回调，零 / 一 arity 的非回调 writer 在下一 tick 结算，同步抛出与 `error` 事件均拒绝写入。
 - `scripts/bundle-cj.mjs` 拒绝复制后编译树中的任意 symlink（不再豁免 `.bundle-cli.js`），过滤所有 `.bundle-cli*` 条目，并把遗留 `.cj-dist-swap-*` 校验为真实目录而非 symlink；`z3-solver` 不再作为 bundle external，`packages/cj/package.json` 移除未使用的 `z3-solver` 依赖；根 `pnpm build` 在 `tsc -b --force` 前先执行 `tsc -b --clean`。
 
+### 5.4 写入完成协议
+
+注入的 `CliOutput` 可以在 `write` 之外声明可选的 `completion` 字段，明确指定自定义 writer 的完成协议：
+
+| `completion` | 完成语义 |
+| --- | --- |
+| `"sync"` | `write(chunk)` 同步返回即完成；返回值不被等待，抛出异常视为写入失败 |
+| `"promise"` | `write(chunk)` 必须返回 Promise / thenable，CLI 等待其兑现；拒绝视为写入失败 |
+| `"callback"` | CLI 传入回调：2 参数 writer 收到 `(chunk, callback)`，3 参数 writer 收到 `(chunk, undefined, callback)`，0 / 1 参数与 rest 参数 writer 收到尾参数回调（同时位于参数索引 1，兼容 `arguments`）；回调错误或延迟 `error` 事件视为写入失败 |
+
+Node Writable 始终保留原生回调结算，不因 `completion` 声明改变。声明了协议的路径不读取函数源码，也不以固定超时推断成功；同步抛错、Promise 拒绝与延迟 EPIPE（回调错误或 `error` 事件）都会以退出码 1 失败，stdout 失败时不会发布声称成功的 `--audit` 审计文件。
+
+未声明 `completion` 的自定义 writer 保持原有启发式分派（参数个数、函数源码检查与 Promise-like 返回值）。同步 rest 参数 writer（例如 `write(...args) { return true; }`）应显式声明 `completion: "sync"`，否则旧分派会把它当作等待回调的 writer；该歧义仍然保留，移除旧启发式分派留给后续破坏性版本。
+
 ## 6. 退出码与报告判读
 
 - **0**：命令完成。报告中的 `complete: false` / `truncated: true` 只表示

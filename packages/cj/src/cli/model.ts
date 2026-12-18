@@ -104,6 +104,7 @@ export type ParsedCliArgs = { help: true } | CliModel;
 export interface CliOutput {
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- injected stream writes may return void, backpressure boolean, or a promise
   write: (chunk: string) => unknown;
+  completion?: "sync" | "promise" | "callback";
 }
 
 /** Injectable streams so the CLI runner stays testable. */
