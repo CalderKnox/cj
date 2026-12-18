@@ -1416,7 +1416,7 @@ cj:deadBindingsPass a cj:StructuralTransformPass ;
 
 cj:es6SyntaxPass a cj:TransformPass ;
     rdfs:label "es6Syntax"@en ;
-    rdfs:comment "ES6+ 语法恢复（受限子集）：var→let/const、解构、箭头、模板串、属性简写、可选链/空值合并。循环头 var→let 需要无闭包捕获（含类实例字段延迟求值）、无循环外读写、无 TDZ、无重复声明、无 Annex B 块级同名函数与 var 冲突、绑定名不是受限保留字且无动态作用域；箭头 / 方法简写拒绝重复参数与生成器 / async 上下文中的 yield / await 参数标识符；模板串 / 条件访问 / 解构只接受声明符为普通标识符且未被全局对象别名改写的绑定，脚本作用域 var / let / hoisted 绑定若可被间接 eval / Function 改写同样以 global-alias 拒绝（顶层 const 保留），条件访问拒绝 for-in/of 迭代绑定被当作静态 undefined；模板 pre-pass 仅跳过被接受 + 链的叶子，保留嵌套在非字符串 + 链中的模板；{ a: function (...) {} } 仅在对象是局部不可重绑定绑定且函数身份只用于直接调用 / 成员赋值、对象成员全为静态键数据/函数且无 spread / __proto__ / 兄弟方法或继承 this 观察、未被字符串或非字符串 __proto__ 键 / arguments.callee（仅词法绑定视为遮蔽）暴露、函数成员体不引用 super 时恢复为方法简写；shorthandPrePass 同样执行 dynamic-scope 拒绝。"@zh ;
+    rdfs:comment "ES6+ 语法恢复（受限子集）：var→let/const、解构、箭头、模板串、属性简写、可选链/空值合并。循环头 var→let 需要无闭包捕获（含类实例字段延迟求值）、无循环外读写、无 TDZ、无重复声明、无 Annex B 块级同名函数与 var 冲突、绑定名不是受限保留字且无动态作用域；箭头 / 方法简写拒绝重复参数与生成器 / async 上下文中的 yield / await 参数标识符；模板串 / 条件访问 / 解构只接受声明符为普通标识符且未被全局对象别名改写的绑定，脚本作用域 var / let / hoisted 绑定若可被间接 eval / Function 改写同样以 global-alias 拒绝（顶层 const 保留），条件访问拒绝 for-in/of 迭代绑定被当作静态 undefined；模板 pre-pass 仅跳过被接受 + 链的叶子，保留嵌套在非字符串 + 链中的模板；{ a: function (...) {} } 仅在对象是局部不可重绑定绑定且函数身份只用于直接调用或可静态证明为不可调用原始值的成员赋值、对象成员全为静态键数据/函数且无 spread / __proto__ / 兄弟方法或继承 this 观察、未被字符串或非字符串 __proto__ 键 / arguments.callee（仅词法绑定视为遮蔽）暴露、函数成员体不引用 super 且 this 成员写入仅限静态原始值直接赋值时恢复为方法简写；shorthandPrePass 同样执行 dynamic-scope 拒绝。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/syntax/es6/index.ts" ;
     cj:hasGuard cj:es6ForHeadBindingGuard ;
     cj:hasGuard cj:es6LocalMethodIdentityGuard ;
@@ -1442,9 +1442,10 @@ cj:es6ForHeadBindingGuard a cj:Guard ;
 
 cj:es6LocalMethodIdentityGuard a cj:Guard ;
     rdfs:label "es6-local-method-identity"@en ;
-    rdfs:comment "{ a: function (...) {} } → { a(...) {} } 的静态证明：对象字面量必须绑定在函数局部的不可重绑定标识符上；函数必须是匿名函数表达式；对象的每个引用只能是直接成员调用 obj.a(...) 或成员赋值 obj.a = ...；任何身份读取（传参、返回、new、prototype / name / length、解构、展开、反射、arguments.callee）都拒绝，形如 arguments[\"callee\"] / 模板键 / 动态键 / 别名逃逸的 arguments 用法同样拒绝；方法体不得通过 this.a / this[动态键] 读取自身或兄弟函数键、不得访问继承的 this 键、也不得把 this 作为值传出；对象成员必须全为静态键数据/函数且拒绝 spread / __proto__ / 未知可调用值；标识符或字符串字面量 __proto__ 键拒绝。方法保留 this / arguments / length / 推断 name，只移除可构造性与 prototype。"@zh ;
+    rdfs:comment "{ a: function (...) {} } → { a(...) {} } 的静态证明：对象字面量必须绑定在函数局部的不可重绑定标识符上；函数必须是匿名函数表达式；对象的每个引用只能是直接成员调用 obj.a(...) 或静态可证为不可调用原始值的直接成员赋值 obj.a = ...（函数、未知别名、条件结果与其他未证明写入以 identity-escape 拒绝）；任何身份读取（传参、返回、new、prototype / name / length、解构、展开、反射、arguments.callee）都拒绝，形如 arguments[\"callee\"] / 模板键 / 动态键 / 别名逃逸的 arguments 用法同样拒绝；方法体不得通过 this.a / this[动态键] 读取自身或兄弟函数键、不得访问继承的 this 键、也不得把 this 作为值传出，this 成员写入同样只允许静态可证原始值直接赋值（复合赋值、更新、删除、解构目标与可调用 / 未知值写入以 identity-escape 拒绝）；对象成员必须全为静态键数据/函数且拒绝 spread / __proto__ / 未知可调用值；标识符或字符串字面量 __proto__ 键拒绝。方法保留 this / arguments / length / 推断 name，只移除可构造性与 prototype。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/syntax/es6/shorthand-properties.ts" ;
     cj:guardCode "local-method-identity" ;
+    cj:evidence "packages/restore/src/transformer/syntax/es6/shorthand-properties.ts restricts object and this member assignments to statically provable non-callable primitive values and packages/verification/src/restore/es6-syntax.test.ts covers F01 direct / this callable injection refusal, pass, default restoreProgram, closed-runtime differential and idempotence" ;
     cj:documentedIn cj:reconstructionClosedScopeDoc ;
     cj:verifiedBy cj:testUnitLane .
 

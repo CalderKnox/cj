@@ -396,19 +396,31 @@ function methodBodySafe(
         }
 
         if (key === keyName) {
-          unsafe = "method-self-reference";
+          unsafe =
+            thisMemberWriteReason(parent) === null
+              ? "method-self-reference"
+              : "identity-escape";
           thisPath.stop();
           return;
         }
 
         if (functionKeys.has(key)) {
-          unsafe = "method-sibling-reference";
+          unsafe =
+            thisMemberWriteReason(parent) === null
+              ? "method-sibling-reference"
+              : "identity-escape";
           thisPath.stop();
           return;
         }
 
         if (!dataKeys.has(key)) {
           unsafe = "inherited-this-key";
+          thisPath.stop();
+          return;
+        }
+
+        if (thisMemberWriteReason(parent) !== null) {
+          unsafe = "identity-escape";
           thisPath.stop();
         }
 
@@ -668,10 +680,16 @@ function analyzeObjectUsage(binding: Binding, ownKeys: ReadonlySet<string>) {
 
     if (
       usePath.isAssignmentExpression() &&
-      usePath.node.left === memberPath.node &&
-      usePath.node.operator === "="
+      usePath.node.left === memberPath.node
     ) {
-      continue;
+      if (
+        usePath.node.operator === "=" &&
+        isStaticPrimitiveAssignmentValue(usePath.node.right, usePath)
+      ) {
+        continue;
+      }
+
+      return fail("identity", "identity-escape");
     }
 
     if (
@@ -685,6 +703,196 @@ function analyzeObjectUsage(binding: Binding, ownKeys: ReadonlySet<string>) {
   }
 
   return { ok: true as const };
+}
+
+/**
+ * `this.x` 只能作为读取或静态原始值直接写入使用。
+ *
+ * 写入已有数据键的可调用值会让方法体在后续调用中观察被转换函数与普通函数
+ * 的 `prototype` / 可构造性差异；复合赋值、更新、删除、解构与 for-in/of
+ * 左值同样不是可直接证明的原始值写入，保守拒绝。
+ */
+function thisMemberWriteReason(memberPath: NodePath<t.MemberExpression>) {
+  const parent = memberPath.parentPath;
+
+  if (!parent?.node) {
+    return null;
+  }
+
+  if (parent.isAssignmentExpression()) {
+    if (parent.node.left !== memberPath.node) {
+      return null;
+    }
+
+    return parent.node.operator === "=" &&
+      isStaticPrimitiveAssignmentValue(parent.node.right, parent)
+      ? null
+      : "identity-escape";
+  }
+
+  if (parent.isUpdateExpression() && parent.node.argument === memberPath.node) {
+    return "identity-escape";
+  }
+
+  if (
+    parent.isUnaryExpression() &&
+    parent.node.operator === "delete" &&
+    parent.node.argument === memberPath.node
+  ) {
+    return "identity-escape";
+  }
+
+  if (parent.isForInStatement() && parent.node.left === memberPath.node) {
+    return "identity-escape";
+  }
+
+  if (parent.isForOfStatement() && parent.node.left === memberPath.node) {
+    return "identity-escape";
+  }
+
+  if (isDestructuringWriteTarget(memberPath)) {
+    return "identity-escape";
+  }
+
+  return null;
+}
+
+/** 成员表达式是否位于赋值 / for-in/of 左侧的解构目标中。 */
+function isDestructuringWriteTarget(memberPath: NodePath) {
+  let current: NodePath | null = memberPath;
+
+  while (current?.node) {
+    const parent: NodePath | null = current.parentPath;
+
+    if (!parent?.node) {
+      return false;
+    }
+
+    if (parent.isAssignmentExpression()) {
+      return parent.node.left === current.node;
+    }
+
+    if (parent.isForInStatement() || parent.isForOfStatement()) {
+      return parent.node.left === current.node;
+    }
+
+    if (parent.isVariableDeclarator()) {
+      return parent.node.id === current.node;
+    }
+
+    if (
+      parent.isArrayPattern() ||
+      parent.isObjectPattern() ||
+      parent.isAssignmentPattern() ||
+      parent.isRestElement()
+    ) {
+      current = parent;
+      continue;
+    }
+
+    if (
+      parent.isObjectProperty() &&
+      parent.parentPath?.isObjectPattern() &&
+      parent.node.value === current.node
+    ) {
+      current = parent;
+      continue;
+    }
+
+    return false;
+  }
+
+  return false;
+}
+
+const PRIMITIVE_UNARY_OPERATORS: ReadonlySet<string> = new Set([
+  "-",
+  "+",
+  "~",
+  "!",
+  "void",
+  "typeof",
+]);
+
+/**
+ * 赋值右侧是否静态可证为不可调用原始值。
+ *
+ * 接受原始字面量、无 tag 模板串、结果为原始值的 unary / binary 表达式，以及
+ * 未绑定的 `undefined` / `NaN` / `Infinity` 或非 Program 作用域内恒定的原始
+ * 值绑定；函数、对象、条件 / 逻辑 / 序列结果、调用返回值与未知别名一律拒绝。
+ */
+function isStaticPrimitiveAssignmentValue(
+  node: t.Node | null | undefined,
+  path: NodePath | null | undefined,
+  seen = new Set<Binding>()
+): boolean {
+  if (!node) {
+    return false;
+  }
+
+  if (
+    t.isNumericLiteral(node) ||
+    t.isStringLiteral(node) ||
+    t.isBooleanLiteral(node) ||
+    t.isNullLiteral(node) ||
+    node.type === "BigIntLiteral" ||
+    t.isTemplateLiteral(node) ||
+    t.isBinaryExpression(node)
+  ) {
+    return true;
+  }
+
+  if (t.isUnaryExpression(node)) {
+    return PRIMITIVE_UNARY_OPERATORS.has(node.operator);
+  }
+
+  if (!t.isIdentifier(node)) {
+    return false;
+  }
+
+  const binding = path?.scope.getBinding(node.name);
+
+  if (!binding) {
+    return (
+      node.name === "undefined" ||
+      node.name === "NaN" ||
+      node.name === "Infinity"
+    );
+  }
+
+  if (
+    !binding.constant ||
+    binding.scope.path.isProgram() ||
+    seen.has(binding)
+  ) {
+    return false;
+  }
+
+  const bindingPath = binding.path;
+
+  if (!bindingPath?.isVariableDeclarator()) {
+    return false;
+  }
+
+  const id = bindingPath.node.id;
+
+  if (!t.isIdentifier(id) || id.name !== node.name) {
+    return false;
+  }
+
+  const init = bindingPath.node.init;
+
+  if (!init) {
+    return false;
+  }
+
+  seen.add(binding);
+
+  try {
+    return isStaticPrimitiveAssignmentValue(init, bindingPath, seen);
+  } finally {
+    seen.delete(binding);
+  }
 }
 
 /** 能够真正遮蔽隐式 `arguments` 对象的绑定种类（`var` / `hoisted` 不算）。 */

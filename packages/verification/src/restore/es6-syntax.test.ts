@@ -6,6 +6,7 @@ import type * as t from "@babel/types";
 import { transformSync } from "@cj/core/utils/babel.js";
 import { verifyEquivalence } from "@cj/engine/equivalence.js";
 import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
+import { createClosedRuntime, restoreProgram } from "@cj/restore";
 import { buildPlugins } from "@cj/restore/deobfuscate.js";
 import type {
   DecisionAudit,
@@ -341,6 +342,42 @@ const ACCEPT_CASES: readonly AcceptCase[] = [
     expect(code) {
       expect(code).toContain("a()");
       expect(code).toContain("this.x");
+    },
+  },
+  {
+    name: "method keeps safe primitive this assignment",
+    input:
+      "(function () { const o = { x: 0, a: function () { this.x = 1; return this.x; } }; return o.a(); })();",
+    kind: "shorthand-property",
+    check: "local-method-identity",
+    code: "method-shorthand",
+    expect(code) {
+      expect(code).toContain("a()");
+      expect(code).toContain("this.x = 1");
+    },
+  },
+  {
+    name: "method keeps safe primitive member assignment",
+    input:
+      "(function () { const o = { x: 0, a: function () { return this.x + 1; } }; o.x = 2; return o.a(); })();",
+    kind: "shorthand-property",
+    check: "local-method-identity",
+    code: "method-shorthand",
+    expect(code) {
+      expect(code).toContain("a()");
+      expect(code).toContain("o.x = 2");
+    },
+  },
+  {
+    name: "method keeps constant primitive alias assignment",
+    input:
+      "(function () { const o = { x: 0, a: function () { return this.x + 1; } }; const next = 2; o.x = next; return o.a(); })();",
+    kind: "shorthand-property",
+    check: "local-method-identity",
+    code: "method-shorthand",
+    expect(code) {
+      expect(code).toContain("a()");
+      expect(code).toContain("o.x = next");
     },
   },
   {
@@ -1229,6 +1266,96 @@ const REFUSE_CASES = [
     code: "super-reference",
     retain: "a: function",
   },
+  {
+    name: "direct member assignment injects a callable function",
+    input:
+      "(function () { const o = { x: 0, m: function () {} }; o.x = function () { return !!this.m.prototype; }; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "method this assignment injects a callable function",
+    input:
+      "(function () { const o = { x: 0, m: function () {}, set: function () { this.x = function () { return !!this.m.prototype; }; } }; o.set(); return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "method this assignment injects a callable function into a sibling key",
+    input:
+      "(function () { const o = { m: function () {}, set: function () { this.m = function () { return !!this.m.prototype; }; } }; o.set(); return 1; })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "member assignment injects a callable alias",
+    input:
+      "(function () { const inject = function () { return !!this.m.prototype; }; const o = { x: 0, m: function () {} }; o.x = inject; return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "method this assignment injects a callable alias",
+    input:
+      "(function () { const inject = function () { return !!this.m.prototype; }; const o = { x: 0, m: function () {}, set: function () { this.x = inject; } }; o.set(); return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "member assignment injects a closure-returned function",
+    input:
+      "(function () { const o = { x: 0, m: function () {} }; const make = function () { return function () { return !!this.m.prototype; }; }; o.x = make(); return o.x(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "member assignment injects an unknown call result",
+    input:
+      "(function (inject) { const o = { x: 0, m: function () {} }; o.x = inject(); return o.x(); })(function () { return function () { return !!this.m.prototype; }; });",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "member assignment injects a conditional function",
+    input:
+      "(function (flag) { const o = { x: 0, m: function () {} }; o.x = flag ? function () { return !!this.m.prototype; } : 1; return o.x(); })(true);",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "method body reads prototype of a converted method",
+    input:
+      "(function () { const o = { m: function () {} }; return typeof o.m.prototype; })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
+  {
+    name: "property descriptor observes a converted method",
+    input:
+      '(function () { const o = { m: function () {} }; return Object.getOwnPropertyDescriptor(o, "m").value === o.m; })();',
+    kind: "shorthand-property",
+    check: "identity",
+    code: "identity-escape",
+    retain: "m: function",
+  },
 ];
 
 describe("es6Syntax · refuse", () => {
@@ -1665,5 +1792,144 @@ describe("es6Syntax · shorthand pre-pass", () => {
     });
 
     expect(oracle.status).toBe("equivalent");
+  });
+});
+
+const F01_DIRECT = [
+  "function f() {",
+  "  const o = {",
+  "    x: 0,",
+  "    m: function () {},",
+  "  };",
+  "  o.x = function () {",
+  "    return !!this.m.prototype;",
+  "  };",
+  "  return o.x();",
+  "}",
+].join("\n");
+
+const F01_THIS = [
+  "function f() {",
+  "  const o = {",
+  "    x: 0,",
+  "    m: function () {},",
+  "    set: function () {",
+  "      this.x = function () {",
+  "        return !!this.m.prototype;",
+  "      };",
+  "    },",
+  "  };",
+  "  o.set();",
+  "  return o.x();",
+  "}",
+].join("\n");
+
+async function expectF01True(original: string, transformed: string) {
+  const runtime = await createClosedRuntime();
+
+  try {
+    const left = runtime.evaluate(`${original}\nf();`);
+    const right = runtime.evaluate(`${transformed}\nf();`);
+
+    expect(left.ok).toBe(true);
+    expect(left.error).toBeNull();
+    expect(left.value).toBe(true);
+    expect(right.ok).toBe(true);
+    expect(right.error).toBeNull();
+    expect(right.value).toBe(true);
+  } finally {
+    await runtime.dispose();
+  }
+}
+
+describe("es6Syntax · shorthand identity regression", () => {
+  const CASES = [
+    {
+      name: "direct member assignment",
+      input: F01_DIRECT,
+      retained: ["m: function"],
+    },
+    {
+      name: "this assignment",
+      input: F01_THIS,
+      retained: ["m: function", "set: function"],
+    },
+  ] as const;
+
+  for (const testCase of CASES) {
+    it(`rejects ${testCase.name} injection in the pass`, async () => {
+      const { code, entries } = transform(testCase.input);
+
+      expect(
+        decisions(entries, {
+          kind: "shorthand-property",
+          verdict: "reject",
+          check: "identity",
+          code: "identity-escape",
+        }).length
+      ).toBeGreaterThan(0);
+
+      for (const snippet of testCase.retained) {
+        expect(code).toContain(snippet);
+      }
+
+      expect(code).not.toContain("m()");
+      await expectF01True(testCase.input, code);
+    });
+
+    it(`rejects ${testCase.name} injection in default restoreProgram`, async () => {
+      const restored = await restoreProgram(testCase.input, { replays: 1 });
+
+      expect(restored.audit.status).toBe("verified");
+
+      for (const snippet of testCase.retained) {
+        expect(restored.code).toContain(snippet);
+      }
+
+      expect(restored.code).not.toContain("m()");
+      await expectF01True(testCase.input, restored.code);
+    });
+
+    it(`matches ${testCase.name} injection behavior in the closed runtime`, async () => {
+      const { code } = transform(testCase.input);
+      const report = await verifyEquivalence(
+        `${testCase.input}\nf();`,
+        `${code}\nf();`,
+        { replays: 1 }
+      );
+
+      expect(report.status).toBe("equivalent");
+      await expectF01True(testCase.input, code);
+    });
+  }
+
+  it("keeps shorthand recovery and rebuilding idempotent", () => {
+    const inputs = [
+      "(function () { const o = { x: 0, a: function () { this.x = 1; return this.x; } }; o.x = 2; return o.a(); })();",
+      F01_DIRECT,
+      F01_THIS,
+    ];
+
+    for (const input of inputs) {
+      const first = transform(input);
+      const second = transform(first.code);
+
+      expect(second.code).toBe(first.code);
+
+      const rebuilt = rebuildBundle(input, {
+        adjudication: "full",
+        transforms: { es6Syntax: true },
+      });
+
+      expect(rebuilt.audit.status).toBe("verified");
+
+      const rebuiltAgain = rebuildBundle(rebuilt.code, {
+        adjudication: "full",
+        transforms: { es6Syntax: true },
+      });
+
+      expect(rebuiltAgain.code).toBe(rebuilt.code);
+      expect(rebuiltAgain.audit.idempotent).toBe(true);
+    }
   });
 });
