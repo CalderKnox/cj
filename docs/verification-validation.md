@@ -158,7 +158,9 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 
 第六轮加固补充：配置合并 / 校验拒绝 `__proto__` / `constructor` / `prototype` 键、非对象 override、未知 `confirm.requireUpstream` 与空白 waiver；证据路径拒绝绝对路径 / 逃逸与未知 stage，畸形 JSON 不视为存在；`packages/verification/src/vv/harness/execute.ts` 使用 null-prototype 沙箱与 context-realm 包装阻断 `constructor.constructor` 逃逸；`stable.ts` 区分稀疏数组空洞与 `[]` / `[undefined]`；detect 的不可解析输入不再崩溃且 baseline 更新使用注入时钟并校验 schemaVersion；corpus 校验 `expected.value` 字符串、capabilities 布尔与已知 options 字段；verify 缺 expected value 失败；test / accept 最低测试数使用 `executed`；confirm 要求当前语料全部有 verify 记录、仅 COST 的 skip 按成本证据接受且其余优化 skip 不算通过、manifest 有 git 信息但当前不可用或 commit 不同失败；accept 校验各必需 artifact 的 presence / payloadHash、content/git 绑定、`verify.semantic` 的 matched/executed/validation 计数与 waiver 到期边界 `expires <= now`；standalone confirm/accept 绑定当前环境，空或全量 `--skip` 拒绝；lint lane 拒绝畸形报告 / spawn 错误 / 非零无诊断，syntax 配置 JSON 缺失失败；worktree hash 拒绝越界路径并哈希 symlink target；transform 缓存键包含源码 SHA-256；scoreboard 拒绝空集合并正确处理箭头 / 函数表达式 decoder；runtime-monitor 对每个用例克隆深冻结选项并按身份/值快照识别内建变更。
 
-`check/ontology` 需要 `open-ontologies` CLI 在 `PATH` 上（或通过 `OPEN_ONTOLOGIES_BIN` / `check.ontology.binary` 指定）。CI 固定安装 `v2.1.0` 的 `open-ontologies-x86_64-unknown-linux-gnu` 并校验 SHA-256；本地可用同一 release 中对应平台的二进制（不强制该版本，低于 v2.1.0 时以实际命令支持为准）。工具缺失是 **fail-closed**：不会跳过。
+`check/ontology` 需要 `open-ontologies` CLI 在 `PATH` 上（或通过 `OPEN_ONTOLOGIES_BIN` / `check.ontology.binary` 指定）。CI 固定安装 `v2.1.0` 的 `open-ontologies-x86_64-unknown-linux-gnu` 并校验 SHA-256；本地可用同一 release 中对应平台的二进制（不强制该版本，低于 v2.1.0 时以实际命令支持为准）。工具缺失是 **fail-closed**：不会跳过。`check/ontology` 查询并校验 `cj:sourceFile`；`packages/verification/src/ontology-facts.test.ts` 还解析事实中的源码 / 测试证据路径（包括仓库内简写、通配和相对引用），未解析的证据不会被当作当前支持。
+
+`test/accept` 的门禁使用显式 `executed`，并拒绝 pending / todo 测试；`confirm` 还校验 manifest 中每个 case 的 kind、源码 hash、options hash 与 capabilities 绑定。
 
 `packages/verification/src/vv/baselines/api.json` 记录公共 API 的 type / arity；有意变更后需更新
 基线（`captureApi()` 会生成当前快照），否则 `check/api-compat` 会按
@@ -218,7 +220,9 @@ lane 结果写入 `03-verify.json` 的顶层 `validations`。
   - `validate/restore` 验证不同 `inputHash` 与不同运行时配置（`configHash`）会改变 hash，并断言局部 reject 语义；
   - `validate/rebuild` 验证不同 `inputHash` 与不同 `sourceType` 会改变 hash；
   - decision 单元测试对 `inputHash` / `outputHash` / `configHash` / `environmentHash` / `resolvedSourceType` / `stopReason` / `converged` 逐字段验证 hash 敏感性。
-- **evidenceHash 格式**：可选字段；出现时必须匹配 `^sha256:[0-9a-f]{64}$`（小写 hex），由 `adjudicationFindings()` 直接校验。fuzz、scalar 与 verified reduction 的裁决统一使用 `sha256:<hex>`； `audit.equivalence.evidenceHash` 自身仍是裸 hex，只有裁决字段会被规范化。`packages/restore/src/model/decision.ts` 在 `evidence` 存在时直接由 `sha256:${hashJson(evidence)}` 派生 `evidenceHash`，拒绝/覆盖不匹配的调用方哈希；同一 `anchorId` 重复记录且 verdict 相同时合并确定性细节，实质差异计入 `conflicts`。静态 `observable-write` 拒绝没有证据哈希，字段缺省而不是伪造空值。
+  - `adjudicationFindings()` 通过同一次审计的隐藏证明载荷（或显式 full decisions + binding）重算 `DecisionAudit.hash`；缺少重算材料、任意合法格式 hash、决策内容变更或 binding 变更均失败关闭。
+- **证据 envelope 与阶段顺序**：`loadArtifacts()` 必须校验每份阶段文件的 `evidence.schemaVersion`、`stage`、`artifact`、`payloadHash`、`chainHash` 与 `writtenAt`；`confirm` / `accept` 再独立重算 payload / chain，避免把 envelope 字段本身作为信任根。`createEvidenceWriter()` 只接受 manifest 声明的阶段且按 `STAGE_ORDER` 追加，重复、乱序或未声明阶段直接拒绝。
+- **evidenceHash 格式**：可选字段；出现时必须匹配 `^sha256:[0-9a-f]{64}$`（小写 hex），且必须等于 evidence 内容的规范化哈希，由 `adjudicationFindings()` 直接校验。fuzz、scalar 与 verified reduction 的裁决统一使用 `sha256:<hex>`； `audit.equivalence.evidenceHash` 自身仍是裸 hex，只有裁决字段会被规范化。`packages/restore/src/model/decision.ts` 在 `evidence` 存在时直接由 `sha256:${hashJson(evidence)}` 派生 `evidenceHash`；调用方提供的哈希会先校验格式，随后以 evidence 内容的规范化哈希为准。
 - **局部 reject 语义**：`summary.reject > 0` 不得被当作全局失败；只有 `audit.status` / `audit.rejection` 决定是否 `reverted` / `unverified`。 `status: "verified"` 的结果可以携带 pass 级 reject；`validate/rebuild` 与 `validate/restore` 都用 `var top = 1; top;` 这类 fixture 断言 `verified + rejection === null + summary.reject > 0` 同时成立。
 - **预算**：截断只允许减少序列化的 `decisions`，不得改变 `summary` 计数；
   相同输入与配置下 `hash` 必须保持稳定。

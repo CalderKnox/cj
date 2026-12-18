@@ -8,6 +8,15 @@
 
 **默认调用无需迁移。** 需要复核分支时，按需开启[分支证据与来源追溯](docs/insight-engine.md)。下方先列使用方式，再列验证门禁与各轮回归记录。
 
+### 本批次结论（2026-12-18）
+
+本批次将源码身份、恢复安全、重建指标和 V&V 证据链收敛为可独立审查的原子提交；默认 API、CLI 默认值和 fail-closed 边界不变。目标行为均有接受与拒绝回归，并已通过定向回归测试。
+
+- **源码身份**：fatal UTF-8 解码保留 BOM，CLI、动态证据与 SHA-256 / source hash 对输入字节保持一致。
+- **恢复安全**：`using` / `await using` 资源声明不再进入死绑定或归约候选；序列拆分拒绝会改变匿名函数 / 箭头 / 类 `name` inference 的场景。
+- **重建与证据**：静态字面量表只解析稳定、自有且未逃逸的键；adjudication hash 必须由同一次审计的证明载荷重算；阶段 envelope、manifest 顺序、case 绑定和显式 `executed` 测试计数均 fail-closed。
+- **验证**：10 个受影响测试文件、299 个定向测试通过；完整 typecheck、lint、format、V&V 与远端 CI 仍是合并前门禁。
+
 ### 洞察与分析
 
 - 新增可选的分支证据投影：`investigate(..., { insight: { branches: true } })` 将计划内探针与抽象可行性、常量 / 路径剪枝和源码指纹绑定的动态观察对齐；未观察不等于不可达，冲突见 `status`，预算截断见 `limitations`。
