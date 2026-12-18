@@ -31,6 +31,23 @@ export interface EnvironmentGit {
   reason?: string | null;
 }
 
+/** 工作树摘要算法版本；版本变化时旧摘要证据必须整链重新生成。 */
+export const WORKTREE_DIGEST_VERSION = "cj-worktree-v2" as const;
+
+/** 工作树摘要版本字面量。 */
+export type WorktreeDigestVersion = typeof WORKTREE_DIGEST_VERSION;
+
+/** 工作树条目类型；文件与符号链接不能仅凭内容 / 链接文本字节区分。 */
+export type WorktreeEntryKind = "file" | "symlink" | "issue";
+
+/** 进入工作树摘要的单个条目。 */
+export interface WorktreeEntry {
+  path: string;
+  kind: WorktreeEntryKind;
+  hash: string | null;
+  reason?: string;
+}
+
 /** 工作树中单个路径的不可读原因。 */
 export interface EnvironmentWorktreeIssue {
   path: string;
@@ -40,10 +57,33 @@ export interface EnvironmentWorktreeIssue {
 /** 工作树内容指纹；无法计算时记录原因。 */
 export interface EnvironmentWorktree {
   available: boolean;
+  digestVersion?: WorktreeDigestVersion;
   hash: string | null;
   files: number | null;
   reason?: string | null;
   issues?: EnvironmentWorktreeIssue[];
+}
+
+/** 工作树摘要版本 / 条目问题；旧版本或问题条目不能通过重验。 */
+export interface WorktreeRevalidationIssue {
+  [key: string]: string | null;
+  stage: "manifest" | "current";
+  field: "digestVersion" | "issues";
+  code: "worktree-digest-version-mismatch" | "worktree-entry-issue";
+  expected: WorktreeDigestVersion | null;
+  actual: string | null;
+  path: string | null;
+  reason: string | null;
+}
+
+/** manifest 中工作树快照的可重验视图（兼容旧版缺少 digestVersion 的文档）。 */
+export interface WorktreeRevalidationSnapshot {
+  available?: boolean;
+  hash?: string | null;
+  files?: number | null;
+  reason?: string | null;
+  digestVersion?: string | null;
+  issues?: readonly { path?: string; reason?: string }[];
 }
 
 /** 一次 V&V 运行的可复现环境指纹。 */
@@ -166,7 +206,8 @@ export function collectWorktree(
 
   const worktree: EnvironmentWorktree = {
     available: true,
-    hash: hashJson(entries),
+    digestVersion: WORKTREE_DIGEST_VERSION,
+    hash: hashJson({ version: WORKTREE_DIGEST_VERSION, entries }),
     files: entries.length,
     reason: issues[0]?.reason ?? null,
     ...(issues.length === 0 ? {} : { issues }),
@@ -199,11 +240,13 @@ function worktreeEntry(
     if (stat.isSymbolicLink()) {
       try {
         const link = fs.readlinkSync(target);
-
-        return {
+        const entry: WorktreeEntry = {
           path: relative,
-          hash: sha256Bytes(Buffer.from(`symlink:${link}`, "utf-8")),
+          kind: "symlink",
+          hash: sha256Bytes(Buffer.from(link, "utf-8")),
         };
+
+        return entry;
       } catch (error) {
         return failedEntry(relative, "readlink", fsErrorCode(error), issues);
       }
@@ -221,8 +264,13 @@ function worktreeEntry(
 
     try {
       const content = fs.readFileSync(target);
+      const entry: WorktreeEntry = {
+        path: relative,
+        kind: "file",
+        hash: sha256Bytes(content),
+      };
 
-      return { path: relative, hash: sha256Bytes(content) };
+      return entry;
     } catch (error) {
       return failedEntry(relative, "read", fsErrorCode(error), issues);
     }
@@ -261,8 +309,87 @@ function issueEntry(
   issues: EnvironmentWorktreeIssue[]
 ) {
   issues.push({ path: relative, reason });
+  const entry: WorktreeEntry = {
+    path: relative,
+    kind: "issue",
+    hash: null,
+    reason,
+  };
 
-  return { path: relative, hash: null, reason };
+  return entry;
+}
+
+/**
+ * 确认 / 验收时的摘要迁移与条目完整性检查：旧版本摘要（例如未记录
+ * `digestVersion` 的 v1 manifest）必须整链重新生成，不能只复用哈希。
+ */
+export function evaluateWorktreeRevalidation(
+  recordedWorktree: WorktreeRevalidationSnapshot | null | undefined,
+  currentWorktree: WorktreeRevalidationSnapshot | null | undefined
+) {
+  const problems: WorktreeRevalidationIssue[] = [];
+
+  for (const [stage, worktree] of [
+    ["manifest", recordedWorktree],
+    ["current", currentWorktree],
+  ] as const) {
+    if (!worktree) {
+      continue;
+    }
+
+    const digestVersion: unknown = Reflect.get(worktree, "digestVersion");
+    const version = typeof digestVersion === "string" ? digestVersion : null;
+
+    if (version !== WORKTREE_DIGEST_VERSION) {
+      problems.push({
+        stage,
+        field: "digestVersion",
+        expected: WORKTREE_DIGEST_VERSION,
+        actual: version,
+        path: null,
+        code: "worktree-digest-version-mismatch",
+        reason:
+          "worktree digest evidence must use cj-worktree-v2 and regenerate the full evidence chain",
+      });
+    }
+
+    const issues: unknown = Reflect.get(worktree, "issues");
+
+    if (Array.isArray(issues)) {
+      for (const entry of issues) {
+        if (typeof entry !== "object" || entry === null) {
+          problems.push({
+            stage,
+            field: "issues",
+            expected: null,
+            actual: null,
+            path: null,
+            code: "worktree-entry-issue",
+            reason: "worktree entry issue",
+          });
+          continue;
+        }
+
+        const pathValue: unknown = Reflect.get(entry, "path");
+        const reasonValue: unknown = Reflect.get(entry, "reason");
+
+        problems.push({
+          stage,
+          field: "issues",
+          expected: null,
+          actual: null,
+          path: typeof pathValue === "string" ? pathValue : null,
+          code: "worktree-entry-issue",
+          reason:
+            typeof reasonValue === "string"
+              ? reasonValue
+              : "worktree entry issue",
+        });
+      }
+    }
+  }
+
+  return problems;
 }
 
 function isPathOutside(root: string, target: string) {

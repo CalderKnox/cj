@@ -12,6 +12,7 @@ import type {
   EnvironmentGit,
   EnvironmentWorktree,
 } from "../harness/environment.js";
+import { evaluateWorktreeRevalidation } from "../harness/environment.js";
 import { compareText, sha256, stableStringify } from "../harness/stable.js";
 import { STAGE_ORDER } from "../stage-order.js";
 import type { StageName } from "../stage-order.js";
@@ -842,8 +843,22 @@ function checkWorktree(
   currentWorktree: EnvironmentWorktree | undefined
 ) {
   const result = evaluateWorktreeBinding(ctx.manifest, currentWorktree);
+  const revalidationIssues = evaluateWorktreeRevalidation(
+    ctx.manifest?.environment?.worktree,
+    currentWorktree
+  );
+  const failures: JsonValue[] = [...result.issues, ...revalidationIssues];
 
-  return result.ok
-    ? pass("worktree-binding", result.detail)
-    : fail("worktree-binding", result.detail);
+  if (failures.length === 0) {
+    return pass("worktree-binding", result.detail);
+  }
+
+  const base =
+    typeof result.detail === "object" &&
+    result.detail !== null &&
+    !Array.isArray(result.detail)
+      ? result.detail
+      : {};
+
+  return fail("worktree-binding", { ...base, failures });
 }

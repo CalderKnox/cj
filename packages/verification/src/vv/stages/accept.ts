@@ -10,6 +10,7 @@ import {
   manifestBaselinePath,
   manifestConfigBindingIssues,
 } from "../evidence.js";
+import { evaluateWorktreeRevalidation } from "../harness/environment.js";
 import type { StageName } from "../stage-order.js";
 import type {
   AcceptanceCriterion,
@@ -541,7 +542,11 @@ function bindingIssues(ctx: StageContext) {
     failures.push(
       ...evaluateGitBinding(ctx.manifest, currentEnvironment.git).issues,
       ...evaluateWorktreeBinding(ctx.manifest, currentEnvironment.worktree)
-        .issues
+        .issues,
+      ...evaluateWorktreeRevalidation(
+        ctx.manifest.environment?.worktree,
+        currentEnvironment.worktree
+      )
     );
   } else {
     failures.push({ stage: "manifest", field: "present", expected: true });

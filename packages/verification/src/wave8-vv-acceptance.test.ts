@@ -59,6 +59,22 @@ function git(repo: string, args: readonly string[]) {
   execFileSync("git", args, { cwd: repo, stdio: "ignore" });
 }
 
+function commitAll(repo: string, message: string) {
+  git(repo, ["add", "."]);
+  git(repo, [
+    "-c",
+    "user.name=wave8",
+    "-c",
+    "user.email=wave8@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-q",
+    "-m",
+    message,
+  ]);
+}
+
 const DEFAULT_REPO_FILES = { "a.js": "const a = 1;\n" };
 
 function makeRepo(files: { [relative: string]: string } = DEFAULT_REPO_FILES) {
@@ -663,6 +679,215 @@ describe("manifest binding fail-closed behavior", () => {
       false
     );
   });
+});
+
+describe("worktree digest v2 revalidation", () => {
+  function worktreeBinding(confirm: Awaited<ReturnType<typeof runConfirm>>) {
+    return confirm.checks.find((entry) => entry.name === "worktree-binding");
+  }
+
+  function evidenceBinding(accept: Awaited<ReturnType<typeof runAccept>>) {
+    return accept.criteria.find((entry) => entry.id === "evidence.binding");
+  }
+
+  it("keeps link entries stable across external target edits and rejects link text changes", async () => {
+    const dir = makeTempDir("cj-wave8-link-repo-");
+    const outside = makeTempDir("cj-wave8-link-outside-");
+    const targetA = path.join(outside, "a.js");
+    const targetB = path.join(outside, "b.js");
+
+    fs.writeFileSync(targetA, "one\n");
+    fs.writeFileSync(targetB, "one\n");
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- test fixture requires the local git binary
+    execFileSync("git", ["init", "-q"], { cwd: dir, stdio: "ignore" });
+    fs.writeFileSync(path.join(dir, "a.js"), "const a = 1;\n");
+    fs.symlinkSync(targetA, path.join(dir, "link.js"));
+    commitAll(dir, "init");
+
+    const environment = collectEnvironment({ cwd: dir });
+    const config = stageConfig();
+    const manifest = buildTestManifest({ repo: dir, environment, config });
+    const ctx = makeContext({ dir, config, environment, manifest });
+
+    fs.writeFileSync(targetA, "two\n");
+
+    const acceptedConfirm = await runConfirm(ctx);
+
+    expect(worktreeBinding(acceptedConfirm)?.status).toBe("pass");
+    expect(evidenceBinding(await runAccept(ctx))?.status).toBe("pass");
+
+    fs.rmSync(path.join(dir, "link.js"));
+    fs.symlinkSync(targetB, path.join(dir, "link.js"));
+
+    const rejectedConfirm = await runConfirm(ctx);
+    const check = worktreeBinding(rejectedConfirm);
+
+    expect(check?.status).toBe("fail");
+    expect(hasFailureCode(check?.detail, "content-hash-mismatch")).toBe(true);
+
+    const rejectedAccept = await runAccept(ctx);
+    const binding = evidenceBinding(rejectedAccept);
+
+    expect(rejectedAccept.verdict).toBe("REJECTED");
+    expect(binding?.status).toBe("fail");
+    expect(hasFailureField(binding?.detail, "contentHash")).toBe(true);
+  });
+
+  it("rejects swapping a file containing symlink:x with a symlink to x", async () => {
+    const { dir, environment } = makeRepo({ entry: "symlink:x" });
+    const config = stageConfig();
+    const manifest = buildTestManifest({ repo: dir, environment, config });
+    const ctx = makeContext({ dir, config, environment, manifest });
+
+    expect(worktreeBinding(await runConfirm(ctx))?.status).toBe("pass");
+    expect(evidenceBinding(await runAccept(ctx))?.status).toBe("pass");
+
+    fs.rmSync(path.join(dir, "entry"));
+    fs.symlinkSync("x", path.join(dir, "entry"));
+
+    const confirm = await runConfirm(ctx);
+    const check = worktreeBinding(confirm);
+
+    expect(check?.status).toBe("fail");
+    expect(hasFailureCode(check?.detail, "content-hash-mismatch")).toBe(true);
+
+    const accept = await runAccept(ctx);
+    const binding = evidenceBinding(accept);
+
+    expect(accept.verdict).toBe("REJECTED");
+    expect(binding?.status).toBe("fail");
+    expect(hasFailureField(binding?.detail, "contentHash")).toBe(true);
+  });
+
+  it("rejects old v1 worktree digest evidence at confirm and accept", async () => {
+    const { dir, environment } = makeRepo();
+    const config = stageConfig();
+    const manifest = buildTestManifest({ repo: dir, environment, config });
+
+    expect(
+      worktreeBinding(
+        await runConfirm(makeContext({ dir, config, environment, manifest }))
+      )?.status
+    ).toBe("pass");
+
+    for (const version of [undefined, "cj-worktree-v1"]) {
+      const stale: EvidenceManifest = structuredClone(manifest);
+      const worktree = stale.environment?.worktree;
+
+      if (worktree) {
+        if (version === undefined) {
+          delete worktree.digestVersion;
+        } else {
+          Reflect.set(worktree, "digestVersion", version);
+        }
+      }
+
+      const ctx = makeContext({
+        dir,
+        config,
+        environment,
+        manifest: stale,
+      });
+      const confirm = await runConfirm(ctx);
+      const check = worktreeBinding(confirm);
+
+      expect(check?.status).toBe("fail");
+      expect(
+        hasFailureCode(check?.detail, "worktree-digest-version-mismatch")
+      ).toBe(true);
+
+      const accept = await runAccept(ctx);
+      const binding = evidenceBinding(accept);
+
+      expect(accept.verdict).toBe("REJECTED");
+      expect(binding?.status).toBe("fail");
+      expect(
+        hasFailureCode(binding?.detail, "worktree-digest-version-mismatch")
+      ).toBe(true);
+    }
+  });
+
+  it("rejects path escape during confirm and accept revalidation", async () => {
+    const root = makeTempDir("cj-wave8-escape-root-");
+    const repo = path.join(root, "repo");
+    const outside = path.join(root, "outside");
+
+    fs.mkdirSync(path.join(repo, "linked"), { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(repo, "linked", "secret.js"), "const a = 1;\n");
+    fs.writeFileSync(path.join(outside, "secret.js"), "const a = 1;\n");
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- test fixture requires the local git binary
+    execFileSync("git", ["init", "-q"], { cwd: repo, stdio: "ignore" });
+    commitAll(repo, "init");
+
+    const environment = collectEnvironment({ cwd: repo });
+    const config = stageConfig();
+    const manifest = buildTestManifest({ repo, environment, config });
+    const ctx = makeContext({ dir: repo, config, environment, manifest });
+
+    expect(worktreeBinding(await runConfirm(ctx))?.status).toBe("pass");
+
+    fs.rmSync(path.join(repo, "linked"), { recursive: true, force: true });
+    fs.symlinkSync(outside, path.join(repo, "linked"));
+
+    const confirm = await runConfirm(ctx);
+    const check = worktreeBinding(confirm);
+
+    expect(check?.status).toBe("fail");
+    expect(hasFailureCode(check?.detail, "worktree-entry-issue")).toBe(true);
+    expect(hasFailureCode(check?.detail, "content-hash-mismatch")).toBe(true);
+
+    const accept = await runAccept(ctx);
+    const binding = evidenceBinding(accept);
+
+    expect(accept.verdict).toBe("REJECTED");
+    expect(binding?.status).toBe("fail");
+    expect(hasFailureCode(binding?.detail, "worktree-entry-issue")).toBe(true);
+    expect(hasFailureField(binding?.detail, "contentHash")).toBe(true);
+  });
+
+  it.skipIf(typeof process.getuid === "function" && process.getuid() === 0)(
+    "rejects read failure during confirm and accept revalidation",
+    async () => {
+      const { dir, environment } = makeRepo({
+        "a.js": "const a = 1;\n",
+      });
+      const config = stageConfig();
+      const manifest = buildTestManifest({ repo: dir, environment, config });
+      const ctx = makeContext({ dir, config, environment, manifest });
+
+      expect(worktreeBinding(await runConfirm(ctx))?.status).toBe("pass");
+
+      const target = path.join(dir, "a.js");
+
+      fs.chmodSync(target, 0o000);
+
+      try {
+        const confirm = await runConfirm(ctx);
+        const check = worktreeBinding(confirm);
+
+        expect(check?.status).toBe("fail");
+        expect(hasFailureCode(check?.detail, "worktree-entry-issue")).toBe(
+          true
+        );
+        expect(hasFailureCode(check?.detail, "content-hash-mismatch")).toBe(
+          true
+        );
+
+        const accept = await runAccept(ctx);
+        const binding = evidenceBinding(accept);
+
+        expect(accept.verdict).toBe("REJECTED");
+        expect(binding?.status).toBe("fail");
+        expect(hasFailureCode(binding?.detail, "worktree-entry-issue")).toBe(
+          true
+        );
+        expect(hasFailureField(binding?.detail, "contentHash")).toBe(true);
+      } finally {
+        fs.chmodSync(target, 0o600);
+      }
+    }
+  );
 });
 
 describe("config validation holes", () => {

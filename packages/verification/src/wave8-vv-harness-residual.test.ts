@@ -16,7 +16,10 @@ import {
 import { outputLintLane } from "./vv/checks/output-lint.js";
 import { syntaxLane } from "./vv/checks/syntax.js";
 import { DEFAULT_CONFIG, mergeConfig } from "./vv/config.js";
-import { collectWorktree } from "./vv/harness/environment.js";
+import {
+  collectWorktree,
+  WORKTREE_DIGEST_VERSION,
+} from "./vv/harness/environment.js";
 import { execute } from "./vv/harness/execute.js";
 import { createTransformCache } from "./vv/harness/transform.js";
 import { laneHasFailures, runLane, summarizeLaneResults } from "./vv/lanes.js";
@@ -156,6 +159,11 @@ describe("environment worktree symlink containment", () => {
     // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
     execFileSync("git", ["add", "linked/secret.js"], { cwd: repo });
 
+    const before = collectWorktree(repo);
+
+    expect(before.digestVersion).toBe(WORKTREE_DIGEST_VERSION);
+    expect(before.issues).toBeUndefined();
+
     fs.rmSync(linked, { recursive: true, force: true });
     fs.writeFileSync(path.join(outside, "secret.js"), "first\n");
     fs.symlinkSync(outside, linked);
@@ -163,6 +171,7 @@ describe("environment worktree symlink containment", () => {
     const first = collectWorktree(repo);
 
     expect(first.available).toBe(true);
+    expect(first.hash).not.toBe(before.hash);
     expect(first.issues).toContainEqual({
       path: "linked/secret.js",
       reason: "symlink-parent-escape",
@@ -189,6 +198,88 @@ describe("environment worktree symlink containment", () => {
     fs.writeFileSync(outside, "changed\n");
     expect(collectWorktree(repo).hash).toBe(first.hash);
   });
+});
+
+describe("worktree digest v2 file type binding", () => {
+  it("distinguishes a file containing symlink:x from a symlink to x", () => {
+    const root = makeTempDir("cj-wave8-digest-kind-");
+    const repo = path.join(root, "repo");
+    const entry = path.join(repo, "entry");
+
+    fs.mkdirSync(repo, { recursive: true });
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    fs.writeFileSync(entry, "symlink:x");
+
+    const asFile = collectWorktree(repo);
+
+    expect(asFile.available).toBe(true);
+    expect(asFile.digestVersion).toBe(WORKTREE_DIGEST_VERSION);
+    expect(asFile.issues).toBeUndefined();
+    expect(collectWorktree(repo).hash).toBe(asFile.hash);
+
+    fs.rmSync(entry);
+    fs.symlinkSync("x", entry);
+
+    const asLink = collectWorktree(repo);
+
+    expect(asLink.available).toBe(true);
+    expect(asLink.digestVersion).toBe(WORKTREE_DIGEST_VERSION);
+    expect(asLink.issues).toBeUndefined();
+    expect(asLink.hash).not.toBe(asFile.hash);
+    expect(collectWorktree(repo).hash).toBe(asLink.hash);
+  });
+
+  it("changes the digest when symlink link text changes", () => {
+    const root = makeTempDir("cj-wave8-digest-linktext-");
+    const repo = path.join(root, "repo");
+    const targetA = path.join(root, "a.js");
+    const targetB = path.join(root, "b.js");
+
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(targetA, "same\n");
+    fs.writeFileSync(targetB, "same\n");
+    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    fs.symlinkSync(targetA, path.join(repo, "link.js"));
+
+    const first = collectWorktree(repo);
+
+    expect(first.digestVersion).toBe(WORKTREE_DIGEST_VERSION);
+    fs.rmSync(path.join(repo, "link.js"));
+    fs.symlinkSync(targetB, path.join(repo, "link.js"));
+
+    expect(collectWorktree(repo).hash).not.toBe(first.hash);
+  });
+
+  it.skipIf(typeof process.getuid === "function" && process.getuid() === 0)(
+    "records read failures as issue entries instead of hashing content",
+    () => {
+      const repo = makeTempDir("cj-wave8-digest-read-");
+      const target = path.join(repo, "a.js");
+
+      // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+      execFileSync("git", ["init", "-q"], { cwd: repo });
+      fs.writeFileSync(target, "const a = 1;\n");
+
+      const before = collectWorktree(repo);
+
+      expect(before.issues).toBeUndefined();
+      fs.chmodSync(target, 0o000);
+
+      try {
+        const failed = collectWorktree(repo);
+
+        expect(failed.available).toBe(true);
+        expect(failed.issues).toHaveLength(1);
+        expect(failed.issues?.[0]?.path).toBe("a.js");
+        expect(failed.issues?.[0]?.reason).toMatch(/^read:/);
+        expect(failed.hash).not.toBe(before.hash);
+      } finally {
+        fs.chmodSync(target, 0o600);
+      }
+    }
+  );
 });
 
 describe("fixture execution timeout validation", () => {

@@ -3100,3 +3100,11 @@ cj:cliScriptsHardeningNinthComponent a cj:Component ;
     cj:sourceFile "packages/cj/src/cli.ts" ;
     cj:evidence "packages/verification/src/wave8-scripts-cli.test.ts, wave7-scripts.test.ts and baseline-rationale.test.ts cover writer arities, symlink/swap hardening, config.ts rationale guard and CLI packaging acceptance/refusal" ;
     cj:documentedIn cj:cliDoc , cj:realBundleMetricsDoc , cj:verificationValidationDoc .
+
+cj:vvWorktreeDigestComponent a cj:Component ;
+    rdfs:label "V&V worktree digest file type binding"@en ;
+    rdfs:comment "工作树摘要升级为 cj-worktree-v2：每个条目显式记录 kind（file / symlink / issue），普通文件哈希原始字节，符号链接仅哈希链接文本且不跟随目标，消除普通文件含 symlink:x 与链接到 x 的歧义；confirm / accept 当前环境重验拒绝旧摘要版本（worktree-digest-version-mismatch）与问题条目（worktree-entry-issue），旧证据必须整链重新生成，禁止拼接不同摘要版本的阶段产物。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/harness/environment.ts" ;
+    cj:evidence "packages/verification/src/wave8-vv-harness-residual.test.ts and packages/verification/src/wave8-vv-acceptance.test.ts cover worktree digest kind binding, symlink target stability, read failure and confirm / accept revalidation acceptance and refusal" ;
+    cj:dependsOn cj:vvHardeningEighthComponent ;
+    cj:documentedIn cj:verificationValidationDoc .
