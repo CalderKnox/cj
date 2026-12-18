@@ -11,7 +11,12 @@ import type { VvConfig } from "./vv/config.js";
 import { DEFAULT_CONFIG, mergeConfig } from "./vv/config.js";
 import type { CorpusCase } from "./vv/corpus/index.js";
 import { hashCorpus } from "./vv/corpus/index.js";
-import type { EvidenceManifest, StageArtifact } from "./vv/evidence.js";
+import type {
+  ArtifactCheck,
+  ArtifactCriterion,
+  EvidenceManifest,
+  StageArtifact,
+} from "./vv/evidence.js";
 import {
   collectBindingEnvironment,
   computePayloadHash,
@@ -104,6 +109,34 @@ function checkStatus(result: StageArtifact | undefined, name: string) {
   }
 
   return null;
+}
+
+function numericField(value: StageArtifact | undefined, ...path: string[]) {
+  let current: unknown = value;
+
+  for (const key of path) {
+    current =
+      typeof current === "object" && current !== null
+        ? Reflect.get(current, key)
+        : undefined;
+  }
+
+  return typeof current === "number" ? current : null;
+}
+
+function failuresFromEntry(
+  entry: ArtifactCheck | ArtifactCriterion | undefined
+) {
+  const detail =
+    typeof entry === "object" && entry !== null
+      ? Reflect.get(entry, "detail")
+      : undefined;
+  const failures =
+    typeof detail === "object" && detail !== null
+      ? Reflect.get(detail, "failures")
+      : undefined;
+
+  return Array.isArray(failures) ? failures : [];
 }
 
 function makeConfig(overrides = {}) {
@@ -667,6 +700,20 @@ describe("V&V orchestration failure handling", () => {
       expect(io.stdoutText(), command).toContain(
         "worktree-digest-version-mismatch"
       );
+      const result = parseJson<{ result: StageArtifact }>(
+        io.stdoutText()
+      ).result;
+      const target =
+        command === "confirm"
+          ? result.checks?.find(
+              (entry) => Reflect.get(entry, "name") === "artifact-binding"
+            )
+          : result.criteria?.find((entry) => entry.id === "evidence.binding");
+      const failures = failuresFromEntry(target);
+      const keys = failures.map((entry) => hashJson(entry));
+
+      expect(failures.length, command).toBeGreaterThan(0);
+      expect(new Set(keys).size, command).toBe(keys.length);
       expect(fs.readFileSync(manifestFile, "utf-8"), command).toBe(
         beforeManifest
       );
@@ -719,6 +766,48 @@ describe("V&V orchestration failure handling", () => {
 
     expect(code).toBe(1);
     expect(io.stdoutText()).toContain("worktree-digest-version-mismatch");
+    const result = parseJson<{ result: StageArtifact }>(io.stdoutText()).result;
+    const bindingCheck = result.checks?.find(
+      (entry) => Reflect.get(entry, "name") === "artifact-binding"
+    );
+    const failed = numericField(result, "summary", "checks", "failed");
+    const passed = numericField(result, "summary", "checks", "passed");
+    const total = numericField(result, "summary", "checks", "total");
+    const requirement = result.requirements?.find(
+      (entry) => entry.id === "VV-EVID-1"
+    );
+
+    expect(result.status).toBe("fail");
+    expect(failuresFromEntry(bindingCheck)).toHaveLength(1);
+    expect(failed).toBeGreaterThanOrEqual(1);
+    expect(passed).toBe((total ?? 0) - (failed ?? 0));
+    expect(requirement?.status).toBe("fail");
+    expect(
+      numericField(result, "summary", "requirements", "failed")
+    ).toBeGreaterThanOrEqual(1);
+    expect(fs.readFileSync(manifestFile, "utf-8")).toBe(beforeManifest);
+    expect(fs.readFileSync(acceptFile, "utf-8")).toBe(beforeAccept);
+
+    const textIo = makeIo();
+    const textCode = await runVvCli(
+      [
+        "confirm",
+        "--out",
+        outDir,
+        "--approver",
+        "Risk Board",
+        "--note",
+        "old accept",
+      ],
+      textIo,
+      deps
+    );
+
+    expect(textCode).toBe(1);
+    expect(textIo.stdoutText()).toContain(
+      `Checks: ${passed ?? 0}/${total ?? 0} passed`
+    );
+    expect(textIo.stdoutText()).toContain("FAIL artifact-binding");
     expect(fs.readFileSync(manifestFile, "utf-8")).toBe(beforeManifest);
     expect(fs.readFileSync(acceptFile, "utf-8")).toBe(beforeAccept);
   });
@@ -785,6 +874,130 @@ describe("V&V orchestration failure handling", () => {
         fs.readFileSync(path.join(outDir, stageFile(stage)), "utf-8")
       )
     ).toEqual(beforeStages);
+  });
+
+  it("recomputes accept summary when preflight rejects the last artifact", async () => {
+    const cwd = prepareGitCwd();
+    const outDir = path.join(cwd, ".vv", "accept-preflight");
+    const deps = depsFor(cwd, { environment: collectEnvironment({ cwd }) });
+    const firstCode = await runVvCli(["all", "--out", outDir], makeIo(), deps);
+
+    expect(firstCode).toBeLessThan(2);
+
+    const acceptFile = path.join(outDir, "06-accept.json");
+    const accept = readJson<StageArtifact>(acceptFile);
+
+    if (accept.evidence) {
+      accept.evidence.chainHash = "0".repeat(64);
+    }
+
+    fs.writeFileSync(acceptFile, `${JSON.stringify(accept, null, 2)}\n`);
+
+    const manifestFile = path.join(outDir, "run-manifest.json");
+    const beforeManifest = fs.readFileSync(manifestFile, "utf-8");
+    const beforeAccept = fs.readFileSync(acceptFile, "utf-8");
+    const io = makeIo();
+    const code = await runVvCli(
+      [
+        "accept",
+        "--out",
+        outDir,
+        "--approver",
+        "Risk Board",
+        "--note",
+        "bad accept chain",
+        "--json",
+      ],
+      io,
+      deps
+    );
+
+    expect(code).toBe(1);
+    expect(io.stdoutText()).toContain("chain-hash-mismatch");
+
+    const result = parseJson<{ result: StageArtifact }>(io.stdoutText()).result;
+    const chainCriterion = result.criteria?.find(
+      (entry) => entry.id === "evidence.chain"
+    );
+    const failed = numericField(result, "summary", "failed");
+    const passed = numericField(result, "summary", "passed");
+    const waived = numericField(result, "summary", "waived");
+    const total = numericField(result, "summary", "total");
+
+    expect(result.status).toBe("fail");
+    expect(result.verdict).toBe("REJECTED");
+    expect(chainCriterion?.status).toBe("fail");
+    expect(failuresFromEntry(chainCriterion).length).toBeGreaterThan(0);
+    expect(failed).toBeGreaterThanOrEqual(1);
+    expect((passed ?? 0) + (failed ?? 0) + (waived ?? 0)).toBe(total);
+    expect(fs.readFileSync(manifestFile, "utf-8")).toBe(beforeManifest);
+    expect(fs.readFileSync(acceptFile, "utf-8")).toBe(beforeAccept);
+
+    const textIo = makeIo();
+    const textCode = await runVvCli(
+      [
+        "accept",
+        "--out",
+        outDir,
+        "--approver",
+        "Risk Board",
+        "--note",
+        "bad accept chain",
+      ],
+      textIo,
+      deps
+    );
+
+    expect(textCode).toBe(1);
+    expect(textIo.stdoutText()).toContain("Verdict: REJECTED");
+    expect(textIo.stdoutText()).toContain("FAIL evidence.chain");
+  });
+
+  it("rejects tampered last artifact payload hashes before rebasing", async () => {
+    const cwd = prepareGitCwd();
+    const outDir = path.join(cwd, ".vv", "tampered-last");
+    const deps = depsFor(cwd, { environment: collectEnvironment({ cwd }) });
+    const firstCode = await runVvCli(["all", "--out", outDir], makeIo(), deps);
+
+    expect(firstCode).toBeLessThan(2);
+
+    const acceptFile = path.join(outDir, "06-accept.json");
+    const confirmFile = path.join(outDir, "05-confirm.json");
+
+    fs.rmSync(acceptFile, { force: true });
+
+    const confirm = readJson<StageArtifact>(confirmFile);
+
+    if (confirm.evidence) {
+      confirm.evidence.payloadHash = "0".repeat(64);
+    }
+
+    fs.writeFileSync(confirmFile, `${JSON.stringify(confirm, null, 2)}\n`);
+
+    const manifestFile = path.join(outDir, "run-manifest.json");
+    const beforeManifest = fs.readFileSync(manifestFile, "utf-8");
+    const beforeConfirm = fs.readFileSync(confirmFile, "utf-8");
+    const io = makeIo();
+    const code = await runVvCli(
+      [
+        "accept",
+        "--out",
+        outDir,
+        "--approver",
+        "Risk Board",
+        "--note",
+        "tampered last",
+        "--json",
+      ],
+      io,
+      deps
+    );
+
+    expect(code).toBe(1);
+    expect(io.stdoutText()).toContain("payload-hash-mismatch");
+    expect(fs.readFileSync(manifestFile, "utf-8")).toBe(beforeManifest);
+    expect(fs.readFileSync(confirmFile, "utf-8")).toBe(beforeConfirm);
+    expect(fs.existsSync(acceptFile)).toBe(false);
   });
 
   it("returns exit 2 when standalone artifact persistence fails", async () => {

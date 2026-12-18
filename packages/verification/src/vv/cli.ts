@@ -42,7 +42,7 @@ import type { CreateContextOptions, VvContext } from "./run.js";
 import { buildManifest, createContext, runStage, runStages } from "./run.js";
 import type { StageName } from "./stage-order.js";
 import { REQUIRED_UPSTREAM, STAGE_ORDER, stageFile } from "./stage-order.js";
-import type { JsonValue } from "./stages/helpers.js";
+import type { JsonValue, RequirementRow } from "./stages/helpers.js";
 
 /** CLI 帮助文本；同时作为 `--help` 与用法错误的输出。 */
 export const HELP = `Usage: cj-vv <command> [options]
@@ -829,7 +829,56 @@ async function runAgainstExistingEvidence(
   }
 }
 
-function withFailureIssues(
+const CONFIRM_EVIDENCE_CHECKS = [
+  "evidence-complete",
+  "manifest-present",
+  "payload-integrity",
+  "chain-integrity",
+  "artifact-binding",
+  "corpus-binding",
+  "upstream-status",
+  "reproducible-replay",
+  "git-binding",
+  "worktree-binding",
+] as const;
+
+const CHAIN_PREFLIGHT_CODES = new Set([
+  "chain-hash-mismatch",
+  "payload-hash-mismatch",
+  "invalid-stage-evidence",
+  "missing-stage-evidence",
+]);
+
+function stringFieldOf(
+  value: JsonValue | JsonSerializable | undefined,
+  key: string
+) {
+  const field =
+    typeof value === "object" && value !== null
+      ? Reflect.get(value, key)
+      : undefined;
+
+  return typeof field === "string" ? field : null;
+}
+
+function splitPreflightIssues(issues: readonly JsonValue[]) {
+  const digestIssues: JsonValue[] = [];
+  const chainIssues: JsonValue[] = [];
+
+  for (const issue of issues) {
+    const code = stringFieldOf(issue, "code");
+
+    if (code !== null && CHAIN_PREFLIGHT_CODES.has(code)) {
+      chainIssues.push(issue);
+    } else {
+      digestIssues.push(issue);
+    }
+  }
+
+  return { digestIssues, chainIssues };
+}
+
+function mergeFailureIssues(
   detail: JsonValue | JsonSerializable | undefined,
   issues: readonly JsonValue[]
 ) {
@@ -838,14 +887,108 @@ function withFailureIssues(
       ? detail
       : {};
   const existing: unknown = Reflect.get(base, "failures");
+  const failures: JsonValue[] = [];
+
+  if (Array.isArray(existing)) {
+    for (const entry of existing) {
+      failures.push(entry);
+    }
+  }
+
+  const seen = new Set(failures.map((entry) => hashJson(entry)));
+
+  for (const issue of issues) {
+    const key = hashJson(issue);
+
+    if (!seen.has(key)) {
+      seen.add(key);
+      failures.push(issue);
+    }
+  }
+
   // SAFETY: both detail shapes are JSON-serializable records; appending a
-  // JSON-serializable failures array preserves that invariant.
+  // deduplicated JSON-serializable failures array preserves that invariant.
   const merged: JsonValue & JsonSerializable = {
     ...base,
-    failures: [...(Array.isArray(existing) ? existing : []), ...issues],
+    failures,
   } as JsonValue & JsonSerializable;
 
   return merged;
+}
+
+function applyCheckIssues(
+  entries: readonly ArtifactCheck[],
+  name: string,
+  issues: readonly JsonValue[]
+) {
+  if (issues.length === 0) {
+    return [...entries];
+  }
+
+  return entries.map((entry) =>
+    entry.name === name
+      ? {
+          ...entry,
+          status: "fail",
+          detail: mergeFailureIssues(entry.detail, issues),
+        }
+      : entry
+  );
+}
+
+function applyEvidenceRequirement(
+  requirements: readonly RequirementRow[],
+  checks: readonly ArtifactCheck[]
+) {
+  const records = CONFIRM_EVIDENCE_CHECKS.flatMap((name) => {
+    const record = checks.find((entry) => entry.name === name);
+
+    return record ? [record] : [];
+  });
+  const failed = records.filter((entry) => entry.status === "fail").length;
+  const status =
+    records.length < CONFIRM_EVIDENCE_CHECKS.length
+      ? "not-covered"
+      : failed > 0
+        ? "fail"
+        : "pass";
+  const evidence: JsonValue = {
+    checked: records.length,
+    required: CONFIRM_EVIDENCE_CHECKS.length,
+    failed,
+  };
+
+  return requirements.map((entry) =>
+    entry.id === "VV-EVID-1" ? { ...entry, status, evidence } : entry
+  );
+}
+
+function confirmSummary(
+  result: StageArtifact,
+  checks: readonly ArtifactCheck[],
+  requirements: readonly RequirementRow[]
+) {
+  const failed = checks.filter((entry) => entry.status === "fail").length;
+
+  return {
+    ...result.summary,
+    checks: {
+      ...result.summary?.checks,
+      total: checks.length,
+      passed: checks.length - failed,
+      failed,
+      skipped: result.summary?.checks?.skipped ?? 0,
+      missing: result.summary?.checks?.missing ?? 0,
+    },
+    requirements: {
+      ...result.summary?.requirements,
+      total: requirements.length,
+      passed: requirements.filter((entry) => entry.status === "pass").length,
+      failed: requirements.filter((entry) => entry.status === "fail").length,
+      notCovered: requirements.filter((entry) => entry.status === "not-covered")
+        .length,
+    },
+  };
 }
 
 function failPreflightResult(
@@ -857,38 +1000,73 @@ function failPreflightResult(
     return result;
   }
 
+  const { digestIssues, chainIssues } = splitPreflightIssues(issues);
+
   if (command === "confirm") {
     // SAFETY: confirm artifacts store CheckRecord-shaped entries compatible
     // with ArtifactCheck; only name / status / detail are read or updated.
     const entries = (result.checks ?? []) as readonly ArtifactCheck[];
-    const checks = entries.map((entry) =>
-      entry.name === "artifact-binding"
-        ? {
-            ...entry,
-            status: "fail",
-            detail: withFailureIssues(entry.detail, issues),
-          }
-        : entry
+    const checks = applyCheckIssues(
+      applyCheckIssues(entries, "artifact-binding", digestIssues),
+      "chain-integrity",
+      chainIssues
     );
-    const next: StageArtifact = { ...result, status: "fail", checks };
+    const requirements = applyEvidenceRequirement(
+      result.requirements ?? [],
+      checks
+    );
+    const next: StageArtifact = {
+      ...result,
+      status: "fail",
+      checks,
+      requirements,
+      summary: confirmSummary(result, checks, requirements),
+    };
 
     return next;
   }
 
-  const criteria = (result.criteria ?? []).map((entry) =>
-    entry.id === "evidence.binding"
-      ? {
-          ...entry,
-          status: "fail",
-          detail: withFailureIssues(entry.detail, issues),
-        }
-      : entry
-  );
+  let criteria = result.criteria ?? [];
+
+  if (digestIssues.length > 0) {
+    criteria = criteria.map((entry) =>
+      entry.id === "evidence.binding"
+        ? {
+            ...entry,
+            status: "fail",
+            detail: mergeFailureIssues(entry.detail, digestIssues),
+          }
+        : entry
+    );
+  }
+
+  if (chainIssues.length > 0) {
+    criteria = criteria.map((entry) =>
+      entry.id === "evidence.chain"
+        ? {
+            ...entry,
+            status: "fail",
+            detail: mergeFailureIssues(entry.detail, chainIssues),
+          }
+        : entry
+    );
+  }
+
+  const failed = criteria.filter((entry) => entry.status === "fail").length;
+  const waived = criteria.filter((entry) => entry.status === "waived").length;
+  const passed = criteria.filter((entry) => entry.status === "pass").length;
   const next: StageArtifact = {
     ...result,
     status: "fail",
     verdict: "REJECTED",
     criteria,
+    summary: {
+      ...result.summary,
+      total: criteria.length,
+      passed,
+      failed,
+      waived,
+    },
   };
 
   return next;

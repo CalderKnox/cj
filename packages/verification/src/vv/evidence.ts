@@ -1052,8 +1052,8 @@ export function worktreeDigestBindingIssues(
 }
 
 /**
- * 在修改或重绑 manifest 前，既有阶段产物的 chainHash 必须匹配当前
- * manifest 的链；否则拒绝，避免把旧版本 / 被篡改的产物重新签名。
+ * 在修改或重绑 manifest 前，校验全部既有阶段产物的信封 / payload / chain
+ * 是否匹配当前 manifest 的链；任何无效或无法入链的产物都会阻止重绑。
  */
 export function existingEvidenceChainIssues(
   artifacts: ArtifactMap,
@@ -1062,19 +1062,74 @@ export function existingEvidenceChainIssues(
   corpusHash: string
 ) {
   const genesis = genesisHash({ configHash, corpusHash, manifest });
-  const chain = computeChain(artifacts, { genesis });
+  let chain = genesis;
   const issues: JsonValue[] = [];
 
-  for (const step of chain.steps) {
-    const artifact = artifacts[step.stage];
-    const recorded = artifact?.evidence?.chainHash ?? null;
+  for (const stage of STAGE_ORDER) {
+    const artifact = artifacts[stage];
 
-    if (recorded !== step.chainHash) {
+    if (!artifact) {
+      continue;
+    }
+
+    const payloadHash = computePayloadHash(artifact);
+
+    if (artifact.evidence === undefined) {
+      chain = sha256(`${chain}:${payloadHash}`);
       issues.push({
-        stage: step.stage,
+        stage,
+        field: "evidence",
+        expected: true,
+        actual: null,
+        code: "missing-stage-evidence",
+      });
+      continue;
+    }
+
+    if (artifact.evidence === null) {
+      issues.push({
+        stage,
+        field: "evidence",
+        expected: true,
+        actual: null,
+        code: "missing-stage-evidence",
+      });
+      continue;
+    }
+
+    try {
+      validateStageEvidence(artifact, stage, stageFile(stage), {
+        checkPayload: false,
+      });
+    } catch (error) {
+      issues.push({
+        stage,
+        field: "evidence",
+        expected: "valid-stage-evidence",
+        actual: error instanceof Error ? error.message : "invalid",
+        code: "invalid-stage-evidence",
+      });
+      continue;
+    }
+
+    if (artifact.evidence.payloadHash !== payloadHash) {
+      issues.push({
+        stage,
+        field: "payloadHash",
+        expected: payloadHash,
+        actual: artifact.evidence.payloadHash ?? null,
+        code: "payload-hash-mismatch",
+      });
+    }
+
+    chain = sha256(`${chain}:${payloadHash}`);
+
+    if (artifact.evidence.chainHash !== chain) {
+      issues.push({
+        stage,
         field: "chainHash",
-        expected: step.chainHash,
-        actual: recorded,
+        expected: chain,
+        actual: artifact.evidence.chainHash ?? null,
         code: "chain-hash-mismatch",
       });
     }
