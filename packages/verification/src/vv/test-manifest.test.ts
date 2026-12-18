@@ -122,6 +122,9 @@ function makeTestContext(
       testRunner: makeRunner(fileResults),
       environment: collectEnvironment({ cwd }),
     }),
+    // CI trusted jobs export CJ_VV_TRUSTED_BASELINE=1; keep fixture tests
+    // deterministic unless a test explicitly selects trusted mode.
+    corpusFloorMode: options.corpusFloorMode ?? "candidate",
     ...options,
   };
 
