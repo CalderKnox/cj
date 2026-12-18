@@ -40,6 +40,117 @@ describe("sequence splitting: hoist leading elements into statements", () => {
     expectSameBehavior(input, output, "let-initializer");
   });
 
+  it("refuses anonymous function and class initializers to preserve inferred names", () => {
+    const variants = [
+      {
+        name: "arrow",
+        input:
+          "function f() { let n = 0; const x = (++n, ((() => 1))); return [n, x.name]; }",
+        expected: [1, ""],
+      },
+      {
+        name: "function",
+        input:
+          "function f() { let n = 0; const x = (++n, ((function () {}))); return [n, x.name]; }",
+        expected: [1, ""],
+      },
+      {
+        name: "class",
+        input:
+          "function f() { let n = 0; const x = (++n, ((class { static label = this.name; }))); return [n, x.label]; }",
+        expected: [1, ""],
+      },
+    ] as const;
+
+    for (const variant of variants) {
+      const outputs = [
+        deobfuscate(variant.input),
+        rebuildBundle(variant.input).code,
+      ];
+
+      for (const output of outputs) {
+        const normalized = squeeze(output);
+
+        // Structural refusal proves the name-preserving guard, not only the
+        // runtime result (a faulty rewrite could otherwise hide behind a
+        // different name-preserving transform).
+        expect(normalized).toContain("++n,");
+        expect(normalized).not.toContain("++n;");
+        expect(vm.runInNewContext(`${output}\nf();`), variant.name).toEqual(
+          variant.expected
+        );
+      }
+    }
+  });
+
+  it("refuses TypeScript and Flow assertion wrappers around inferred names", () => {
+    const variants = [
+      {
+        parserPlugins: ["typescript"],
+        input:
+          "function f() { let n = 0; const x = (++n, (() => 1) as any); return [n, x.name]; }",
+      },
+      {
+        parserPlugins: ["flow"],
+        input:
+          "function f() { let n = 0; const x = (++n, ((): any => 1)); return [n, x.name]; }",
+      },
+    ] as const;
+
+    for (const variant of variants) {
+      const output = deobfuscate(variant.input, {
+        parserPlugins: variant.parserPlugins,
+      });
+
+      expect(squeeze(output)).toContain("++n,");
+      expect(squeeze(output)).not.toContain("++n;");
+
+      const executable = output
+        .replaceAll(" as any", "")
+        .replaceAll("(): any =>", "() =>");
+      expect(vm.runInNewContext(`${executable}\nf();`)).toEqual([1, ""]);
+    }
+  });
+
+  it("splits const scalar initializers while preserving declaration order", () => {
+    const input =
+      "function f() { const x = (g(), 2), y = (h(), 3); return [x, y]; }";
+    const output = deobfuscate(input);
+
+    expectSameBehavior(input, output, "const-order");
+    expect(squeeze(output)).toContain("g();");
+    expect(squeeze(output)).toContain("h();");
+  });
+
+  it("protects nested inferred names while the fixpoint splits safe prefixes", () => {
+    const input =
+      "function f() { let n = 0; const x = (++n, (n++, () => 1)); return [n, x.name]; }";
+    const onePass = deobfuscate(input, { maxRounds: 1 });
+    const fixedPoint = deobfuscate(input);
+
+    for (const output of [onePass, fixedPoint]) {
+      const normalized = squeeze(output);
+
+      expect(normalized).toContain("++n;");
+      expect(normalized).toContain("n++,");
+      expect(vm.runInNewContext(`${output}\nf();`)).toEqual([2, ""]);
+    }
+
+    expect(deobfuscate(fixedPoint)).toBe(fixedPoint);
+  });
+
+  it("continues nested scalar splitting at the fixpoint", () => {
+    const input = "function f() { const x = (g(), (h(), 2)); return x; }";
+    const onePass = deobfuscate(input, { maxRounds: 1 });
+    const fixedPoint = deobfuscate(input);
+
+    expect(squeeze(onePass)).toContain("g();");
+    expect(squeeze(onePass)).toContain("h(), 2");
+    expect(squeeze(fixedPoint)).toContain("g(); h();");
+    expect(squeeze(fixedPoint)).toContain("const x = 2;");
+    expectSameBehavior(input, fixedPoint, "nested-scalar-fixpoint");
+  });
+
   it("splits a for-init sequence", () => {
     const input = "function f(a) { for ((g(a), a); false;) {} }";
 

@@ -135,12 +135,54 @@ function hoistTarget(path: NodePath<t.SequenceExpression>) {
       return null;
     }
 
+    // 直接把匿名函数 / 类作为标识符初始化器会触发 name inference：
+    // `const x = (a(), () => {})` 在拆分后变成 `const x = () => {}`，
+    // 从而把原本的空 name 改成 `x`。命名定义与普通值不受影响。
+    if (
+      t.isIdentifier(parent.node.id) &&
+      anonymousDefinitionAfterParentheses(path.node.expressions[1])
+    ) {
+      return null;
+    }
+
     // 多声明符时把前置语句移出 declarator 会改变后续 declarator 的求值
     // 顺序（例如 `var x = (a(), b), y = (c(), d)`）；单声明符才安全。
     return declaration.node.declarations.length === 1 ? declaration : null;
   }
 
   return null;
+}
+
+function anonymousDefinitionAfterParentheses(node: t.Node | null | undefined) {
+  let current = node;
+
+  while (current) {
+    if (t.isParenthesizedExpression(current)) {
+      current = current.expression;
+      continue;
+    }
+
+    if (
+      t.isTSAsExpression(current) ||
+      t.isTSTypeAssertion(current) ||
+      t.isTSNonNullExpression(current) ||
+      t.isTSSatisfiesExpression(current) ||
+      t.isTSInstantiationExpression(current) ||
+      t.isTypeCastExpression(current)
+    ) {
+      current = current.expression;
+      continue;
+    }
+
+    break;
+  }
+
+  return Boolean(
+    current &&
+    ((t.isFunctionExpression(current) && current.id === null) ||
+      t.isArrowFunctionExpression(current) ||
+      (t.isClassExpression(current) && current.id === null))
+  );
 }
 
 function isForHeadDeclaration(path: NodePath<t.VariableDeclaration>) {

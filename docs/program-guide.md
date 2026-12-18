@@ -523,7 +523,7 @@ var x = (a(), b);     →  a(); var x = b;
 只处理两元素：`SequenceExpression` 是一个 AST 节点，拆成 n-1 条语句会让
 三元素以上的节点数增加。安全边界：目标必须在语句列表（label / 循环 / `if` 单语句体不拆）；必须在函数内部（脚本完成值可被宿主观察）；前一元素
 必须是 lint 安全语句表达式（调用 / 赋值 / update / new / await / yield / delete），否则 `x;` / ``tag`x`;`` 会新增 `no-unused-expressions` 诊断；
-不可达代码（无条件终止语句之后）与 directive prologue 位置的字符串保持
+单声明符初始化器的第二元素若是匿名函数、箭头或类（包括 TypeScript / Flow 的类型断言包裹），也保持原样，避免拆分后 `const x = ...` 触发可观察的 `name` inference；不可达代码（无条件终止语句之后）与 directive prologue 位置的字符串保持
 原样；存在直接 `eval` / `with` 时整体跳过。
 
 ### 6. directive 保护
@@ -875,9 +875,7 @@ if (audit.status !== "verified") {
 - 预算按候选数 / 轮次计（不是墙钟），同样输入 + 选项得到确定输出；
 - 验证的源码长度上限按输入尺寸放大（`maxSourceLength`），避免大 bundle 被默认上限截断成假等价；
 - `rebuildBundle()` **拒绝** `reduce`：它仍然从不执行输入。只有 `restore` / `clean` 走这条路径；
-- 审计写入 `audit.reduction`：候选、接受 / 拒绝原因、轮次、收敛与 limits。
-
-示例（sojson v7，`--clean --sandbox --reduce --compact`）：101,730 bytes → 82 bytes，闭环境等价通过；接受 / 拒绝的候选计数见 `audit.reduction`，验收样本见 [docs/restore-spec.md](restore-spec.md)。
+- 审计写入 `audit.reduction`：候选、接受 / 拒绝原因、轮次、收敛与 limits。当前验收样本覆盖 clean + sandbox 的封闭运行时等价、lint 与输出缩短；它没有为 `--reduce --compact` 声称固定的字节数或候选计数。需要报告缩减结果时，应以同一次运行的 `audit.reduction` 为准，而不是复用历史报告。
 
 ### 默认输出验收（`--clean`）
 
@@ -921,8 +919,7 @@ pnpm vitest run packages/verification/src/engine
 
 ## 已知限制
 
-- 沙箱可以执行自包含的 XOR / RC4 / 自定义解码函数，并静态打包顶层纯 helper 与 **只读**字面量表。若解码依赖的表会在运行期被旋转 / 改写，`--sandbox` 会在沙箱中按源码顺序重放确定性的前导（双 VM 一致性 + 预算）；`sojson.v7` 与 `obfuscator-io` 均已可完整还原（含回调 / 对象持有的局部包装器）。
-  跨调用解码器状态无法由重放本身证明：`clean --sandbox` 会用 Stage A 检测并回退，
+- 沙箱可以执行自包含的 XOR / RC4 / 自定义解码函数，并静态打包顶层纯 helper 与 **只读**字面量表。若解码依赖的表会在运行期被旋转 / 改写，`--sandbox` 会在沙箱中按源码顺序重放确定性的前导（双 VM 一致性 + 预算）；运行期改写的表不会被静态打包。当前验收样本只证明 `jsconfuser`、`sojson.v7` 与 `obfuscator-io` 的 clean + sandbox 路径在本地封闭运行时中等价、通过 lint 且输出缩短；这不是“完整还原”或固定 `--reduce --compact` 度量的声明，具体结果须以同一次运行的审计为准。
   快速 `--sandbox` 路径不做该验证。module 源码若被预处理改变，`clean --sandbox` 会直接回退（`prepass-module-unverifiable`），因为封闭运行时无法执行 module。
   实参、常量别名与常量池分派可以由混合分析解析，但解码函数**体内**的
   外部依赖仍受依赖闭包门禁限制。
