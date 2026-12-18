@@ -32,7 +32,7 @@
 
 ## 4. 完成定义
 
-`pnpm vv` 是仓库级定义：CI 的 `vv` job 运行同一条命令，每个阶段各有独立 gate（`.github/workflows/reusable-ci.yml`）。它需要 `open-ontologies` v2.1.0 在 `PATH` 上；CI 由 `.github/actions/setup-environment` 固定安装。
+`pnpm vv` 是仓库级定义：CI 的 `Trusted V&V` job 在 PR / merge_group 上先用 base 提交的验证器、脚本、构建 / 测试配置与根 `package.json` 脚本覆盖候选检出，再运行同一条命令；`Candidate V&V` job 原样检出候选提交运行候选验证器、配置与真实 CLI 入口，其证据在独立 clean job 中由 base 的 `.github/scripts/assert-stage.mjs` 核验。每个阶段各有独立 gate（`.github/workflows/reusable-ci.yml`），gate 始终运行并在必需路径失败时显式失败。`push` 到 main、手动执行与未来的定时调用只运行一次完整 V&V。它需要 `open-ontologies` v2.1.0 在 `PATH` 上；CI 由 `.github/actions/setup-environment/action.yml` 固定安装。
 
 以下规则已由 CI 或测试强制，不在本文重复：阶段顺序与 lane 计数、fail-closed 回退（`packages/verification/src/acceptance/clean.test.ts`）、pass 登记与事实标识符漂移（`packages/verification/src/ontology-facts.test.ts`）、公共 API 破坏性漂移（`packages/verification/src/vv/checks/api-compat.ts`）、基线 / 阈值变更的 PR 描述理由（`.github/scripts/assert-baseline-rationale.mjs`）、文档引用的脚本 / 命令 / 路径（`packages/verification/src/docs-sync.test.ts`）。
 
@@ -59,7 +59,7 @@
 
 - `CODEOWNERS` 指定审查归属。
 - 必需检查：`.github/workflows/reusable-ci.yml` 的各 job，以及 CodeQL / Dependency Review（按分支保护配置）。
-- PR 的 `packages/verification/src/vv/`（harness、`config.json`、`config.ts`、baselines）不会作为门禁裁判：CI 从 base 提交覆盖该目录后再运行 V&V，PR 只能改变被测的 `packages/*/src` 与 `packages/verification/src/`；`assert-stage.mjs` 还会从 `run-manifest.json` 独立校验累计证据链。修改门禁本身需要维护者显式绕过或单独的基础设施 PR。
+- PR 的 `packages/verification/src/vv/`（harness、`config.json`、`config.ts`、baselines）、CI 脚本 / actions、构建与测试配置以及根 `package.json` 脚本不会作为门禁裁判：PR / merge_group 的 Trusted V&V 从 base 提交覆盖这些路径后再运行 V&V，候选路径原样运行候选验证器、配置与真实 CLI 入口并由独立 clean job 核验证据；PR 只能改变被测的 `packages/*/src` 与 `packages/verification/src/`；`.github/scripts/assert-stage.mjs` 还会从 `run-manifest.json` 独立校验累计证据链。修改门禁本身需要维护者显式绕过或单独的基础设施 PR。
 - 审查关注：语义是否保持、证据是否可复现、是否引入未证明的泛化、是否破坏分层。
 - 维护者可以要求拆分 PR、补充反例或先更新规范，再继续审查。
 

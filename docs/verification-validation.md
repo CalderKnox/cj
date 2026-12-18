@@ -439,13 +439,15 @@ node packages/verification/dist/vv/cli.js all --json > vv-summary.json
 
 | 路径 | 输入与命令 | 证据 artifact | 验证职责 |
 | --- | --- | --- | --- |
-| Trusted V&V（`vv-trusted`） | PR / merge_group 时保留 base 提交的 `packages/verification/src/vv/` 与 `.github/scripts/` 覆盖后再执行 `pnpm vv`；其他事件直接执行候选提交 | `vv-evidence-trusted` | 用基准规则验收候选业务代码 |
+| Trusted V&V（`vv-trusted`） | PR / merge_group 时使用 base 提交的 `.github/actions/setup-environment/action.yml` 完成环境准备，随后把 base 的 `packages/verification/src/vv/`、`.github/scripts/`、`.github/actions/`、`scripts/`、根 `package.json` 脚本、`pnpm-workspace.yaml`、TypeScript / Vitest / lint 配置与各包 `tsconfig` 覆盖到候选检出后执行 `pnpm vv`；其他事件直接执行候选提交 | `vv-evidence-trusted` | 用基准规则验收候选业务代码 |
 | Candidate V&V（`vv-candidate`） | 原样检出候选提交后执行 `pnpm vv` | `vv-evidence-candidate` | 验证候选验证器、配置与真实 CLI 入口 |
 
-- 两条路径在各自 job 的独立工作目录中运行，均在单次进程中按 detect → test → verify → evaluate → confirm → accept 生成一条累计哈希链；候选证据由 base 提交的 `.github/scripts/assert-stage.mjs` 独立核验，两条证据链分别上传、互不覆盖。
-- `pull_request` 与 `merge_group` 要求两条路径都成功；`push` 到 main、`workflow_dispatch` 与未来的定时调用只执行一次完整 V&V（`vv-trusted` 路径）。Node 最低版本兼容性任务保留。
-- 已完成迁移的 bootstrap 回退已移除：base 提交缺少 `packages/verification/src/vv/` 或 `.github/scripts/` 时显式失败。
-- 阶段门禁 `gate` 始终读取 `vv-evidence-trusted`；候选 CLI 入口退出 1、候选配置损坏、可信验证器缺失或证据不完整都会阻止验收。`vv-candidate` 仅在 PR / merge_group 运行。
+- 可信路径只信任 base 提交的裁判代码、配置、基线与脚本：base 检出的 `.trusted` 必须匹配 base commit 且在工作区准备后未被修改；候选只保留业务源码、候选测试与文档等被测内容。`.trusted` / `.trusted-verifier` 会在 base 检出前清理，避免候选提交的符号链接被 checkout 跟随；候选的 `.npmrc` / `.pnpmfile.*` 会被移除，根 `package.json` 与构建配置由 base 覆盖。
+- 两条路径在各自 job 的独立工作目录中运行，均在单次进程中按 detect → test → verify → evaluate → confirm → accept 生成一条累计哈希链。每次调用前清空 `.vv`，调用后要求 `.vv/reports` 下恰好存在一个运行目录，防止预置或未来日期的伪造运行目录被上传。
+- 候选证据由独立的 clean runner `vv-candidate-verify` 核验：该 job 不检出或执行候选代码，只检出 base 的 `.github/scripts/assert-stage.mjs` 并下载 `vv-evidence-candidate` 逐阶段重算证据链。两条证据链分别上传、互不覆盖。
+- `pull_request` 与 `merge_group` 要求两条路径及候选证据核验都成功；`push` 到 main、`workflow_dispatch` 与未来的定时调用只执行一次完整 V&V（`vv-trusted` 路径）。Node 最低版本兼容性任务保留。
+- 已完成迁移的 bootstrap 回退已移除：base 提交缺少 `packages/verification/src/vv/`、`.github/scripts/`、`.github/actions/` 或 setup action 时显式失败。
+- 阶段门禁 `gate` 始终运行（不因前置路径失败而 skipped），并在可信路径或 PR / merge_group 必需的候选路径、候选证据核验未成功时显式失败；门禁只读取 `vv-evidence-trusted`。候选 CLI 入口退出 1、候选配置损坏、可信验证器缺失、伪造或重复证据目录、证据不完整都会阻止验收。`vv-candidate` 与 `vv-candidate-verify` 仅在 PR / merge_group 运行。
 
 如果只需要快速反馈：
 

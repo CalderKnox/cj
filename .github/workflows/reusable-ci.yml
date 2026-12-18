@@ -2,21 +2,26 @@ name: Reusable CI
 
 # Two independent V&V paths keep a candidate validator from grading itself:
 #
-# - Trusted V&V (`vv-trusted`): on pull_request / merge_group the base commit's
-#   validator, harness, config and CI scripts are overlaid onto the candidate
-#   checkout before running `pnpm vv` once, so candidate business code is
-#   judged under baseline rules. Push / workflow_dispatch / future scheduled
-#   runs execute only this path, against the unmodified commit.
+# - Trusted V&V (`vv-trusted`): on pull_request / merge_group the base commit is
+#   checked out as the judge. Setup uses the base setup-environment action, then
+#   the base validator, harness, config, baselines, CI scripts/actions, build and
+#   test configs and root package scripts are overlaid onto the candidate
+#   checkout before running `pnpm vv` once, so candidate business code is judged
+#   under baseline rules. Push / workflow_dispatch / future scheduled runs
+#   execute only this path, against the unmodified commit.
 # - Candidate V&V (`vv-candidate`): checks out the candidate commit unmodified
 #   and runs `pnpm vv` once, exercising the candidate validator, config and real
-#   CLI entry point.
+#   CLI entry point. Its evidence is verified on a separate clean runner
+#   (`vv-candidate-verify`) using only the base commit's assertion script.
 #
 # Each path runs the six stages in one process to produce one cumulative
-# SHA-256 evidence chain. The jobs use separate runner work directories and
-# upload separate artifacts (`vv-evidence-trusted` / `vv-evidence-candidate`),
-# so the two evidence chains are verified independently and never overwrite
-# each other. PR and merge_group require both paths to succeed; the per-stage
-# gates always read trusted-path evidence.
+# SHA-256 evidence chain. Stale `.vv` output is removed before each invocation
+# and exactly one run directory must exist afterward, so a pre-existing or
+# future-dated fake run cannot be uploaded. The jobs use separate runner work
+# directories and upload separate artifacts (`vv-evidence-trusted` /
+# `vv-evidence-candidate`). PR and merge_group require both paths plus candidate
+# evidence verification to succeed; the per-stage gates always run and fail
+# explicitly when a required path failed, and always read trusted-path evidence.
 #
 # Callers: ci.yml (push / pull_request / merge_group / workflow_dispatch), and
 # any future scheduled or manual run. Do not duplicate this logic in another
@@ -61,11 +66,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify action pins
-        run: node .github/scripts/check-action-pins.mjs
+      # Candidate-controlled `.trusted` / `.trusted-verifier` entries must be
+      # removed before the base checkout so checkout cannot follow a symlink.
+      - name: Remove candidate-controlled trusted paths
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        run: |
+          set -euo pipefail
+          for path in .trusted .trusted-verifier; do
+            if [ -L "$path" ] || [ -e "$path" ]; then
+              rm -rf -- "$path"
+            fi
+          done
 
       # PR 的 V&V harness 是评审对象，不能同时充当裁判：从 base 提交取一份
-      # 验证器（含 config / baselines / scripts）覆盖后再运行 V&V。
+      # 验证器（含 config / baselines / scripts / actions）覆盖后再运行 V&V。
       # 这样 PR 代码只能影响被测的 packages/*/src 与 verification 包，不能改写门禁阈值或通过逻辑。
       - name: Checkout trusted V&V harness
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
@@ -75,10 +89,55 @@ jobs:
           path: .trusted
           persist-credentials: false
 
-      - name: Use trusted V&V harness
+      - name: Verify trusted harness layout
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         run: |
           set -euo pipefail
+          for dir in .trusted/packages/verification/src/vv .trusted/.github/scripts .trusted/.github/actions/setup-environment; do
+            if [ ! -d "$dir" ]; then
+              echo "::error::Trusted harness directory is missing at the base commit: $dir" >&2
+              exit 1
+            fi
+          done
+          if [ ! -f .trusted/.github/actions/setup-environment/action.yml ]; then
+            echo "::error::Trusted setup-environment action is missing at the base commit." >&2
+            exit 1
+          fi
+
+      - name: Setup environment (trusted base action)
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        uses: ./.trusted/.github/actions/setup-environment
+        with:
+          node-version: ${{ inputs.node-version }}
+          pnpm-version: ${{ inputs.pnpm-version }}
+          install-open-ontologies: ${{ inputs.install-open-ontologies }}
+
+      - name: Setup environment (unmodified commit)
+        if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+        uses: ./.github/actions/setup-environment
+        with:
+          node-version: ${{ inputs.node-version }}
+          pnpm-version: ${{ inputs.pnpm-version }}
+          install-open-ontologies: ${{ inputs.install-open-ontologies }}
+
+      # Overlay after setup so any files touched during dependency installation
+      # are replaced by the trusted base judge. Only candidate business code
+      # (`packages/*/src`, candidate tests, candidate docs/ontology) stays from
+      # the candidate checkout.
+      - name: Use trusted V&V harness
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        env:
+          TRUSTED_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$(git -C .trusted rev-parse HEAD)" != "$TRUSTED_SHA" ]; then
+            echo "::error::Trusted harness checkout HEAD does not match the base commit; refusing to continue." >&2
+            exit 1
+          fi
+          if [ -n "$(git -C .trusted status --porcelain)" ]; then
+            echo "::error::Trusted harness checkout was modified during setup; refusing to continue." >&2
+            exit 1
+          fi
           if [ ! -d .trusted/packages/verification/src/vv ]; then
             echo "::error::Trusted V&V validator is missing at the base commit; refusing to run the candidate validator as judge." >&2
             exit 1
@@ -87,26 +146,56 @@ jobs:
             echo "::error::Trusted CI scripts are missing at the base commit; refusing to run." >&2
             exit 1
           fi
+          if [ ! -d .trusted/.github/actions ]; then
+            echo "::error::Trusted CI actions are missing at the base commit; refusing to run." >&2
+            exit 1
+          fi
+          rm -f -- .npmrc .pnpmfile.cjs .pnpmfile.js pnpmfile.cjs pnpmfile.js
           rsync -a --delete .trusted/packages/verification/src/vv/ packages/verification/src/vv/
-          rsync -a .trusted/.github/scripts/ .github/scripts/
+          rsync -a --delete .trusted/.github/scripts/ .github/scripts/
+          rsync -a --delete .trusted/.github/actions/ .github/actions/
+          rsync -a --delete .trusted/scripts/ scripts/
+          for file in package.json pnpm-workspace.yaml tsconfig.json tsconfig.base.json vitest.config.ts oxlint.config.ts oxfmt.config.ts; do
+            cp -a -- ".trusted/$file" "$file"
+          done
+          for file in .trusted/packages/*/tsconfig*.json; do
+            rel="${file#.trusted/}"
+            cp -a -- "$file" "$rel"
+          done
 
-      - name: Setup environment
-        uses: ./.github/actions/setup-environment
-        with:
-          node-version: ${{ inputs.node-version }}
-          pnpm-version: ${{ inputs.pnpm-version }}
-          install-open-ontologies: ${{ inputs.install-open-ontologies }}
+      - name: Verify action pins
+        run: |
+          set -euo pipefail
+          node .github/scripts/check-action-pins.mjs
+
+      - name: Clear stale V&V evidence
+        run: |
+          set -euo pipefail
+          rm -rf -- .vv
 
       - name: Run six-stage V&V
         run: pnpm run vv
 
+      - name: Verify single V&V evidence run
+        run: |
+          set -euo pipefail
+          if [ ! -d .vv/reports ]; then
+            echo "::error::Missing V&V evidence directory .vv/reports." >&2
+            exit 1
+          fi
+          runs="$(find .vv/reports -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+          entries="$(find .vv/reports -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+          if [ "$runs" != "1" ] || [ "$entries" != "1" ]; then
+            echo "::error::Expected exactly one V&V evidence run under .vv/reports, found runs=$runs entries=$entries." >&2
+            exit 1
+          fi
+
       - name: Upload V&V evidence
-        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vv-evidence-trusted
           path: .vv/reports
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: ${{ inputs.evidence-retention-days }}
 
   # PR / merge_group 的第二条路径：原样检出候选提交，不覆盖任何验证器、配置
@@ -132,33 +221,78 @@ jobs:
           pnpm-version: ${{ inputs.pnpm-version }}
           install-open-ontologies: ${{ inputs.install-open-ontologies }}
 
+      - name: Clear stale V&V evidence
+        run: |
+          set -euo pipefail
+          rm -rf -- .vv
+
       - name: Run six-stage V&V (candidate validator)
         run: pnpm run vv
 
+      - name: Verify single V&V evidence run
+        run: |
+          set -euo pipefail
+          if [ ! -d .vv/reports ]; then
+            echo "::error::Missing V&V evidence directory .vv/reports." >&2
+            exit 1
+          fi
+          runs="$(find .vv/reports -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+          entries="$(find .vv/reports -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+          if [ "$runs" != "1" ] || [ "$entries" != "1" ]; then
+            echo "::error::Expected exactly one V&V evidence run under .vv/reports, found runs=$runs entries=$entries." >&2
+            exit 1
+          fi
+
       - name: Upload candidate V&V evidence
-        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vv-evidence-candidate
           path: .vv/reports
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: ${{ inputs.evidence-retention-days }}
 
-      # 候选证据由 base 提交的断言脚本独立重算，而不是由候选验证器自证。
-      - name: Checkout trusted evidence checker
-        if: ${{ success() }}
+  # Independent clean runner: downloads candidate evidence and verifies its
+  # chain with the base commit's assert-stage.mjs. No candidate checkout, PATH,
+  # GITHUB_ENV or workspace state is used before verification.
+  vv-candidate-verify:
+    name: Candidate evidence verification · 独立核验
+    needs: vv-candidate
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require candidate V&V success
+        env:
+          CANDIDATE_RESULT: ${{ needs.vv-candidate.result }}
+        run: |
+          set -euo pipefail
+          if [ "$CANDIDATE_RESULT" != "success" ]; then
+            echo "::error::Candidate V&V path did not succeed (result=${CANDIDATE_RESULT})." >&2
+            exit 1
+          fi
+
+      - name: Checkout trusted verifier
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-          path: .trusted-verifier
           persist-credentials: false
 
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Download candidate V&V evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vv-evidence-candidate
+          path: .vv/reports
+
       - name: Verify candidate evidence chain
-        if: ${{ success() }}
         run: |
           set -euo pipefail
           for stage in detect test verify evaluate confirm accept; do
-            node .trusted-verifier/.github/scripts/assert-stage.mjs "$stage"
+            node .github/scripts/assert-stage.mjs "$stage"
           done
 
   # Six independent gates: each fails when its stage artifact did not pass.
@@ -166,10 +300,9 @@ jobs:
   # a separate check that branch protection can require.
   gate:
     name: ${{ matrix.name }} (${{ matrix.stage }})
-    needs: [vv-trusted, vv-candidate]
-    # PR / merge_group 要求两条路径都成功；其他事件只运行一次可信路径。
-    # always() 让条件在候选路径 skipped 时仍可求值，但任何失败路径都不会产出通过结论。
-    if: ${{ always() && needs.vv-trusted.result == 'success' && (needs.vv-candidate.result == 'success' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')) }}
+    needs: [vv-trusted, vv-candidate, vv-candidate-verify]
+    # 始终运行 gate，显式拒绝失败的必需路径；避免 skipped 必需检查被当成通过。
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -189,6 +322,29 @@ jobs:
           - stage: accept
             name: 验收
     steps:
+      - name: Require required V&V paths
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TRUSTED_RESULT: ${{ needs.vv-trusted.result }}
+          CANDIDATE_RESULT: ${{ needs.vv-candidate.result }}
+          CANDIDATE_VERIFY_RESULT: ${{ needs.vv-candidate-verify.result }}
+        run: |
+          set -euo pipefail
+          if [ "$TRUSTED_RESULT" != "success" ]; then
+            echo "::error::Trusted V&V path did not succeed (result=${TRUSTED_RESULT})." >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "merge_group" ]; then
+            if [ "$CANDIDATE_RESULT" != "success" ]; then
+              echo "::error::Candidate V&V path did not succeed (result=${CANDIDATE_RESULT})." >&2
+              exit 1
+            fi
+            if [ "$CANDIDATE_VERIFY_RESULT" != "success" ]; then
+              echo "::error::Candidate evidence verification did not succeed (result=${CANDIDATE_VERIFY_RESULT})." >&2
+              exit 1
+            fi
+          fi
+
       # 断言脚本从 base 提交读取：PR 不能通过改写 assert-stage.mjs 让
       # 失败证据“自证通过”。脚本会从 run-manifest.json 独立重算并校验
       # 累计证据链。阶段门禁只读取 Trusted V&V 路径的证据。
@@ -226,6 +382,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Remove candidate-controlled trusted paths
+        run: |
+          set -euo pipefail
+          for path in .trusted .trusted-verifier; do
+            if [ -L "$path" ] || [ -e "$path" ]; then
+              rm -rf -- "$path"
+            fi
+          done
 
       - name: Checkout trusted rationale script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
