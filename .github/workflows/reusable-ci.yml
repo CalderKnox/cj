@@ -1,11 +1,26 @@
 name: Reusable CI
 
-# The six V&V stages share a cumulative SHA-256 evidence chain, so they must run
-# in one process. This workflow runs `pnpm vv` once and then turns each stage
-# artifact into its own required check via .github/scripts/assert-stage.mjs.
+# Two independent V&V paths keep a candidate validator from grading itself:
 #
-# Callers: ci.yml (push / pull_request), and any future scheduled or manual run.
-# Do not duplicate this logic in another workflow; add a caller instead.
+# - Trusted V&V (`vv-trusted`): on pull_request / merge_group the base commit's
+#   validator, harness, config and CI scripts are overlaid onto the candidate
+#   checkout before running `pnpm vv` once, so candidate business code is
+#   judged under baseline rules. Push / workflow_dispatch / future scheduled
+#   runs execute only this path, against the unmodified commit.
+# - Candidate V&V (`vv-candidate`): checks out the candidate commit unmodified
+#   and runs `pnpm vv` once, exercising the candidate validator, config and real
+#   CLI entry point.
+#
+# Each path runs the six stages in one process to produce one cumulative
+# SHA-256 evidence chain. The jobs use separate runner work directories and
+# upload separate artifacts (`vv-evidence-trusted` / `vv-evidence-candidate`),
+# so the two evidence chains are verified independently and never overwrite
+# each other. PR and merge_group require both paths to succeed; the per-stage
+# gates always read trusted-path evidence.
+#
+# Callers: ci.yml (push / pull_request / merge_group / workflow_dispatch), and
+# any future scheduled or manual run. Do not duplicate this logic in another
+# workflow; add a caller instead.
 
 on:
   workflow_call:
@@ -36,8 +51,8 @@ permissions:
   actions: read
 
 jobs:
-  vv:
-    name: V&V · 检查 → 测试 → 验证 → 评估 → 确认 → 验收
+  vv-trusted:
+    name: Trusted V&V · 检查 → 测试 → 验证 → 评估 → 确认 → 验收
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -50,7 +65,7 @@ jobs:
         run: node .github/scripts/check-action-pins.mjs
 
       # PR 的 V&V harness 是评审对象，不能同时充当裁判：从 base 提交取一份
-      # harness（含 config / baselines / scripts）覆盖后再运行 V&V。
+      # 验证器（含 config / baselines / scripts）覆盖后再运行 V&V。
       # 这样 PR 代码只能影响被测的 packages/*/src 与 verification 包，不能改写门禁阈值或通过逻辑。
       - name: Checkout trusted V&V harness
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
@@ -64,14 +79,15 @@ jobs:
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         run: |
           set -euo pipefail
-          # One-time bootstrap for the migration from tests/vv to
-          # packages/verification/src/vv: the base commit may predate the new
-          # package. Afterwards the trusted harness is always the new path.
-          if [ -d .trusted/packages/verification/src/vv ]; then
-            rsync -a --delete .trusted/packages/verification/src/vv/ packages/verification/src/vv/
-          else
-            echo "Trusted base has no packages/verification; keeping the PR harness for this migration."
+          if [ ! -d .trusted/packages/verification/src/vv ]; then
+            echo "::error::Trusted V&V validator is missing at the base commit; refusing to run the candidate validator as judge." >&2
+            exit 1
           fi
+          if [ ! -d .trusted/.github/scripts ]; then
+            echo "::error::Trusted CI scripts are missing at the base commit; refusing to run." >&2
+            exit 1
+          fi
+          rsync -a --delete .trusted/packages/verification/src/vv/ packages/verification/src/vv/
           rsync -a .trusted/.github/scripts/ .github/scripts/
 
       - name: Setup environment
@@ -88,20 +104,72 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vv-evidence
+          name: vv-evidence-trusted
           path: .vv/reports
           if-no-files-found: warn
           retention-days: ${{ inputs.evidence-retention-days }}
+
+  # PR / merge_group 的第二条路径：原样检出候选提交，不覆盖任何验证器、配置
+  # 或脚本，验证候选验证器、config 与真实 CLI 入口。其他事件只运行一次完整 V&V。
+  vv-candidate:
+    name: Candidate V&V · 候选验证器 / 配置 / 真实 CLI
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify action pins
+        run: node .github/scripts/check-action-pins.mjs
+
+      - name: Setup environment
+        uses: ./.github/actions/setup-environment
+        with:
+          node-version: ${{ inputs.node-version }}
+          pnpm-version: ${{ inputs.pnpm-version }}
+          install-open-ontologies: ${{ inputs.install-open-ontologies }}
+
+      - name: Run six-stage V&V (candidate validator)
+        run: pnpm run vv
+
+      - name: Upload candidate V&V evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vv-evidence-candidate
+          path: .vv/reports
+          if-no-files-found: warn
+          retention-days: ${{ inputs.evidence-retention-days }}
+
+      # 候选证据由 base 提交的断言脚本独立重算，而不是由候选验证器自证。
+      - name: Checkout trusted evidence checker
+        if: ${{ success() }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          path: .trusted-verifier
+          persist-credentials: false
+
+      - name: Verify candidate evidence chain
+        if: ${{ success() }}
+        run: |
+          set -euo pipefail
+          for stage in detect test verify evaluate confirm accept; do
+            node .trusted-verifier/.github/scripts/assert-stage.mjs "$stage"
+          done
 
   # Six independent gates: each fails when its stage artifact did not pass.
   # A matrix keeps the names and commands in one place, while each cell is still
   # a separate check that branch protection can require.
   gate:
     name: ${{ matrix.name }} (${{ matrix.stage }})
-    needs: vv
-    # 只有 vv 真正成功才允许产出通过结论；!cancelled() 会让失败的 vv 也
-    # 进入 gate（随后仅凭 artifact 内容判定）。
-    if: ${{ needs.vv.result == 'success' }}
+    needs: [vv-trusted, vv-candidate]
+    # PR / merge_group 要求两条路径都成功；其他事件只运行一次可信路径。
+    # always() 让条件在候选路径 skipped 时仍可求值，但任何失败路径都不会产出通过结论。
+    if: ${{ always() && needs.vv-trusted.result == 'success' && (needs.vv-candidate.result == 'success' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -123,7 +191,7 @@ jobs:
     steps:
       # 断言脚本从 base 提交读取：PR 不能通过改写 assert-stage.mjs 让
       # 失败证据“自证通过”。脚本会从 run-manifest.json 独立重算并校验
-      # 累计证据链。
+      # 累计证据链。阶段门禁只读取 Trusted V&V 路径的证据。
       - name: Checkout trusted gate script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,10 +204,10 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
 
-      - name: Download V&V evidence
+      - name: Download trusted V&V evidence
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: vv-evidence
+          name: vv-evidence-trusted
           path: .vv/reports
 
       - name: Assert ${{ matrix.stage }} stage

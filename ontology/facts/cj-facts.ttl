@@ -2101,6 +2101,14 @@ cj:vvSuite a cj:VvSuite , cj:TestSuite ;
     cj:hasLaneSet cj:checkLaneSet , cj:testLaneSet , cj:validateLaneSet ;
     cj:documentedIn cj:verificationValidationDoc .
 
+cj:ciDualValidatorVvComponent a cj:Component ;
+    rdfs:label "CI dual validator V&V paths"@en ;
+    rdfs:comment "可复用 CI 将完整 V&V 拆成两条独立路径：Trusted V&V 在 PR / merge_group 时用 base 提交的 packages/verification/src/vv/ 与 .github/scripts/ 覆盖候选检出后运行 pnpm vv，按基准规则验收候选业务代码；Candidate V&V 原样检出候选提交并运行 pnpm vv，验证候选验证器、配置与真实 CLI 入口。两条路径在各自 job 的独立工作目录与 artifact（vv-evidence-trusted / vv-evidence-candidate）中分别以单进程生成六阶段累计哈希链，候选证据由 base 的 assert-stage.mjs 独立核验；PR 与 merge_group 要求两条路径均成功，push main / workflow_dispatch / 未来定时调用只运行一次完整 V&V。已移除迁移 bootstrap 回退，base 验证器缺失时显式失败；阶段门禁仍读取可信路径证据，候选 CLI 退出 1、候选配置损坏、可信验证器缺失或证据不完整均阻止验收。"@zh ;
+    cj:sourceFile "packages/verification/src/ci-workflow-contract.test.ts" ;
+    cj:evidence "packages/verification/src/ci-workflow-contract.test.ts asserts two independent V&V jobs, separate artifact names, PR/merge_group candidate gating, trusted-path stage gates, explicit missing-validator failure and refusal scenarios against .github/workflows/reusable-ci.yml; packages/verification/src/vv/assert-stage.test.ts verifies incomplete evidence rejection" ;
+    cj:coveredBy cj:vvSuite ;
+    cj:documentedIn cj:verificationValidationDoc .
+
 cj:detectStage a cj:VerificationStage ;
     rdfs:label "Detection"@en ;
     rdfs:comment "静态缺陷与基线漂移检测。"@zh ;

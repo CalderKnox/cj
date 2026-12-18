@@ -124,4 +124,45 @@ describe("CI stage evidence selection", () => {
       );
     }
   });
+
+  it("rejects missing manifests and missing upstream artifacts", () => {
+    const missingManifestCwd = fs.mkdtempSync(
+      path.join(os.tmpdir(), "cj-stage-manifest-")
+    );
+    directories.push(missingManifestCwd);
+    fs.mkdirSync(
+      path.join(
+        missingManifestCwd,
+        ".vv",
+        "reports",
+        "2026-01-03T00-00-00-000Z"
+      ),
+      { recursive: true }
+    );
+
+    const missingManifest = assertTestStage(missingManifestCwd);
+    expect(missingManifest.status, missingManifest.stdout).toBe(1);
+    expect(missingManifest.stderr).toContain("Missing V&V manifest");
+
+    const missingUpstreamCwd = fs.mkdtempSync(
+      path.join(os.tmpdir(), "cj-stage-upstream-")
+    );
+    directories.push(missingUpstreamCwd);
+    const finish = startRun(missingUpstreamCwd, "2026-01-04T00-00-00-000Z");
+    fs.rmSync(
+      path.join(
+        missingUpstreamCwd,
+        ".vv",
+        "reports",
+        "2026-01-04T00-00-00-000Z",
+        "01-detect.json"
+      )
+    );
+
+    const missingUpstream = assertTestStage(missingUpstreamCwd);
+    expect(missingUpstream.status, missingUpstream.stdout).toBe(1);
+    expect(missingUpstream.stderr).toContain("01-detect.json");
+
+    finish();
+  });
 });

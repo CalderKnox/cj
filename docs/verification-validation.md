@@ -433,6 +433,20 @@ node packages/verification/dist/vv/cli.js all --json > vv-summary.json
 
 逐阶段 CI 门禁由 `.github/scripts/assert-stage.mjs` 执行。各门禁先按时间戳目录名选定同一次最新运行；缺少目标阶段时失败，不从旧目录补齐。脚本读取 `run-manifest.json` 与 `packages/verification/src/vv/stage-order.json`，独立重算 genesis 以及目标阶段之前每份上游产物的 payload / chain 哈希，并校验 `evidence` 元数据（schemaVersion / stage / artifact / 哈希格式）与 `meta.configHash` / `meta.corpusHash`（必须为 64 位小写十六进制 SHA-256）绑定；哈希使用键排序后的规范 JSON，manifest 缺失、上游产物缺失、证据畸形、哈希类型错误、哈希或绑定不匹配都会失败。
 
+### 9.1 双验证器路径
+
+`.github/workflows/reusable-ci.yml` 把完整 V&V 拆成两条独立路径，避免候选验证器同时充当裁判：
+
+| 路径 | 输入与命令 | 证据 artifact | 验证职责 |
+| --- | --- | --- | --- |
+| Trusted V&V（`vv-trusted`） | PR / merge_group 时保留 base 提交的 `packages/verification/src/vv/` 与 `.github/scripts/` 覆盖后再执行 `pnpm vv`；其他事件直接执行候选提交 | `vv-evidence-trusted` | 用基准规则验收候选业务代码 |
+| Candidate V&V（`vv-candidate`） | 原样检出候选提交后执行 `pnpm vv` | `vv-evidence-candidate` | 验证候选验证器、配置与真实 CLI 入口 |
+
+- 两条路径在各自 job 的独立工作目录中运行，均在单次进程中按 detect → test → verify → evaluate → confirm → accept 生成一条累计哈希链；候选证据由 base 提交的 `.github/scripts/assert-stage.mjs` 独立核验，两条证据链分别上传、互不覆盖。
+- `pull_request` 与 `merge_group` 要求两条路径都成功；`push` 到 main、`workflow_dispatch` 与未来的定时调用只执行一次完整 V&V（`vv-trusted` 路径）。Node 最低版本兼容性任务保留。
+- 已完成迁移的 bootstrap 回退已移除：base 提交缺少 `packages/verification/src/vv/` 或 `.github/scripts/` 时显式失败。
+- 阶段门禁 `gate` 始终读取 `vv-evidence-trusted`；候选 CLI 入口退出 1、候选配置损坏、可信验证器缺失或证据不完整都会阻止验收。`vv-candidate` 仅在 PR / merge_group 运行。
+
 如果只需要快速反馈：
 
 ```bash
