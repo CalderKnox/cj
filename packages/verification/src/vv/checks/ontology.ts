@@ -18,7 +18,7 @@ const INSTALL_HINT =
  * 不变量数量下限：删除一条 ASK 就等于静默关闭一项检查。新增不变量时
  * 必须同时提高这个下限（与 ontology/facts 的 lane 计数同一纪律）。
  */
-const MIN_INVARIANTS = 12;
+const MIN_INVARIANTS = 13;
 
 const SOURCE_FILES_QUERY =
   "PREFIX cj: <https://github.com/CalderKnox/cj/ontology#> SELECT DISTINCT ?file WHERE { ?entity cj:sourceFile ?file } ORDER BY ?file";

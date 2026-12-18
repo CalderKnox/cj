@@ -73,13 +73,11 @@ const UNREGISTERED_PASSES = new Set([
 ]);
 
 /** 按语句切分 Turtle：顶层主体行开始，以 ` .` 结束的行结束。 */
-function readFacts(relative: string) {
+function parseFacts(source: string) {
   const facts: Fact[] = [];
   let lines: string[] = [];
 
-  for (const line of fs
-    .readFileSync(path.join(root, relative), "utf-8")
-    .split("\n")) {
+  for (const line of source.split("\n")) {
     const text = line.trim();
 
     if (!text || text.startsWith("#")) {
@@ -99,6 +97,10 @@ function readFacts(relative: string) {
   return facts;
 }
 
+function readFacts(relative: string) {
+  return parseFacts(readSource(relative));
+}
+
 /** 取出某条事实上指定谓词（如 `rdfs:label`、`cliFlag`）的全部字符串字面量。 */
 function literals(fact: Fact, predicate: string) {
   return Array.from(
@@ -109,6 +111,134 @@ function literals(fact: Fact, predicate: string) {
 
 function readSource(relative: string) {
   return fs.readFileSync(path.join(root, relative), "utf-8");
+}
+
+const optionsFile = "packages/cj/src/cli/options.ts";
+
+function defaultModeFromSource() {
+  const match = /export const DEFAULT_MODE:\s*CliMode\s*=\s*"([^"]+)"/.exec(
+    readSource(optionsFile)
+  );
+
+  return match?.[1] ?? null;
+}
+
+interface DefaultModeValue {
+  readonly raw: string;
+  readonly validType: boolean;
+  readonly value: boolean;
+}
+
+interface CommandRecord {
+  readonly cliFlags: readonly string[];
+  readonly defaultModes: readonly DefaultModeValue[];
+  readonly subject: string;
+}
+
+function parseBooleanToken(raw: string) {
+  if (raw === "true" || raw === "false") {
+    return { raw, validType: true, value: raw === "true" };
+  }
+
+  const typed = /^"(true|false)"\^\^xsd:boolean$/.exec(raw);
+
+  if (typed) {
+    return { raw, validType: true, value: typed[1] === "true" };
+  }
+
+  return { raw, validType: false, value: false };
+}
+
+function defaultModeValues(fact: Fact) {
+  return Array.from(
+    `${fact.subject}\n${fact.body}`.matchAll(/cj:defaultMode\s+([^\s;]+)/g),
+    (match) => parseBooleanToken((match[1] ?? "").replace(/\.$/, ""))
+  );
+}
+
+function commandRecords(source: string) {
+  return parseFacts(source)
+    .filter((fact) => / a cj:Command ;/.test(fact.subject))
+    .map((fact) => ({
+      cliFlags: literals(fact, "cliFlag"),
+      defaultModes: defaultModeValues(fact),
+      subject: fact.subject.replace(/ a cj:Command ;.*$/, ""),
+    }));
+}
+
+function factRange(source: string, subject: string) {
+  const start = source.indexOf(`${subject} `);
+
+  if (start < 0) {
+    throw new Error(`fact not found: ${subject}`);
+  }
+
+  const end = source.indexOf(" .", start);
+
+  if (end < 0) {
+    throw new Error(`unterminated fact: ${subject}`);
+  }
+
+  return { end: end + 2, start };
+}
+
+function editFact(
+  source: string,
+  subject: string,
+  edit: (block: string) => string
+) {
+  const { end, start } = factRange(source, subject);
+
+  return `${source.slice(0, start)}${edit(source.slice(start, end))}${source.slice(end)}`;
+}
+
+function removeFact(source: string, subject: string) {
+  const { end, start } = factRange(source, subject);
+
+  return `${source.slice(0, start)}${source.slice(end)}`;
+}
+
+function defaultCommandErrors(source: string, expectedMode: string) {
+  const errors: string[] = [];
+  const defaults: CommandRecord[] = [];
+
+  for (const command of commandRecords(source)) {
+    if (command.defaultModes.length > 1) {
+      errors.push(
+        `${command.subject} has ${command.defaultModes.length} defaultMode values`
+      );
+    }
+
+    for (const mode of command.defaultModes) {
+      if (!mode.validType) {
+        errors.push(
+          `${command.subject} defaultMode ${mode.raw} is not xsd:boolean`
+        );
+      }
+    }
+
+    if (command.defaultModes.some((mode) => mode.validType && mode.value)) {
+      defaults.push(command);
+    }
+  }
+
+  if (defaults.length !== 1) {
+    errors.push(
+      `expected exactly one default command, found ${defaults.length}`
+    );
+    return errors;
+  }
+
+  const [defaultCommand] = defaults;
+  const flag = defaultCommand?.cliFlags[0];
+
+  if (flag !== `--${expectedMode}`) {
+    errors.push(
+      `default command ${defaultCommand?.subject} cliFlag ${flag ?? "(none)"} does not match --${expectedMode}`
+    );
+  }
+
+  return errors;
 }
 
 function repositoryFiles() {
@@ -415,6 +545,91 @@ describe("ontology facts cite existing source", () => {
     );
 
     expect(unknown).toEqual([]);
+  });
+
+  it("keeps the Command defaultMode SHACL constraints and uniqueness invariant", () => {
+    const constraints = readSource("ontology/shapes/cj-shapes.ttl");
+    const start = constraints.indexOf("cj:CommandShape");
+    const commandConstraints = constraints.slice(
+      start,
+      constraints.indexOf("cj:TransformPassSourceShape", start)
+    );
+
+    expect(commandConstraints).toMatch(/cj:defaultMode[\s\S]*?sh:maxCount 1/);
+    expect(commandConstraints).toMatch(
+      /cj:defaultMode[\s\S]*?sh:datatype xsd:boolean/
+    );
+    expect(readSource("ontology/shapes/cj-invariants.sparql")).toMatch(
+      /# INV-14[\s\S]*?cj:defaultMode true[\s\S]*?FILTER \(\?defaults = 1\)/
+    );
+  });
+
+  it("binds the unique default command to the parser DEFAULT_MODE", () => {
+    const defaultMode = defaultModeFromSource();
+
+    expect(defaultMode).not.toBeNull();
+    const source = readSource(factsFile);
+    const defaults = commandRecords(source).filter((command) =>
+      command.defaultModes.some((mode) => mode.validType && mode.value)
+    );
+
+    expect(defaults).toHaveLength(1);
+    expect(defaults[0]?.cliFlags).toContain(`--${defaultMode}`);
+    expect(defaultCommandErrors(source, defaultMode ?? "")).toEqual([]);
+  });
+
+  it("rejects in-memory default command graph variants", () => {
+    const source = readSource(factsFile);
+    const defaultMode = defaultModeFromSource() ?? "";
+    const zeroDefaults = editFact(source, "cj:defaultCleanCommand", (block) =>
+      block.replace("cj:defaultMode true .", "cj:defaultMode false .")
+    );
+    const multipleDefaults = editFact(
+      source,
+      "cj:deobfuscateCommand",
+      (block) =>
+        block.replace("cj:defaultMode false .", "cj:defaultMode true .")
+    );
+    const wrongDefaultMode = editFact(
+      zeroDefaults,
+      "cj:deobfuscateCommand",
+      (block) =>
+        block.replace("cj:defaultMode false .", "cj:defaultMode true .")
+    );
+    const invalidType = editFact(source, "cj:defaultCleanCommand", (block) =>
+      block.replace("cj:defaultMode true .", 'cj:defaultMode "true" .')
+    );
+    const missingCommandFact = removeFact(source, "cj:defaultCleanCommand");
+    const variants: [string, string, RegExp][] = [
+      [
+        "zero defaults",
+        zeroDefaults,
+        /expected exactly one default command, found 0/,
+      ],
+      [
+        "multiple defaults",
+        multipleDefaults,
+        /expected exactly one default command, found 2/,
+      ],
+      [
+        "wrong default mode",
+        wrongDefaultMode,
+        new RegExp(`does not match --${defaultMode}`),
+      ],
+      ["invalid type", invalidType, /is not xsd:boolean/],
+      [
+        "missing command fact",
+        missingCommandFact,
+        /expected exactly one default command, found 0/,
+      ],
+    ];
+
+    for (const [name, variant, expected] of variants) {
+      const errors = defaultCommandErrors(variant, defaultMode);
+
+      expect(errors, name).not.toEqual([]);
+      expect(errors.join("\n"), name).toMatch(expected);
+    }
   });
 
   it("records only scripts and module paths that exist", () => {

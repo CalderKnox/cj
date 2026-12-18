@@ -1060,7 +1060,7 @@ describe("lane taxonomy", () => {
     fs.writeFileSync(path.join(constraintsDir, "cj-shapes.ttl"), "");
     fs.writeFileSync(
       path.join(constraintsDir, "cj-invariants.sparql"),
-      "ASK {\n}\n".repeat(12)
+      "ASK {\n}\n".repeat(13)
     );
     fs.writeFileSync(path.join(cwd, "present.js"), "");
     const outside = path.join(makeTempDir("cj-ontology-outside-"), "source.js");
@@ -1082,7 +1082,7 @@ describe("lane taxonomy", () => {
         { issues: [] },
         { conforms: true },
         { results: [{ file: JSON.stringify(sourceFile) }] },
-        ...Array.from({ length: 12 }, () => ({ result: true })),
+        ...Array.from({ length: 13 }, () => ({ result: true })),
       ]
         .map((result) => JSON.stringify({ result }))
         .join("\n");

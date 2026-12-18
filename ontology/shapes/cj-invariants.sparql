@@ -183,3 +183,10 @@ ASK {
     ?reason a cj:ResolutionReason ; cj:reasonCode "resolution-conflict" .
   }
 }
+
+# INV-14: exactly one CLI command is marked as the default mode.
+ASK {
+  { SELECT (COUNT(*) AS ?defaults)
+    WHERE { ?command a cj:Command ; cj:defaultMode true . } }
+  FILTER (?defaults = 1)
+}

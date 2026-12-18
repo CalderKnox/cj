@@ -92,6 +92,7 @@ cj:cliOptionsModule a cj:CliModule ;
     rdfs:comment "CLI 选项注册表：OPTION_SPECS 登记 flag / 类型 / 归一化落点 / 适用模式，parseArgs()、validateOptions() 与 HELP 由同一张表派生；默认值由 createDefaultState() 归一化，无值选项拒绝内联值，路径值不能为空，正整数预算只接受正的十进制安全整数，内联 --option=value 的显式值可以以 - 开头；支持 -- 选项终止符（其后全部作为位置参数，选项值不能消费分隔符），拒绝重复单值选项与空位置输入（-- 后同样拒绝）；独立 `-` 作为字面路径而非未知选项（不实现 stdin/stdout 约定）。"@zh ;
     cj:sourceFile "packages/cj/src/cli/options.ts" ;
     cj:evidence "packages/cj/src/cli/options.ts parseArgs() tracks inline tokens, parsePositiveInteger() accepts only /^[0-9]+$/ safe positive integers, and parseValue() rejects empty path values" ;
+    cj:evidence "packages/cj/src/cli/options.ts exports DEFAULT_MODE as clean, createDefaultState() initializes mode from it, and resolveMode() falls back to DEFAULT_MODE without an explicit mode or fast-path option; packages/verification/src/cli/options.test.ts asserts DEFAULT_MODE and parseArgs() default to clean" ;
     cj:evidence "packages/verification/src/cli/options.test.ts accepts decimal positive integers, inline dash-leading paths, standalone dash literal paths, -- separators and repeated idempotent flags, and refuses empty paths, duplicate value options, empty positionals, non-decimal numeric coercions and separated dash-leading values" ;
     cj:modulePath "packages/cj/src/cli/options.ts" ;
     cj:dependsOn cj:analysisModule , cj:cliModelComponent .
@@ -1986,6 +1987,7 @@ cj:defaultCleanCommand a cj:Command ;
     rdfs:label "default clean"@en ;
     rdfs:comment "无选项时的默认模式：strict 重建 + 封闭运行时等价 + 输出 lint。"@zh ;
     cj:sourceFile "packages/cj/src/cli.ts" ;
+    cj:evidence "packages/cj/src/cli/options.ts DEFAULT_MODE is clean and resolveMode() returns DEFAULT_MODE when no explicit mode or sandbox/decode option is selected; packages/verification/src/ontology-facts.test.ts binds the unique default command to DEFAULT_MODE" ;
     cj:cliFlag "--clean" ;
     cj:npmScript "clean" ;
     cj:defaultMode true .
