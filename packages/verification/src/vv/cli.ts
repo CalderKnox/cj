@@ -4,12 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
+import type { JsonSerializable } from "@cj/engine/hash.js";
 import { deobfuscateAsync } from "cj";
 
 import { loadConfig, validateConfig } from "./config.js";
 import type { LoadedCorpus, LoadCorpusOptions } from "./corpus/index.js";
 import { loadCorpus } from "./corpus/index.js";
 import type {
+  ArtifactCheck,
   ArtifactMap,
   EvidenceManifest,
   EvidenceWriter,
@@ -19,6 +21,7 @@ import {
   computePayloadHash,
   createEvidenceWriter,
   createRunId,
+  existingEvidenceChainIssues,
   findLatestReportDir,
   genesisHash,
   loadArtifacts,
@@ -39,6 +42,7 @@ import type { CreateContextOptions, VvContext } from "./run.js";
 import { buildManifest, createContext, runStage, runStages } from "./run.js";
 import type { StageName } from "./stage-order.js";
 import { REQUIRED_UPSTREAM, STAGE_ORDER, stageFile } from "./stage-order.js";
+import type { JsonValue } from "./stages/helpers.js";
 
 /** CLI 帮助文本；同时作为 `--help` 与用法错误的输出。 */
 export const HELP = `Usage: cj-vv <command> [options]
@@ -689,14 +693,22 @@ async function runAgainstExistingEvidence(
   const bindingMismatch =
     manifest.configHash !== contextOptions.configHash ||
     manifest.corpusHash !== contextOptions.corpusHash;
-  const digestVersionMismatch =
-    worktreeDigestBindingIssues(manifest, artifacts).length > 0;
+  const digestBindingIssues = worktreeDigestBindingIssues(manifest, artifacts);
+  const chainIssues = existingEvidenceChainIssues(
+    artifacts,
+    manifest,
+    manifest.configHash ?? contextOptions.configHash,
+    manifest.corpusHash ?? contextOptions.corpusHash
+  );
+  const preflightIssues: JsonValue[] = [...digestBindingIssues, ...chainIssues];
+  const digestVersionMismatch = digestBindingIssues.length > 0;
+  const chainMismatch = chainIssues.length > 0;
   const commandIndex = STAGE_ORDER.indexOf(command);
   const removedStages: readonly StageName[] = STAGE_ORDER.slice(
     commandIndex + 1
   );
 
-  if (bindingMismatch || digestVersionMismatch) {
+  if (bindingMismatch || digestVersionMismatch || chainMismatch) {
     const visibleArtifacts: ArtifactMap = { ...artifacts };
 
     for (const stage of removedStages) {
@@ -716,7 +728,11 @@ async function runAgainstExistingEvidence(
         note,
       },
     });
-    const result = await runStage(command, ctx);
+    const result = failPreflightResult(
+      await runStage(command, ctx),
+      command,
+      preflightIssues
+    );
     const exitCode = result.status === "pass" ? 0 : 1;
 
     if (parsed.json) {
@@ -811,6 +827,71 @@ async function runAgainstExistingEvidence(
     closePartialRun(evidenceDir, writer, ctx, errorMessage(error));
     return reportError(stderr, error);
   }
+}
+
+function withFailureIssues(
+  detail: JsonValue | JsonSerializable | undefined,
+  issues: readonly JsonValue[]
+) {
+  const base =
+    typeof detail === "object" && detail !== null && !Array.isArray(detail)
+      ? detail
+      : {};
+  const existing: unknown = Reflect.get(base, "failures");
+  // SAFETY: both detail shapes are JSON-serializable records; appending a
+  // JSON-serializable failures array preserves that invariant.
+  const merged: JsonValue & JsonSerializable = {
+    ...base,
+    failures: [...(Array.isArray(existing) ? existing : []), ...issues],
+  } as JsonValue & JsonSerializable;
+
+  return merged;
+}
+
+function failPreflightResult(
+  result: StageArtifact,
+  command: "confirm" | "accept",
+  issues: readonly JsonValue[]
+) {
+  if (issues.length === 0) {
+    return result;
+  }
+
+  if (command === "confirm") {
+    // SAFETY: confirm artifacts store CheckRecord-shaped entries compatible
+    // with ArtifactCheck; only name / status / detail are read or updated.
+    const entries = (result.checks ?? []) as readonly ArtifactCheck[];
+    const checks = entries.map((entry) =>
+      entry.name === "artifact-binding"
+        ? {
+            ...entry,
+            status: "fail",
+            detail: withFailureIssues(entry.detail, issues),
+          }
+        : entry
+    );
+    const next: StageArtifact = { ...result, status: "fail", checks };
+
+    return next;
+  }
+
+  const criteria = (result.criteria ?? []).map((entry) =>
+    entry.id === "evidence.binding"
+      ? {
+          ...entry,
+          status: "fail",
+          detail: withFailureIssues(entry.detail, issues),
+        }
+      : entry
+  );
+  const next: StageArtifact = {
+    ...result,
+    status: "fail",
+    verdict: "REJECTED",
+    criteria,
+  };
+
+  return next;
 }
 
 interface ExistingWriterOptions {

@@ -1051,6 +1051,38 @@ export function worktreeDigestBindingIssues(
   return issues;
 }
 
+/**
+ * 在修改或重绑 manifest 前，既有阶段产物的 chainHash 必须匹配当前
+ * manifest 的链；否则拒绝，避免把旧版本 / 被篡改的产物重新签名。
+ */
+export function existingEvidenceChainIssues(
+  artifacts: ArtifactMap,
+  manifest: ManifestLike,
+  configHash: string,
+  corpusHash: string
+) {
+  const genesis = genesisHash({ configHash, corpusHash, manifest });
+  const chain = computeChain(artifacts, { genesis });
+  const issues: JsonValue[] = [];
+
+  for (const step of chain.steps) {
+    const artifact = artifacts[step.stage];
+    const recorded = artifact?.evidence?.chainHash ?? null;
+
+    if (recorded !== step.chainHash) {
+      issues.push({
+        stage: step.stage,
+        field: "chainHash",
+        expected: step.chainHash,
+        actual: recorded,
+        code: "chain-hash-mismatch",
+      });
+    }
+  }
+
+  return issues;
+}
+
 /** 新运行与重跑共用同一证据信封；落盘成功后调用方才能更新链。 */
 export function persistStage(
   outDir: string,

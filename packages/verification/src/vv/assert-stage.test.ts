@@ -6,15 +6,61 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createEvidenceWriter } from "./evidence.js";
+import type { EvidenceManifest } from "./evidence.js";
+import type { EnvironmentWorktree } from "./harness/environment.js";
 
 const script = path.resolve(".github/scripts/assert-stage.mjs");
 const binding = { configHash: "a".repeat(64), corpusHash: "b".repeat(64) };
 const directories: string[] = [];
 
-function startRun(cwd: string, runId: string) {
+interface StartRunOptions {
+  omitEnvironment?: boolean;
+  omitDigestVersion?: boolean;
+  digestVersion?: unknown;
+}
+
+function startRun(cwd: string, runId: string, options: StartRunOptions = {}) {
   const outDir = path.join(cwd, ".vv", "reports", runId);
   const writer = createEvidenceWriter({ outDir, ...binding });
-  writer.writeManifest({ ...binding, runId, stages: ["detect", "test"] });
+  const worktree: EnvironmentWorktree = {
+    available: true,
+    digestVersion: "cj-worktree-v2",
+    hash: "c".repeat(64),
+    files: 1,
+  };
+
+  if (options.omitDigestVersion) {
+    delete worktree.digestVersion;
+  } else if ("digestVersion" in options) {
+    Reflect.set(worktree, "digestVersion", options.digestVersion);
+  }
+
+  const manifest: EvidenceManifest = {
+    ...binding,
+    runId,
+    stages: ["detect", "test"],
+    environment: {
+      node: "v-test",
+      platform: "test",
+      arch: "test",
+      timezone: "UTC",
+      package: { name: "cj", version: "test" },
+      toolVersions: {},
+      git: {
+        available: true,
+        commit: "d".repeat(40),
+        branch: "main",
+        dirty: false,
+      },
+      worktree,
+    },
+  };
+
+  if (options.omitEnvironment) {
+    delete manifest.environment;
+  }
+
+  writer.writeManifest(manifest);
   const meta = { ...binding, schemaVersion: 1, toolVersion: null };
   writer.writeStage("detect", { stage: "detect", status: "pass", meta });
 
@@ -51,5 +97,31 @@ describe("CI stage evidence selection", () => {
     const complete = assertTestStage(cwd);
     expect(complete.status, complete.stderr).toBe(0);
     expect(complete.stdout).toContain("evidence=2026-01-02T00-00-00-000Z");
+  });
+
+  it("rejects manifests without the current worktree digest version", () => {
+    const variants: StartRunOptions[] = [
+      { omitEnvironment: true },
+      { omitDigestVersion: true },
+      { digestVersion: null },
+      { digestVersion: 1 },
+      { digestVersion: "" },
+      { digestVersion: "cj-worktree-v1" },
+    ];
+
+    for (const variant of variants) {
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "cj-stage-version-"));
+      directories.push(cwd);
+      const finish = startRun(cwd, "2026-01-03T00-00-00-000Z", variant);
+
+      finish();
+
+      const result = assertTestStage(cwd);
+
+      expect(result.status, JSON.stringify(variant)).toBe(1);
+      expect(result.stderr, JSON.stringify(variant)).toContain(
+        "worktree digest version"
+      );
+    }
   });
 });

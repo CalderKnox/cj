@@ -11,7 +11,7 @@ import type { VvConfig } from "./vv/config.js";
 import { DEFAULT_CONFIG, mergeConfig } from "./vv/config.js";
 import type { CorpusCase } from "./vv/corpus/index.js";
 import { hashCorpus } from "./vv/corpus/index.js";
-import type { StageArtifact } from "./vv/evidence.js";
+import type { EvidenceManifest, StageArtifact } from "./vv/evidence.js";
 import {
   collectBindingEnvironment,
   computePayloadHash,
@@ -24,7 +24,7 @@ import type { TestRunner } from "./vv/harness/test-runner.js";
 import { renderMarkdown } from "./vv/report.js";
 import { buildManifest, createContext, runStages } from "./vv/run.js";
 import { runScoreboardCli } from "./vv/scoreboard.js";
-import { STAGE_ORDER } from "./vv/stage-order.js";
+import { STAGE_ORDER, stageFile } from "./vv/stage-order.js";
 import type { StageName } from "./vv/stage-order.js";
 
 const NOW = new Date("2026-02-01T00:00:00.000Z");
@@ -677,6 +677,114 @@ describe("V&V orchestration failure handling", () => {
         command
       ).toEqual(beforeStages);
     }
+  });
+
+  it("rejects old downstream artifacts even when confirm would remove them", async () => {
+    const cwd = prepareGitCwd();
+    const outDir = path.join(cwd, ".vv", "old-accept");
+    const deps = depsFor(cwd, { environment: collectEnvironment({ cwd }) });
+    const firstCode = await runVvCli(["all", "--out", outDir], makeIo(), deps);
+
+    expect(firstCode).toBeLessThan(2);
+
+    const acceptFile = path.join(outDir, "06-accept.json");
+    const accept = readJson<{
+      evidence?: { worktreeDigestVersion?: string };
+    }>(acceptFile);
+
+    if (accept.evidence) {
+      delete accept.evidence.worktreeDigestVersion;
+    }
+
+    fs.writeFileSync(acceptFile, `${JSON.stringify(accept, null, 2)}\n`);
+
+    const manifestFile = path.join(outDir, "run-manifest.json");
+    const beforeManifest = fs.readFileSync(manifestFile, "utf-8");
+    const beforeAccept = fs.readFileSync(acceptFile, "utf-8");
+    const io = makeIo();
+    const code = await runVvCli(
+      [
+        "confirm",
+        "--out",
+        outDir,
+        "--approver",
+        "Risk Board",
+        "--note",
+        "old accept",
+        "--json",
+      ],
+      io,
+      deps
+    );
+
+    expect(code).toBe(1);
+    expect(io.stdoutText()).toContain("worktree-digest-version-mismatch");
+    expect(fs.readFileSync(manifestFile, "utf-8")).toBe(beforeManifest);
+    expect(fs.readFileSync(acceptFile, "utf-8")).toBe(beforeAccept);
+  });
+
+  it("rejects re-signed old artifacts before rebasing existing evidence", async () => {
+    const cwd = prepareGitCwd();
+    const outDir = path.join(cwd, ".vv", "resigned");
+    const deps = depsFor(cwd, { environment: collectEnvironment({ cwd }) });
+    const firstCode = await runVvCli(["all", "--out", outDir], makeIo(), deps);
+
+    expect(firstCode).toBeLessThan(2);
+
+    const manifestFile = path.join(outDir, "run-manifest.json");
+    const manifest = readJson<EvidenceManifest>(manifestFile);
+    const oldManifest = structuredClone(manifest);
+
+    if (oldManifest.environment?.worktree) {
+      delete oldManifest.environment.worktree.digestVersion;
+    }
+
+    let chain = sha256(
+      `cj-vv/v1:${manifest.configHash}:${manifest.corpusHash}:${hashJson(oldManifest)}`
+    );
+
+    for (const stage of STAGE_ORDER) {
+      const file = path.join(outDir, stageFile(stage));
+      const artifact = readJson<StageArtifact>(file);
+
+      chain = sha256(`${chain}:${computePayloadHash(artifact)}`);
+
+      if (artifact.evidence) {
+        artifact.evidence.chainHash = chain;
+        artifact.evidence.worktreeDigestVersion = "cj-worktree-v2";
+      }
+
+      fs.writeFileSync(file, `${JSON.stringify(artifact, null, 2)}\n`);
+    }
+
+    const beforeManifest = fs.readFileSync(manifestFile, "utf-8");
+    const beforeStages = STAGE_ORDER.map((stage) =>
+      fs.readFileSync(path.join(outDir, stageFile(stage)), "utf-8")
+    );
+    const io = makeIo();
+    const code = await runVvCli(
+      [
+        "confirm",
+        "--out",
+        outDir,
+        "--approver",
+        "Risk Board",
+        "--note",
+        "resigned",
+        "--json",
+      ],
+      io,
+      deps
+    );
+
+    expect(code).toBe(1);
+    expect(io.stdoutText()).toContain("chain-hash-mismatch");
+    expect(fs.readFileSync(manifestFile, "utf-8")).toBe(beforeManifest);
+    expect(
+      STAGE_ORDER.map((stage) =>
+        fs.readFileSync(path.join(outDir, stageFile(stage)), "utf-8")
+      )
+    ).toEqual(beforeStages);
   });
 
   it("returns exit 2 when standalone artifact persistence fails", async () => {

@@ -102,6 +102,10 @@ function verifyChain(runDir, stage) {
     fail(`Malformed V&V manifest hashes: ${manifestPath}`);
   }
 
+  if (manifest.environment?.worktree?.digestVersion !== "cj-worktree-v2") {
+    fail(`Malformed V&V manifest worktree digest version: ${manifestPath}`);
+  }
+
   const genesis = sha256(
     `cj-vv/v1:${manifest.configHash}:${manifest.corpusHash}:${hashJson(manifest)}`
   );
