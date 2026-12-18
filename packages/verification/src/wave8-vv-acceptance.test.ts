@@ -1110,14 +1110,18 @@ describe("config validation holes", () => {
 describe("coverage floors and disabled stages fail closed", () => {
   it("fails test stage on zero minTests or empty lanes", async () => {
     const cwd = makeTempDir("cj-wave8-test-");
+    const fixtureFile = "packages/verification/src/a.test.ts";
     const fileResult = {
-      name: "a.test.ts",
+      name: fixtureFile,
       status: "pass",
       tests: 1,
       failed: 0,
     };
 
-    writeFloor(cwd, { "a.test.ts": 1 });
+    const fixturePath = path.join(cwd, fixtureFile);
+    fs.mkdirSync(path.dirname(fixturePath), { recursive: true });
+    fs.writeFileSync(fixturePath, "// test file fixture\n", "utf-8");
+    writeFloor(cwd, { [fixtureFile]: 1 });
 
     const passing = await runTest(
       makeContext({

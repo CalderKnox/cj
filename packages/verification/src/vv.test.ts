@@ -297,6 +297,27 @@ function baselineFileResults() {
   }));
 }
 
+function materializeBaselineTestFiles(cwd: string) {
+  const baseline: unknown = JSON.parse(
+    fs.readFileSync(TEST_FILES_BASELINE, "utf-8")
+  );
+  const files =
+    typeof baseline === "object" && baseline !== null
+      ? Reflect.get(baseline, "files")
+      : null;
+
+  if (typeof files !== "object" || files === null || Array.isArray(files)) {
+    throw new Error("invalid test-files baseline fixture");
+  }
+
+  for (const name of Object.keys(files)) {
+    const target = path.join(cwd, name);
+
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, "// baseline test file fixture\n", "utf-8");
+  }
+}
+
 async function okRunner({ minTests = 0 } = {}) {
   return {
     status: "pass",
@@ -1809,6 +1830,7 @@ describe("CLI end-to-end", () => {
       TEST_FILES_BASELINE,
       path.join(baselineDir, "test-files.json")
     );
+    materializeBaselineTestFiles(cwd);
     fs.writeFileSync(path.join(cwd, ".gitignore"), "run/\n", "utf-8");
     fs.writeFileSync(path.join(cwd, "tracked.txt"), "seed\n", "utf-8");
     // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary

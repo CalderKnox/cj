@@ -253,6 +253,7 @@ jobs:
 
       - name: Run six-stage V&V
         env:
+          CJ_VV_TRUSTED_BASELINE: "1"
           GITHUB_ENV: /dev/null
           GITHUB_OUTPUT: /dev/null
           GITHUB_PATH: /dev/null

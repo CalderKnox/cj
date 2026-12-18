@@ -16,6 +16,7 @@ import type {
   TransformOutcome,
 } from "../harness/transform.js";
 import type { StageName } from "../stage-order.js";
+import type { CorpusFloorMode } from "../test-lanes/corpus-floor.js";
 
 export type { TransformOutcome };
 
@@ -504,6 +505,8 @@ export interface StageContext {
 export type TestStageContext = StageContext & {
   testRunner?: TestRunner;
   suiteResult?: TestRunnerResult;
+  corpusFloorMode?: CorpusFloorMode;
+  discoveredTestFiles?: readonly string[];
 };
 
 /** 把 corpus 的 DeobfuscateOptions 收窄为静态分析的解析选项。 */

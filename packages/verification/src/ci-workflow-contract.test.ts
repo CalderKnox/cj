@@ -385,6 +385,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     const runStep = stepBlock(trusted, "Run six-stage V&V");
 
     expect(stepRun(trusted, "Run six-stage V&V")).toContain("pnpm run vv");
+    expect(runStep).toContain('CJ_VV_TRUSTED_BASELINE: "1"');
     expect(runStep).toContain("GITHUB_PATH: /dev/null");
     expect(runStep).toContain("GITHUB_ENV: /dev/null");
     expect(runStep).toContain(
@@ -815,6 +816,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(candidate).not.toContain("run: pnpm run vv");
     expect(candidate).not.toContain("pnpm run vv");
     expect(candidate).not.toContain("pnpm build");
+    expect(candidate).not.toContain("CJ_VV_TRUSTED_BASELINE");
 
     const runScript = stepRun(
       candidate,

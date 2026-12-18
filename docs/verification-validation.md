@@ -343,7 +343,17 @@ capabilities: {
 - 验收要求检测阶段 0 warning；
 - 缺失上游证据、缺失 manifest、未覆盖的需求一律失败；
 - `test.minTests` 防止“删掉测试让门禁变绿”：默认值在 `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`，本仓库的覆盖在 `packages/verification/src/vv/config.json`（实际测试数以本次 `pnpm vv` 报告为准）。删减测试不一定要求调整此总下限；若确需下调，必须说明理由并审查。
-- 逐文件下限：`packages/verification/src/vv/baselines/test-files.json` 记录每个测试文件的测试数；文件消失（`missing-test-file`）或数量下降（`test-file-budget`）即失败。新增文件或增加测试无需更新基线；若测试数低于对应基线，必须在同一次改动中明确调整基线并说明理由。
+- 测试清单与逐文件下限：`packages/verification/src/vv/test-lanes/corpus-floor.ts` 按与 `vitest.config.ts` 相同的发现规则（`packages/verification/src/**/*.test.ts`，排除 `node_modules`、`dist`、`.git`、`.claude`、`.orca`、`coverage`）生成实际测试文件集合，并与 `packages/verification/src/vv/baselines/test-files.json` 双向比较。
+  - 候选 / 默认模式（本地 `pnpm vv` 与 `vv-candidate`）：要求登记集合与实际发现集合完全一致；未登记的新文件报 `unregistered-test-file`，已登记文件消失报 `missing-test-file`，测试数低于记录下限报 `test-file-budget`。
+  - 可信模式（`vv-trusted` 的 `Run six-stage V&V` 步骤显式设置 `CJ_VV_TRUSTED_BASELINE=1`）：按 base 清单继续检查既有登记文件与数量下限；候选新增、base 清单尚未登记的测试文件不视为删除或降额。删除或重命名涉及既有可信下限的文件前，必须先完成基线迁移审查。
+  - 初始清单盘点与更新理由：更新前基线登记 98 个文件，实际发现 240 个（142 个未登记、0 个已登记文件缺失，既有下限均未低于记录）；因此将全部发现文件纳入清单，既有 98 项下限保持不变，新文件按真实 Vitest JSON 报告的已执行测试数登记（包括 WP10 性质测试与 WP11 变异验证测试）。新增的清单正反例测试文件 `packages/verification/src/vv/test-manifest.test.ts` 同样登记后，当前基线共 241 项。
+  - 刷新流程：新增测试文件后，先运行完整 Vitest JSON 报告，再用 `packages/verification/src/vv/test-manifest-cli.ts` 生成 / 刷新清单（dry-run 去掉 `--write`）。刷新函数 `refreshCorpusFloorManifest` 保留既有逐文件下限、只为新发现文件写入实际计数，并拒绝删除已登记文件、下调既有下限或使用与发现集合不一致的报告；若需下调下限或移除文件，必须在同一次改动中显式调整基线并说明理由。
+
+    ```bash
+    pnpm build
+    node node_modules/vitest/vitest.mjs run --reporter=json --outputFile=.vv/test-report.json
+    node packages/verification/dist/vv/test-manifest-cli.js --report .vv/test-report.json --write
+    ```
 
 “strict” 是**语义**门的零容忍，不是把代码质量 lane 的所有 advisory 警告都归零： `check/static` 与 `check/dead-code` 各自按 `maxWarnings` 预算判定， `check/code-smell` 按 soft 预算告警、只在 hard 线失败。只有 `detect` 阶段
 的语义 warning（漂移、体积、特征增长）和 `check/lint` 的 0 warning 门禁
@@ -442,6 +452,7 @@ node packages/verification/dist/vv/cli.js all --json > vv-summary.json
 | Trusted V&V（`vv-trusted`） | PR / merge_group 时在任何安装或候选代码执行前检出 base 并验证 `.trusted` 完整性，然后用 base 的 `.github/actions/setup-environment/action.yml`、`packages/verification/src/` 下全部非测试模块（含 `packages/verification/src/vv/`、`packages/verification/src/rebuild/fixtures.ts`、`packages/verification/src/reconstruction/benchmark.ts`、`packages/verification/src/reconstruction/certificate.ts` 及其依赖）、`ontology/schema/`、`ontology/shapes/`（含 `ontology/shapes/cj-shapes.ttl` 与 `ontology/shapes/cj-invariants.sparql`）、`.github/scripts/`、`.github/actions/`、`scripts/`、根 `package.json` / `pnpm-workspace.yaml` / `pnpm-lock.yaml`、各包 `package.json`、TypeScript / Vitest / lint 配置覆盖候选检出，再执行 setup 与 `pnpm vv`；其他事件直接执行候选提交 | `vv-evidence-trusted` | 用基准规则与基准依赖验收候选业务代码 |
 | Candidate V&V（`vv-candidate`） | 原样检出候选提交，直接执行候选构建步骤与 `node packages/verification/dist/vv/cli.js all`（不调用候选 `vv` / `build` npm 脚本） | `vv-evidence-candidate` | 验证候选验证器、配置与真实 CLI 入口 |
 
+- 清单模式由可信 job 显式环境变量区分：`vv-trusted` 的 `Run six-stage V&V` 步骤设置 `CJ_VV_TRUSTED_BASELINE=1`，按 base 清单检查既有测试文件与数量下限并容忍候选新增但 base 清单尚未登记的文件；`vv-candidate` 与本地默认不设置该变量，要求候选清单与实际发现集合完全一致。删除或重命名既有可信下限涉及的测试文件前，必须先完成基线迁移审查。
 - 可信路径的覆盖发生在 `pnpm install` 与任何候选代码执行之前：候选 `.npmrc` / `.pnpmfile.*`、工作区内全部 `node_modules`（含嵌套目录与符号链接）、`.pnpm-store` 以及 `packages/*/dist` 被移除，覆盖目标上的候选符号链接被清理或拒绝，候选额外 workspace 包被移除，因此候选 lifecycle / install 脚本与预置构建产物不会参与可信安装或 shadow 裁判模块。可信路径的安装、构建与测试使用 base 的包清单、锁文件、依赖、裁判代码、`ontology/schema/` 与 `ontology/shapes/`；候选 `packages/*/src`、候选 `*.test.ts` 与候选 `ontology/facts/` 保留为被测对象。候选包清单 / 依赖变更只在候选路径中验证。
 - `.trusted` 必须匹配 base commit、工作区干净，且 `git ls-files -v` 全部为普通 `H` 条目（拒绝 assume-unchanged、skip-worktree 及其他标记）且无有效 `.git/info/exclude` 条目；`.trusted` / `.trusted-verifier` 在 base 检出前清理，避免候选提交的符号链接被 checkout 跟随，`.trusted` 在 trusted setup 完成后、候选代码执行前删除。
 - 两条路径在各自 job 的独立工作目录中运行，均在单次进程中按 detect → test → verify → evaluate → confirm → accept 生成一条累计哈希链。每次调用前清空 `.vv`，调用后要求 `.vv/reports` 下恰好存在一个普通运行目录，目录名时间戳与 `run-manifest.json` 的 `runId` / `startedAt` 一致且绑定本次调用（不是未来日期，也不早于调用开始），防止预置、未来日期、错配或重复运行目录被上传；调用期间禁用 `GITHUB_ENV` / `GITHUB_PATH` / `GITHUB_OUTPUT`，可信与候选路径的运行后检查只使用 bash 内建与执行前捕获的绝对 `node` 路径并重置 `PATH`，clean runner 则在未执行候选代码的受信任环境中重算。

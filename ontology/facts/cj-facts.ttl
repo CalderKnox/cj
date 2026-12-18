@@ -3158,3 +3158,13 @@ cj:mutationVerificationHarnessComponent a cj:Component ;
     cj:evidence "packages/verification/src/vv/mutations/harness.test.ts covers classification of passing, assertion-failure, build/transform/import failure, zero-test, timeout, equivalent no-op, invalid original and exact patch application; packages/verification/src/vv/mutations/mutations.test.ts runs all six mutations and asserts 6/6 detection" ;
     cj:dependsOn cj:vvWorktreeDigestComponent ;
     cj:documentedIn cj:verificationValidationDoc .
+
+cj:testManifestFloorComponent a cj:Component ;
+    rdfs:label "test manifest discovery and corpus floor (WP11)"@en ;
+    rdfs:comment "测试清单与逐文件下限：按与 vitest.config.ts 一致的 include / exclude 规则发现测试文件并与 test-files.json 双向比较；候选 / 默认路径要求登记集合与发现集合精确一致（未登记文件报 unregistered-test-file，缺失报 missing-test-file，低于下限报 test-file-budget），可信路径通过显式 CJ_VV_TRUSTED_BASELINE=1 按 base 清单检查既有文件与下限并容忍候选新增未登记文件；初始盘点将 98 项登记补齐到全部发现文件并保留既有下限，刷新函数保留既有下限、只为新文件写入实际计数并拒绝删除登记或下调下限。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/corpus-floor.ts" ;
+    cj:evidence "packages/verification/src/vv/test-lanes/corpus-floor.ts implements Vitest-aligned discovery, candidate exact manifest comparison, trusted base-manifest compatibility and floor-preserving refresh" ;
+    cj:evidence "packages/verification/src/vv/test-manifest-cli.ts refreshes packages/verification/src/vv/baselines/test-files.json from a Vitest JSON report; packages/verification/src/vv/test-manifest.test.ts covers discovery parity, candidate/trusted acceptance and refusal, floor preservation and report parsing" ;
+    cj:evidence ".github/workflows/reusable-ci.yml sets CJ_VV_TRUSTED_BASELINE=1 on the trusted V&V run step while the candidate path keeps strict exact matching" ;
+    cj:dependsOn cj:vvWorktreeDigestComponent ;
+    cj:documentedIn cj:verificationValidationDoc .

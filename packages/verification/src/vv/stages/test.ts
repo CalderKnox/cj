@@ -5,7 +5,9 @@ import type { TestRunnerResult } from "../harness/test-runner.js";
 import { emptyLaneRun, laneHasFailures, runLaneSet } from "../lanes.js";
 import {
   checkCorpusFloor,
+  discoverTestFiles,
   loadCorpusFloor,
+  resolveCorpusFloorMode,
 } from "../test-lanes/corpus-floor.js";
 import type { TestLaneContext } from "../test-lanes/helpers.js";
 import { TEST_LANES } from "../test-lanes/index.js";
@@ -29,6 +31,22 @@ export async function runTest(ctx: TestStageContext) {
   const floor = validMinTests
     ? loadCorpusFloor(ctx.cwd)
     : { available: true, files: {}, reason: null };
+  const floorMode = ctx.corpusFloorMode ?? resolveCorpusFloorMode(process.env);
+  let discoveredTestFiles: readonly string[] | null = null;
+  let discoveryError: string | null = null;
+
+  if (validMinTests && floor.available) {
+    if (ctx.discoveredTestFiles) {
+      discoveredTestFiles = ctx.discoveredTestFiles;
+    } else {
+      try {
+        discoveredTestFiles = discoverTestFiles(ctx.cwd);
+      } catch (error) {
+        discoveryError = caughtMessage(error);
+      }
+    }
+  }
+
   const started = performance.now();
 
   let result: TestRunnerResult;
@@ -73,7 +91,21 @@ export async function runTest(ctx: TestStageContext) {
   const failed = result.summary?.failed ?? 0;
   const enoughTests = validMinTests && executed >= minTests;
   const floorFindings = validMinTests
-    ? checkCorpusFloor(result.fileResults ?? [], floor)
+    ? [
+        ...checkCorpusFloor(result.fileResults ?? [], floor, {
+          mode: floorMode,
+          discovered: discoveredTestFiles ?? [],
+        }),
+        ...(discoveryError === null
+          ? []
+          : [
+              {
+                severity: "error" as const,
+                code: "test-discovery-failed",
+                message: `cannot discover test files: ${discoveryError}`,
+              },
+            ]),
+      ]
     : [];
 
   const suiteStatus =
@@ -114,9 +146,14 @@ export async function runTest(ctx: TestStageContext) {
       enoughTests,
       corpusFloor: {
         enabled: validMinTests,
+        mode: floorMode,
         files: Object.keys(floor.files).length,
+        discovered: discoveredTestFiles?.length ?? 0,
         missing: floorFindings.filter(
           (entry) => entry.code === "missing-test-file"
+        ).length,
+        unregistered: floorFindings.filter(
+          (entry) => entry.code === "unregistered-test-file"
         ).length,
         below: floorFindings.filter(
           (entry) => entry.code === "test-file-budget"
