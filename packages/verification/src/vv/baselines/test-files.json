@@ -245,6 +245,7 @@
     "packages/verification/src/engine/improvement-p0c-runtime-boundary.test.ts": 13,
     "packages/verification/src/engine/improvement-p0c-proof-obligations.test.ts": 4,
     "packages/verification/src/engine/improvement-p0c-hash.test.ts": 7,
-    "packages/verification/src/improvement-p0c-agent-text.test.ts": 2
+    "packages/verification/src/improvement-p0c-agent-text.test.ts": 2,
+    "packages/verification/src/engine/improvement-p0a-report.test.ts": 18
   }
 }

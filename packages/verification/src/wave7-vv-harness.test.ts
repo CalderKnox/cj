@@ -29,7 +29,7 @@ import {
   collectWorktree,
 } from "./vv/harness/environment.js";
 import { execute } from "./vv/harness/execute.js";
-import { hashJson, stableStringify } from "./vv/harness/stable.js";
+import { hashJson, sha256, stableStringify } from "./vv/harness/stable.js";
 import {
   compactCode,
   createAnalyzer,
@@ -438,7 +438,7 @@ describe("engine report consistency and CLI validation", () => {
       status,
       expected: "1",
       actual: "1",
-      valuesHash: "v",
+      valuesHash: sha256("v"),
       reason: null,
       durationMs: 1,
       truncated: false,
@@ -459,18 +459,62 @@ describe("engine report consistency and CLI validation", () => {
     } = {}
   ) {
     const results = overrides.results ?? [probe("codec.one")];
+    const digest = hashJson(
+      results.map(
+        ({
+          id,
+          status,
+          actual,
+          reason,
+          valuesHash,
+          truncated,
+          timedOut,
+          asyncError,
+        }) => ({
+          id,
+          status,
+          actual,
+          reason,
+          valuesHash,
+          truncated,
+          timedOut,
+          asyncError,
+        })
+      )
+    );
+    const groups: Record<
+      string,
+      { total: number; passed: number; failed: number }
+    > = {};
+
+    for (const result of results) {
+      const group = (groups[result.category] ??= {
+        total: 0,
+        passed: 0,
+        failed: 0,
+      });
+
+      group.total++;
+
+      if (result.status === "pass") {
+        group.passed++;
+      } else {
+        group.failed++;
+      }
+    }
+
     const built: ProbeReportInput = {
       runtime: "quickjs",
-      configHash: "config",
-      environmentHash: "env",
-      probeSetHash: "set",
+      configHash: sha256("config"),
+      environmentHash: sha256("env"),
+      probeSetHash: sha256("set"),
       total: overrides.total ?? results.length,
       passed: overrides.passed ?? results.length,
       failed: overrides.failed ?? 0,
       status: overrides.status ?? "pass",
       durationMs: 1,
-      digest: "digest",
-      groups: {},
+      digest,
+      groups,
       results,
     };
 
