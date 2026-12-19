@@ -29,11 +29,11 @@ function probeStateCore(
   g: Record<string, unknown>,
   probeStateIntrinsicBaseline: typeof import("./intrinsics.js").probeStateIntrinsicBaseline
 ) {
-  const getOwnPropertyNames = Object.getOwnPropertyNames;
   const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const getPrototypeOf = Object.getPrototypeOf;
   const defineProperty = Object.defineProperty;
   const deleteProperty = Reflect.deleteProperty;
+  const reflectOwnKeys = Reflect.ownKeys;
   const reflectApply = Reflect.apply;
   const objectKeys = Object.keys;
   const objectIs = Object.is;
@@ -66,24 +66,41 @@ function probeStateCore(
   }
 
   interface DescriptorEntry {
-    name: string;
+    name: PropertyKey;
     descriptor: PropertyDescriptor;
   }
 
-  const baselineNames = getOwnPropertyNames(g);
+  const baselineNames = reflectOwnKeys(g);
   const baselineSet = createNull() as Record<string, true>;
+  const baselineSymbols: symbol[] = [];
   const baselineDescriptors: DescriptorEntry[] = [];
 
   for (let index = 0; index < baselineNames.length; index++) {
-    const name = baselineNames[index] as string;
+    const name = baselineNames[index] as string | symbol;
     const descriptor = getOwnPropertyDescriptor(g, name);
-    baselineSet[name] = true;
+    if (typeof name === "string") {
+      baselineSet[name] = true;
+    } else {
+      baselineSymbols[baselineSymbols.length] = name;
+    }
     if (descriptor) {
       baselineDescriptors[baselineDescriptors.length] = {
         name,
         descriptor,
       };
     }
+  }
+
+  function isBaselineGlobalKey(key: string | symbol) {
+    if (typeof key === "string") {
+      return baselineSet[key] === true;
+    }
+    for (let index = 0; index < baselineSymbols.length; index++) {
+      if (baselineSymbols[index] === key) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function findDescriptor(target: unknown, key: string) {
@@ -191,10 +208,10 @@ function probeStateCore(
 
   function restoreGlobals() {
     let restored = true;
-    const currentNames = getOwnPropertyNames(g);
+    const currentNames = reflectOwnKeys(g);
     for (let index = 0; index < currentNames.length; index++) {
-      const name = currentNames[index] as string;
-      if (baselineSet[name] === true) {
+      const name = currentNames[index] as string | symbol;
+      if (isBaselineGlobalKey(name)) {
         continue;
       }
       const descriptor = getOwnPropertyDescriptor(g, name);

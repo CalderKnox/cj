@@ -4,6 +4,7 @@ import {
   PROBE_SET_HASH,
   runProbes,
 } from "@cj/engine/verify/index.js";
+import { describeProbeValue } from "@cj/engine/verify/probes/types.js";
 import { describe, expect, it } from "vitest";
 
 import { withSandbox } from "./sandbox-fixture.js";
@@ -114,4 +115,30 @@ describe("cross-runtime differential", () => {
       await vm.dispose();
     }
   }, 30_000);
+});
+
+describe("probe value evidence", () => {
+  it("preserves typed-array negative zero and DataView bytes", () => {
+    expect(describeProbeValue(new Float32Array([-0, 0]))).toBe(
+      "Float32Array([-0, 0])"
+    );
+
+    const left = new DataView(new ArrayBuffer(2));
+    left.setUint8(0, 1);
+    left.setUint8(1, 2);
+    const right = new DataView(new ArrayBuffer(2));
+    right.setUint8(0, 1);
+    right.setUint8(1, 3);
+
+    // SAFETY: describeProbeValue accepts decoded values, and its ArrayBufferView
+    // branch also formats host DataView instances through this test-only input.
+    const leftValue = left as never;
+    // SAFETY: same host DataView test input as leftValue.
+    const rightValue = right as never;
+
+    expect(describeProbeValue(leftValue)).toBe("DataView([1, 2])");
+    expect(describeProbeValue(leftValue)).not.toBe(
+      describeProbeValue(rightValue)
+    );
+  });
 });

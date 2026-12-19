@@ -1,10 +1,13 @@
+/* oxlint-disable anti-slop/no-object-parameters, anti-slop/no-unknown-parameters, landmines/no-explicit-return-types, anti-slop/require-safety-comment-for-type-assertion -- proof obligation validation reads untrusted subject metadata through descriptor-safe helpers */
+import { types } from "node:util";
+
 import {
   PINNED_PROBE_IDS,
   PINNED_PROBE_SET_HASH,
   PROBES,
   probeSetHashFor,
 } from "./probes/index.js";
-import type { Probe } from "./probes/types.js";
+import type { Probe, ProbeStep } from "./probes/types.js";
 
 /** 证明义务编号：与 docs/engine-verification.md 的 PO-1…PO-8 对齐。 */
 export type ProofObligationId =
@@ -297,10 +300,10 @@ function issue(
 }
 
 function collectSubjects(
-  subjects: readonly ProofObligationSubject[],
+  subjects: readonly ValidatedSubject[],
   code: "probe-duplicate" | "result-duplicate"
 ) {
-  const byId = new Map<string, ProofObligationSubject>();
+  const byId = new Map<string, ValidatedSubject>();
   const issues: ProofObligationIssue[] = [];
 
   for (const subject of subjects) {
@@ -322,36 +325,70 @@ function collectSubjects(
   return { byId, issues };
 }
 
-function isValidSubject(value: unknown): value is ProofObligationSubject {
-  if (typeof value !== "object" || value === null) {
-    return false;
+interface ValidatedSubject {
+  readonly id: string;
+  readonly category: string;
+  readonly source: object;
+}
+
+function readOwnDataProperty(target: object, key: string) {
+  if (types.isProxy(target)) {
+    return { ok: false };
   }
 
   try {
-    // SAFETY: value is a non-null object; id/category are only narrowed as unknown fields.
-    const subject = value as {
-      readonly id?: unknown;
-      readonly category?: unknown;
-    };
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
 
-    return (
-      typeof subject.id === "string" && typeof subject.category === "string"
-    );
+    if (!descriptor) {
+      return { ok: true, present: false, value: undefined };
+    }
+
+    if (!("value" in descriptor)) {
+      return { ok: false };
+    }
+
+    return { ok: true, present: true, value: descriptor.value };
   } catch {
-    return false;
+    return { ok: false };
   }
 }
 
+function readValidatedSubject(value: unknown) {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value) ||
+    types.isProxy(value)
+  ) {
+    return null;
+  }
+
+  const id = readOwnDataProperty(value, "id");
+  const category = readOwnDataProperty(value, "category");
+
+  if (
+    !id.ok ||
+    !id.present ||
+    typeof id.value !== "string" ||
+    !category.ok ||
+    !category.present ||
+    typeof category.value !== "string"
+  ) {
+    return null;
+  }
+
+  return { id: id.value, category: category.value, source: value };
+}
+
 function validatedSubjects(
-  input: readonly ProofObligationSubject[],
+  input: unknown,
   invalidCode: "probe-set-mismatch" | "result-unexpected",
   label: string
 ) {
-  const entries: readonly unknown[] = input;
-  const subjects: ProofObligationSubject[] = [];
+  const subjects: ValidatedSubject[] = [];
   const issues: ProofObligationIssue[] = [];
 
-  if (!Array.isArray(entries)) {
+  if (!Array.isArray(input) || types.isProxy(input)) {
     issues.push(
       issue(invalidCode, null, null, `${label} collection is not an array`)
     );
@@ -359,11 +396,13 @@ function validatedSubjects(
     return { subjects, issues };
   }
 
-  for (let index = 0; index < entries.length; index++) {
-    const subject = entries[index];
+  for (let index = 0; index < input.length; index++) {
+    const entry = readOwnDataProperty(input, String(index));
+    const validated =
+      entry.ok && entry.present ? readValidatedSubject(entry.value) : null;
 
-    if (isValidSubject(subject)) {
-      subjects.push(subject);
+    if (validated) {
+      subjects.push(validated);
     } else {
       issues.push(
         issue(
@@ -379,33 +418,150 @@ function validatedSubjects(
   return { subjects, issues };
 }
 
-function fullProbeDefinitions(probes: readonly ProofObligationSubject[]) {
+function readProbeSteps(source: object) {
+  const field = readOwnDataProperty(source, "steps");
+
+  if (!field.ok) {
+    return null;
+  }
+
+  if (!field.present || field.value === undefined || field.value === null) {
+    return { steps: undefined };
+  }
+
+  if (!Array.isArray(field.value) || types.isProxy(field.value)) {
+    return null;
+  }
+
+  const rawSteps = field.value;
+
+  if (rawSteps.length > 10_000) {
+    return null;
+  }
+
+  const steps: ProbeStep[] = [];
+
+  for (let index = 0; index < rawSteps.length; index++) {
+    const rawStep = readOwnDataProperty(rawSteps, String(index));
+
+    if (
+      !rawStep.ok ||
+      !rawStep.present ||
+      typeof rawStep.value !== "object" ||
+      rawStep.value === null ||
+      Array.isArray(rawStep.value) ||
+      types.isProxy(rawStep.value)
+    ) {
+      return null;
+    }
+
+    const code = readOwnDataProperty(rawStep.value, "code");
+    const advance = readOwnDataProperty(rawStep.value, "advanceMs");
+
+    if (
+      !code.ok ||
+      !code.present ||
+      typeof code.value !== "string" ||
+      !advance.ok
+    ) {
+      return null;
+    }
+
+    if (
+      advance.present &&
+      advance.value !== undefined &&
+      advance.value !== null
+    ) {
+      if (
+        typeof advance.value !== "number" ||
+        !Number.isFinite(advance.value)
+      ) {
+        return null;
+      }
+
+      steps.push({ code: code.value, advanceMs: advance.value });
+      continue;
+    }
+
+    steps.push({ code: code.value });
+  }
+
+  return { steps };
+}
+
+function readProbeDefinition(subject: ValidatedSubject) {
+  const source = subject.source;
+  const description = readOwnDataProperty(source, "description");
+  const check = readOwnDataProperty(source, "check");
+  const code = readOwnDataProperty(source, "code");
+  const expected = readOwnDataProperty(source, "expected");
+  const steps = readProbeSteps(source);
+
+  if (
+    !description.ok ||
+    !description.present ||
+    typeof description.value !== "string" ||
+    !check.ok ||
+    !check.present ||
+    typeof check.value !== "function" ||
+    types.isProxy(check.value) ||
+    !code.ok ||
+    !expected.ok ||
+    steps === null
+  ) {
+    return null;
+  }
+
+  let codeValue: string | undefined;
+
+  if (code.present && code.value !== undefined && code.value !== null) {
+    if (typeof code.value !== "string") {
+      return null;
+    }
+    codeValue = code.value;
+  }
+
+  let expectedValue: string | undefined;
+
+  if (
+    expected.present &&
+    expected.value !== undefined &&
+    expected.value !== null
+  ) {
+    if (typeof expected.value !== "string") {
+      return null;
+    }
+    expectedValue = expected.value;
+  }
+
+  return {
+    id: subject.id,
+    category: subject.category,
+    description: description.value,
+    code: codeValue,
+    steps: steps.steps,
+    expected: expectedValue,
+    check: check.value,
+  };
+}
+
+function fullProbeDefinitions(probes: readonly ValidatedSubject[]) {
   const definitions: Probe[] = [];
 
   for (const subject of probes) {
-    if (!isValidSubject(subject)) {
+    const definition = readProbeDefinition(subject);
+
+    if (definition === null) {
       return null;
     }
 
-    try {
-      const description = Reflect.get(subject, "description");
-      const check = Reflect.get(subject, "check");
-
-      if (typeof description !== "string" || typeof check !== "function") {
-        return null;
-      }
-    } catch {
-      return null;
-    }
-
-    // SAFETY: description and check were validated via Reflect.get above.
-    definitions.push(subject as Probe);
+    definitions.push(definition);
   }
 
   return definitions;
 }
 
-function pinnedProbeSetIssues(probes: readonly ProofObligationSubject[]) {
+function pinnedProbeSetIssues(probes: readonly ValidatedSubject[]) {
   const issues: ProofObligationIssue[] = [];
   const actualIds = probes.map((probe) => probe.id);
   const mismatch =

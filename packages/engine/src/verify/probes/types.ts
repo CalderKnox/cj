@@ -170,7 +170,13 @@ function renderSpecialSet(value: Set<DecodedValue>) {
 
 function renderTypedArray(value: ProbeValue & ArrayBufferView) {
   if (value instanceof DataView) {
-    return `DataView(${value.byteLength})`;
+    const bytes: string[] = [];
+
+    for (let index = 0; index < value.byteLength; index++) {
+      bytes.push(String(value.getUint8(index)));
+    }
+
+    return `DataView([${bytes.join(", ")}])`;
   }
 
   const tag = Object.prototype.toString.call(value).slice(8, -1);
@@ -180,7 +186,7 @@ function renderTypedArray(value: ProbeValue & ArrayBufferView) {
     const element = Reflect.get(value, key);
 
     if (typeof element === "number" || typeof element === "bigint") {
-      items.push(typeof element === "bigint" ? `${element}n` : String(element));
+      items.push(describeValue(element));
     }
   }
 

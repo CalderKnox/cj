@@ -565,4 +565,212 @@ describe("probe runner malformed outcome validation", () => {
       reason: "evaluation returned an invalid outcome",
     });
   });
+
+  it("refuses accessor-backed and missing outcome fields without invoking getters", () => {
+    let getterTouched = 0;
+    const accessorOk = baseOutcome();
+    Object.defineProperty(accessorOk, "ok", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterTouched += 1;
+        throw new Error("ok getter must not run");
+      },
+    });
+    const accessorOkReport = runProbes(stubSandbox(accessorOk), {
+      probes: [runnerProbe],
+    });
+
+    expect(accessorOkReport.results[0]).toMatchObject({
+      status: "fail",
+      reason: "evaluation returned invalid ok flag",
+    });
+    expect(getterTouched).toBe(0);
+
+    const accessorLogs = baseOutcome();
+    Object.defineProperty(accessorLogs, "logs", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterTouched += 1;
+        throw new Error("logs getter must not run");
+      },
+    });
+    expect(
+      runProbes(stubSandbox(accessorLogs), { probes: [runnerProbe] }).results[0]
+    ).toMatchObject({
+      status: "fail",
+      reason: "evaluation returned invalid logs",
+    });
+
+    const logEntry = { level: "log", text: "x" };
+    Object.defineProperty(logEntry, "text", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterTouched += 1;
+        throw new Error("log getter must not run");
+      },
+    });
+    expect(
+      runProbes(stubSandbox(baseOutcome({ logs: [logEntry] })), {
+        probes: [runnerProbe],
+      }).results[0]
+    ).toMatchObject({
+      status: "fail",
+      reason: "evaluation returned invalid log entry",
+    });
+
+    const errorValue = { name: "Error", message: "boom" };
+    Object.defineProperty(errorValue, "message", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterTouched += 1;
+        throw new Error("error getter must not run");
+      },
+    });
+    expect(
+      runProbes(stubSandbox(baseOutcome({ ok: false, error: errorValue })), {
+        probes: [runnerProbe],
+      }).results[0]
+    ).toMatchObject({
+      status: "fail",
+      reason: "evaluation returned invalid error",
+    });
+
+    expect(getterTouched).toBe(0);
+
+    const missingTimedOut = baseOutcome();
+    Reflect.deleteProperty(missingTimedOut, "timedOut");
+    expect(
+      runProbes(stubSandbox(missingTimedOut), { probes: [runnerProbe] })
+        .results[0]
+    ).toMatchObject({
+      status: "fail",
+      reason: "evaluation returned invalid timedOut flag",
+    });
+
+    const missingDroppedLogs = baseOutcome();
+    Reflect.deleteProperty(missingDroppedLogs, "droppedLogs");
+    expect(
+      runProbes(stubSandbox(missingDroppedLogs), { probes: [runnerProbe] })
+        .results[0]
+    ).toMatchObject({
+      status: "fail",
+      reason: "evaluation returned invalid droppedLogs count",
+    });
+  });
+
+  it("treats dropped logs as truncated evidence", () => {
+    const dropped = runProbes(stubSandbox(baseOutcome({ droppedLogs: 2 })), {
+      probes: [runnerProbe],
+    });
+    const clean = runProbes(stubSandbox(baseOutcome()), {
+      probes: [runnerProbe],
+    });
+
+    expect(dropped.results[0]).toMatchObject({
+      status: "fail",
+      truncated: true,
+      reason: "evaluation truncated",
+    });
+    expect(clean.results[0]).toMatchObject({
+      status: "pass",
+      truncated: false,
+    });
+    expect(dropped.digest).not.toBe(clean.digest);
+  });
+
+  it("refuses malformed drained async error descriptions", () => {
+    let getterTouched = 0;
+    const malformed = { name: "Error", message: "late", code: null };
+    Object.defineProperty(malformed, "message", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterTouched += 1;
+        throw new Error("async error getter must not run");
+      },
+    });
+    const sandbox = {
+      ...stubSandbox(baseOutcome()),
+      takeAsyncError: () => malformed,
+    };
+    const report = runProbes(sandbox, { probes: [runnerProbe] });
+
+    expect(report.results[0]).toMatchObject({
+      status: "fail",
+      asyncError: "SandboxError: invalid async error description",
+    });
+    expect(getterTouched).toBe(0);
+
+    const validSandbox = {
+      ...stubSandbox(baseOutcome()),
+      takeAsyncError: () => ({ name: "Error", message: "late", code: null }),
+    };
+    const validReport = runProbes(validSandbox, { probes: [runnerProbe] });
+
+    expect(validReport.results[0]).toMatchObject({
+      status: "fail",
+      asyncError: "Error: late",
+    });
+  });
+});
+
+describe("probe runner intrinsic and symbol restoration", () => {
+  it("restores poisoned intrinsic helpers, extra keys and symbol globals", async () => {
+    for (const runtime of ["quickjs", "vm"] as const) {
+      const sandbox = await createSandbox({ runtime, limits: LIMITS });
+
+      try {
+        const poison: Probe = {
+          id: "state.intrinsic-poison",
+          category: "state",
+          description:
+            "poisons restoration helpers and leaks intrinsic entries",
+          code: `(function () {
+            Array.prototype.__cj_leak = 1;
+            Math.__cj_leak = 2;
+            Set.prototype.has = function () { return true; };
+            globalThis[Symbol.for("__cj_symbol_leak")] = 3;
+            return 0;
+          })()`,
+          check: () => false,
+        };
+        const verifyProbe: Probe = {
+          id: "state.intrinsic-verify",
+          category: "state",
+          description: "checks intrinsic, helper and symbol restoration",
+          code: `({
+            arrayLeak: Object.prototype.hasOwnProperty.call(Array.prototype, "__cj_leak"),
+            mathLeak: Object.prototype.hasOwnProperty.call(Math, "__cj_leak"),
+            setHas: new Set([1]).has(2),
+            symbolLeak: Object.getOwnPropertySymbols(globalThis).some(function (symbol) {
+              return String(symbol) === "Symbol(__cj_symbol_leak)";
+            })
+          })`,
+          check(value) {
+            const observed = recordOf(value);
+
+            return (
+              observed.arrayLeak === false &&
+              observed.mathLeak === false &&
+              observed.setHas === false &&
+              observed.symbolLeak === false
+            );
+          },
+        };
+        const report = runProbes(sandbox, { probes: [poison, verifyProbe] });
+
+        expect(report.results[0]).toMatchObject({ status: "fail" });
+        expect(
+          report.results[1],
+          JSON.stringify(report.results[1])
+        ).toMatchObject({ status: "pass" });
+      } finally {
+        await sandbox.dispose();
+      }
+    }
+  });
 });

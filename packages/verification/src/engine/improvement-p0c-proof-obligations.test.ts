@@ -1,3 +1,4 @@
+/* oxlint-disable anti-slop/no-known-value-widening, anti-slop/no-chained-type-assertions, anti-slop/require-safety-comment-for-type-assertion, anti-slop/no-unsafe-type-assertion -- proof obligation tests inject malformed and adversarial metadata fixtures */
 import fs from "node:fs";
 import path from "node:path";
 
@@ -113,6 +114,22 @@ describe("P0-C proof obligation mapping", () => {
     expect(
       normalizeProbeCheckSource("check(value) { return `a b`; }")
     ).not.toBe(normalizeProbeCheckSource("check(value) { return `ab`; }"));
+    expect(
+      normalizeProbeCheckSource("function check(v) { return\n true; }")
+    ).not.toBe(normalizeProbeCheckSource("function check(v) { return true; }"));
+    expect(
+      normalizeProbeCheckSource("function check(a, b) { a\n++b; return 0; }")
+    ).not.toBe(
+      normalizeProbeCheckSource("function check(a, b) { a++; b; return 0; }")
+    );
+    expect(
+      normalizeProbeCheckSource('function check(v) { return v === "\\101"; }')
+    ).not.toBe(
+      normalizeProbeCheckSource('function check(v) { return v === "101"; }')
+    );
+    expect(
+      normalizeProbeCheckSource("function check(v) {\n  return true;\n}")
+    ).toBe(normalizeProbeCheckSource("function check(v) { return true; }"));
 
     const base = PROBES[0];
 
@@ -259,6 +276,109 @@ describe("P0-C proof obligation mapping", () => {
     );
     expect(unmapped).toContainEqual(
       expect.objectContaining({ code: "probe-set-mismatch" })
+    );
+  });
+
+  it("refuses proxy, getter and malformed probe metadata without invoking accessors", () => {
+    const base = subjects();
+    let getterTouched = false;
+    const getterSubject: { id: string; category?: string } = {
+      id: "isolation.host-globals",
+    };
+    Object.defineProperty(getterSubject, "category", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterTouched = true;
+        throw new Error("category getter must not run");
+      },
+    });
+    // SAFETY: deliberately adversarial subject fixture matching the public
+    // subject shape only for compile-time inference; runtime validation must
+    // reject it without invoking the accessor.
+    const withGetter = base.map((entry) =>
+      entry.id === "isolation.host-globals"
+        ? (getterSubject as {
+            readonly id: string;
+            readonly category: string;
+          })
+        : entry
+    );
+
+    expect(() => validateProofObligationMapping(withGetter)).not.toThrow();
+    expect(getterTouched).toBe(false);
+    expect(validateProofObligationMapping(withGetter)).toContainEqual(
+      expect.objectContaining({ code: "probe-set-mismatch" })
+    );
+
+    let proxyTouched = false;
+    const proxySubject = new Proxy(
+      { id: "isolation.host-globals", category: "isolation" },
+      {
+        get() {
+          proxyTouched = true;
+          throw new Error("subject get trap must not run");
+        },
+        getOwnPropertyDescriptor() {
+          proxyTouched = true;
+          throw new Error("descriptor trap must not run");
+        },
+      }
+    );
+    // SAFETY: hostile Proxy fixture exercises runtime subject refusal.
+    const withProxy = base.map((entry) =>
+      entry.id === "isolation.host-globals"
+        ? (proxySubject as unknown as {
+            readonly id: string;
+            readonly category: string;
+          })
+        : entry
+    );
+
+    expect(() => validateProofObligationMapping(withProxy)).not.toThrow();
+    expect(proxyTouched).toBe(false);
+    expect(validateProofObligationMapping(withProxy)).toContainEqual(
+      expect.objectContaining({ code: "probe-set-mismatch" })
+    );
+
+    const baseProbe = PROBES[0];
+    if (!baseProbe) {
+      throw new Error("expected built-in probe");
+    }
+    let definitionTouched = false;
+    const getterDefinition: {
+      id: string;
+      category: string;
+      check: Probe["check"];
+      description?: string;
+    } = {
+      id: baseProbe.id,
+      category: baseProbe.category,
+      check: baseProbe.check,
+    };
+    Object.defineProperty(getterDefinition, "description", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        definitionTouched = true;
+        throw new Error("description getter must not run");
+      },
+    });
+    // SAFETY: probe definition fixture injects an accessor to prove hash
+    // validation refuses it without invoking the getter.
+    const withDefinitionGetter = PROBES.map((probe) =>
+      probe.id === baseProbe.id ? (getterDefinition as unknown as Probe) : probe
+    ) as unknown as Probe[];
+
+    expect(() =>
+      validateProofObligationMapping(withDefinitionGetter)
+    ).not.toThrow();
+    expect(definitionTouched).toBe(false);
+    expect(validateProofObligationMapping(withDefinitionGetter)).toContainEqual(
+      expect.objectContaining({
+        code: "probe-set-hash-mismatch",
+        detail: expect.stringContaining("probe definition incomplete"),
+      })
     );
   });
 

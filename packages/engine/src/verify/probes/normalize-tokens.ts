@@ -99,6 +99,123 @@ function isRegexAllowed(previous: Token | undefined) {
   );
 }
 
+const SIMPLE_ESCAPES = new Map<string, string>([
+  ["b", "\b"],
+  ["f", "\f"],
+  ["n", "\n"],
+  ["r", "\r"],
+  ["t", "\t"],
+  ["v", "\v"],
+]);
+
+function decodeHexEscape(source: string, index: number) {
+  const hex = source.slice(index + 1, index + 3);
+
+  if (!/^[0-9a-fA-F]{2}$/.test(hex)) {
+    return null;
+  }
+
+  return {
+    text: String.fromCharCode(Number.parseInt(hex, 16)),
+    next: index + 3,
+  };
+}
+
+function decodeUnicodeEscape(source: string, index: number) {
+  if (source.charAt(index + 1) === "{") {
+    const close = source.indexOf("}", index + 2);
+    const hex = close === -1 ? "" : source.slice(index + 2, close);
+    const codePoint = /^[0-9a-fA-F]+$/.test(hex)
+      ? Number.parseInt(hex, 16)
+      : Number.NaN;
+
+    if (close !== -1 && codePoint <= 0x10ffff) {
+      return { text: String.fromCodePoint(codePoint), next: close + 1 };
+    }
+
+    return null;
+  }
+
+  const hex = source.slice(index + 1, index + 5);
+
+  if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
+    return null;
+  }
+
+  return {
+    text: String.fromCharCode(Number.parseInt(hex, 16)),
+    next: index + 5,
+  };
+}
+
+function decodeOctalEscape(source: string, index: number) {
+  let octal = source.charAt(index);
+  let cursor = index + 1;
+
+  while (octal.length < 3 && cursor < source.length) {
+    const nextChar = source.charAt(cursor);
+
+    if (nextChar < "0" || nextChar > "7") {
+      break;
+    }
+
+    if (octal.length === 2 && octal.charAt(0) > "3") {
+      break;
+    }
+
+    octal += nextChar;
+    cursor++;
+  }
+
+  return {
+    text: String.fromCharCode(Number.parseInt(octal, 8)),
+    next: cursor,
+  };
+}
+
+function decodeEscape(source: string, index: number) {
+  const escaped = source.charAt(index);
+
+  if (escaped === "") {
+    return { text: "", next: source.length };
+  }
+
+  if (escaped === "\r") {
+    let next = index + 1;
+
+    if (source.charAt(next) === "\n") {
+      next++;
+    }
+
+    return { text: "", next };
+  }
+
+  if (escaped === "\n" || escaped === "\u2028" || escaped === "\u2029") {
+    return { text: "", next: index + 1 };
+  }
+
+  if (escaped === "x") {
+    return decodeHexEscape(source, index) ?? { text: "x", next: index + 1 };
+  }
+
+  if (escaped === "u") {
+    return decodeUnicodeEscape(source, index) ?? { text: "u", next: index + 1 };
+  }
+
+  if (escaped === "0" && !/[0-9]/.test(source.charAt(index + 1))) {
+    return { text: "\0", next: index + 1 };
+  }
+
+  if (escaped >= "0" && escaped <= "7") {
+    return decodeOctalEscape(source, index);
+  }
+
+  return {
+    text: SIMPLE_ESCAPES.get(escaped) ?? escaped,
+    next: index + 1,
+  };
+}
+
 function decodeStringLiteral(source: string, start: number) {
   const quote = source.charAt(start);
   let index = start + 1;
@@ -118,84 +235,9 @@ function decodeStringLiteral(source: string, start: number) {
       continue;
     }
 
-    index++;
-    const escaped = source.charAt(index);
-
-    if (escaped === "") {
-      break;
-    }
-
-    if (escaped === "\r") {
-      index++;
-      if (source.charAt(index) === "\n") {
-        index++;
-      }
-      continue;
-    }
-
-    if (escaped === "\n" || escaped === "\u2028" || escaped === "\u2029") {
-      index++;
-      continue;
-    }
-
-    if (escaped === "x") {
-      const hex = source.slice(index + 1, index + 3);
-
-      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
-        value += String.fromCharCode(Number.parseInt(hex, 16));
-        index += 3;
-      } else {
-        value += "x";
-        index++;
-      }
-      continue;
-    }
-
-    if (escaped === "u") {
-      if (source.charAt(index + 1) === "{") {
-        const close = source.indexOf("}", index + 2);
-        const hex = close === -1 ? "" : source.slice(index + 2, close);
-        const codePoint = /^[0-9a-fA-F]+$/.test(hex)
-          ? Number.parseInt(hex, 16)
-          : Number.NaN;
-
-        if (close !== -1 && codePoint <= 0x10ffff) {
-          value += String.fromCodePoint(codePoint);
-          index = close + 1;
-          continue;
-        }
-      } else {
-        const hex = source.slice(index + 1, index + 5);
-
-        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
-          value += String.fromCharCode(Number.parseInt(hex, 16));
-          index += 5;
-          continue;
-        }
-      }
-
-      value += "u";
-      index++;
-      continue;
-    }
-
-    if (escaped === "0" && !/[0-9]/.test(source.charAt(index + 1))) {
-      value += "\0";
-      index++;
-      continue;
-    }
-
-    const simple = new Map<string, string>([
-      ["b", "\b"],
-      ["f", "\f"],
-      ["n", "\n"],
-      ["r", "\r"],
-      ["t", "\t"],
-      ["v", "\v"],
-    ]);
-
-    value += simple.get(escaped) ?? escaped;
-    index++;
+    const decoded = decodeEscape(source, index + 1);
+    value += decoded.text;
+    index = decoded.next;
   }
 
   return { value, next: index };
@@ -399,6 +441,77 @@ function isLineBreak(char: string) {
   );
 }
 
+const RESTRICTED_LINEBREAK_KEYWORDS = new Set([
+  "break",
+  "continue",
+  "return",
+  "throw",
+  "yield",
+]);
+
+const NON_EXPRESSION_END_KEYWORDS = new Set([
+  "await",
+  "break",
+  "case",
+  "continue",
+  "delete",
+  "do",
+  "else",
+  "in",
+  "instanceof",
+  "new",
+  "of",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "yield",
+]);
+
+const LINEBREAK_MARKER = "<linebreak>";
+
+function canEndExpression(token: Token) {
+  if (token.kind === "identifier") {
+    return !NON_EXPRESSION_END_KEYWORDS.has(token.value);
+  }
+
+  return (
+    token.kind === "number" ||
+    token.kind === "string" ||
+    token.kind === "template" ||
+    token.kind === "regex" ||
+    token.value === ")" ||
+    token.value === "]"
+  );
+}
+
+function shouldMarkLineBreak(
+  previous: Token | undefined,
+  current: { readonly kind: TokenKind; readonly value: string }
+) {
+  if (!previous) {
+    return false;
+  }
+
+  if (
+    previous.kind === "identifier" &&
+    RESTRICTED_LINEBREAK_KEYWORDS.has(previous.value)
+  ) {
+    if (previous.value === "break" || previous.value === "continue") {
+      return current.kind === "identifier";
+    }
+
+    return (
+      current.value !== ";" && current.value !== "}" && current.value !== ")"
+    );
+  }
+
+  return (
+    (current.value === "++" || current.value === "--") &&
+    canEndExpression(previous)
+  );
+}
+
 function skipLineComment(source: string, start: number) {
   let index = start + 2;
 
@@ -541,11 +654,15 @@ function readToken(source: string, start: number, previous: Token | undefined) {
 export function tokenize(source: string) {
   const tokens: Token[] = [];
   let index = 0;
+  let lineBreak = false;
 
   while (index < source.length) {
     const current = source.charAt(index);
 
     if (/\s/.test(current)) {
+      if (isLineBreak(current)) {
+        lineBreak = true;
+      }
       index++;
       continue;
     }
@@ -554,14 +671,30 @@ export function tokenize(source: string) {
       const commentEnd = skipComment(source, index);
 
       if (commentEnd !== null) {
+        for (
+          let cursor = index;
+          cursor < commentEnd && cursor < source.length;
+          cursor++
+        ) {
+          if (isLineBreak(source.charAt(cursor))) {
+            lineBreak = true;
+            break;
+          }
+        }
         index = commentEnd;
         continue;
       }
     }
 
-    const token = readToken(source, index, tokens.at(-1));
+    const previous = tokens.at(-1);
+    const token = readToken(source, index, previous);
+
+    if (lineBreak && shouldMarkLineBreak(previous, token)) {
+      tokens.push({ kind: "punctuation", value: LINEBREAK_MARKER });
+    }
 
     tokens.push({ kind: token.kind, value: token.value });
+    lineBreak = false;
     index = token.next;
   }
 

@@ -18,8 +18,33 @@ export function probeStateIntrinsicBaseline(
     key: PropertyKey;
     descriptor: PropertyDescriptor;
   }[] = [];
-  const intrinsicTargets = new Map<object, Set<PropertyKey>>();
-  const intrinsicPrototypes = new Map<object, object | null>();
+  const intrinsicTargets: {
+    target: object;
+    baselineKeys: PropertyKey[];
+  }[] = [];
+  const intrinsicPrototypes: {
+    target: object;
+    prototype: object | null;
+  }[] = [];
+
+  function findIntrinsicTarget(target: object) {
+    for (let index = 0; index < intrinsicTargets.length; index++) {
+      const entry = intrinsicTargets[index];
+      if (entry && entry.target === target) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  function containsPropertyKey(keys: readonly PropertyKey[], key: PropertyKey) {
+    for (let index = 0; index < keys.length; index++) {
+      if (keys[index] === key) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   function rememberIntrinsic(target: object, key: PropertyKey) {
     const descriptor = getOwnPropertyDescriptor(target, key);
@@ -41,13 +66,25 @@ export function probeStateIntrinsicBaseline(
       return;
     }
     let keys: PropertyKey[];
+    let baselinePrototype: object | null;
     try {
       keys = reflectOwnKeys(target);
+      baselinePrototype = getPrototypeOf(target);
     } catch {
       return;
     }
-    intrinsicTargets.set(target, new Set<PropertyKey>(keys));
-    intrinsicPrototypes.set(target, getPrototypeOf(target));
+    let entry = findIntrinsicTarget(target);
+    if (!entry) {
+      entry = { target, baselineKeys: [] };
+      intrinsicTargets[intrinsicTargets.length] = entry;
+      intrinsicPrototypes[intrinsicPrototypes.length] = {
+        target,
+        prototype: baselinePrototype,
+      };
+    }
+    // Keep the key snapshot as a plain array so restoration never depends on
+    // guest-mutable Set / Map / Array iteration or membership protocols.
+    entry.baselineKeys = keys;
     for (let index = 0; index < keys.length; index++) {
       const key = keys[index];
       if (key !== undefined) {
@@ -121,7 +158,17 @@ export function probeStateIntrinsicBaseline(
   return {
     restoreIntrinsics() {
       let restored = true;
-      for (const [target, baselineKeys] of intrinsicTargets) {
+      for (
+        let targetIndex = 0;
+        targetIndex < intrinsicTargets.length;
+        targetIndex++
+      ) {
+        const entry = intrinsicTargets[targetIndex];
+        if (!entry) {
+          continue;
+        }
+        const target = entry.target;
+        const baselineKeys = entry.baselineKeys;
         let currentKeys: PropertyKey[];
         try {
           currentKeys = reflectOwnKeys(target);
@@ -132,7 +179,7 @@ export function probeStateIntrinsicBaseline(
         }
         for (let index = 0; index < currentKeys.length; index++) {
           const key = currentKeys[index];
-          if (key === undefined || baselineKeys.has(key)) {
+          if (key === undefined || containsPropertyKey(baselineKeys, key)) {
             continue;
           }
           try {
@@ -170,7 +217,17 @@ export function probeStateIntrinsicBaseline(
           restored = false;
         }
       }
-      for (const [target, baselinePrototype] of intrinsicPrototypes) {
+      for (
+        let prototypeIndex = 0;
+        prototypeIndex < intrinsicPrototypes.length;
+        prototypeIndex++
+      ) {
+        const entry = intrinsicPrototypes[prototypeIndex];
+        if (!entry) {
+          continue;
+        }
+        const target = entry.target;
+        const baselinePrototype = entry.prototype;
         let currentPrototype: object | null;
         try {
           currentPrototype = getPrototypeOf(target);

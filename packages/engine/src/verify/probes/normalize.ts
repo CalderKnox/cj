@@ -8,7 +8,13 @@ import { collapseViteImports, tokenize } from "./normalize-tokens.js";
  * @returns {string}
  */
 export function normalizeProbeCheckSource(source: string) {
-  const tokens = collapseViteImports(tokenize(source));
+  let tokens;
+
+  try {
+    tokens = collapseViteImports(tokenize(source));
+  } catch {
+    return JSON.stringify({ unparsed: source });
+  }
 
   try {
     return JSON.stringify(parseProbeCheckTokens(tokens));

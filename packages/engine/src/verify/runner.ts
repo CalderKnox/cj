@@ -1,3 +1,6 @@
+/* oxlint-disable anti-slop/no-object-parameters, anti-slop/no-unknown-parameters -- probe runner validates untrusted runtime outcome metadata through descriptor-safe helpers */
+import { types } from "node:util";
+
 import { hashJson } from "../hash.js";
 import type { JsonSerializable } from "../hash.js";
 import type { EngineEvaluation, EngineSandbox } from "../runtime/contracts.js";
@@ -248,7 +251,7 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
     probe.steps ?? (probe.code ? [{ code: probe.code }] : []);
   const values: ProbeValue[] = [];
   const logs: JsonSerializable[] = [];
-  let last: EngineEvaluation | null = null;
+  let last: { readonly value: ProbeValue } | null = null;
   let truncated = false;
   let timedOut = false;
   let asyncError: string | null = null;
@@ -290,24 +293,25 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
       break;
     }
 
-    const invalidOutcome = outcomeValidationError(outcome);
+    const validatedOutcome = readValidatedOutcome(outcome);
 
-    if (invalidOutcome) {
-      failureReason = invalidOutcome;
+    if (typeof validatedOutcome === "string") {
+      failureReason = validatedOutcome;
       failed = true;
       break;
     }
 
-    for (const entry of outcome.logs ?? []) {
-      logs.push(entry);
+    for (const entry of validatedOutcome.logs) {
+      logs.push({ level: entry.level, text: entry.text });
     }
 
-    last = outcome;
-    truncated ||= Boolean(outcome.truncated);
-    timedOut ||= Boolean(outcome.timedOut);
+    last = { value: validatedOutcome.value };
+    truncated ||=
+      validatedOutcome.truncated || validatedOutcome.droppedLogs > 0;
+    timedOut ||= validatedOutcome.timedOut;
 
     const stepAsync = selectAsyncError(probe, [
-      outcome.asyncError ?? null,
+      validatedOutcome.asyncError,
       drainAsyncError(sandbox),
     ]);
 
@@ -315,23 +319,23 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
       asyncError ??= asyncErrorText(stepAsync);
     }
 
-    values.push(outcome.ok ? outcome.value : undefined);
+    values.push(validatedOutcome.ok ? validatedOutcome.value : undefined);
 
-    if (outcome.timedOut) {
+    if (validatedOutcome.timedOut) {
       failureReason = "evaluation timed out";
       failed = true;
       break;
     }
 
-    if (!outcome.ok || outcome.error) {
-      failureReason = outcome.error
-        ? outcomeErrorText(outcome.error)
+    if (!validatedOutcome.ok || validatedOutcome.error) {
+      failureReason = validatedOutcome.error
+        ? outcomeErrorText(validatedOutcome.error)
         : "evaluation failed";
       failed = true;
       break;
     }
 
-    if (outcome.truncated) {
+    if (validatedOutcome.truncated || validatedOutcome.droppedLogs > 0) {
       failureReason = "evaluation truncated";
       failed = true;
       break;
@@ -399,101 +403,318 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
   };
 }
 
-function outcomeValidationError(outcome: EngineEvaluation | null | undefined) {
+interface ValidatedOutcome {
+  readonly ok: boolean;
+  readonly value: ProbeValue;
+  readonly logs: readonly { readonly level: string; readonly text: string }[];
+  readonly truncated: boolean;
+  readonly timedOut: boolean;
+  readonly droppedLogs: number;
+  readonly error: { readonly name: string; readonly message: string } | null;
+  readonly asyncError: ThrownDescription | null;
+}
+
+function readOwnDataField(target: object, key: string) {
+  if (types.isProxy(target)) {
+    return null;
+  }
+
   try {
-    if (typeof outcome !== "object" || outcome === null) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
+
+    if (!descriptor) {
+      return { present: false, value: undefined };
+    }
+
+    if (!("value" in descriptor)) {
+      return null;
+    }
+
+    return { present: true, value: descriptor.value };
+  } catch {
+    return null;
+  }
+}
+
+function readOutcomeLogs(outcome: object) {
+  const logsField = readOwnDataField(outcome, "logs");
+
+  if (
+    !logsField ||
+    !logsField.present ||
+    !Array.isArray(logsField.value) ||
+    types.isProxy(logsField.value)
+  ) {
+    return "evaluation returned invalid logs";
+  }
+
+  const rawLogs = logsField.value;
+  const logs: { readonly level: string; readonly text: string }[] = [];
+
+  for (let index = 0; index < rawLogs.length; index++) {
+    const entryField = readOwnDataField(rawLogs, String(index));
+
+    if (
+      !entryField ||
+      !entryField.present ||
+      typeof entryField.value !== "object" ||
+      entryField.value === null ||
+      Array.isArray(entryField.value) ||
+      types.isProxy(entryField.value)
+    ) {
+      return "evaluation returned invalid log entry";
+    }
+
+    const levelField = readOwnDataField(entryField.value, "level");
+    const textField = readOwnDataField(entryField.value, "text");
+
+    if (
+      !levelField ||
+      !levelField.present ||
+      typeof levelField.value !== "string" ||
+      !textField ||
+      !textField.present ||
+      typeof textField.value !== "string"
+    ) {
+      return "evaluation returned invalid log entry";
+    }
+
+    logs.push({ level: levelField.value, text: textField.value });
+  }
+
+  return logs;
+}
+
+function readOutcomeError(outcome: object) {
+  const errorField = readOwnDataField(outcome, "error");
+
+  if (!errorField || !errorField.present) {
+    return { ok: false as const, reason: "evaluation returned invalid error" };
+  }
+
+  if (errorField.value === null || errorField.value === undefined) {
+    return { ok: true as const, value: null };
+  }
+
+  if (
+    typeof errorField.value !== "object" ||
+    Array.isArray(errorField.value) ||
+    types.isProxy(errorField.value)
+  ) {
+    return { ok: false as const, reason: "evaluation returned invalid error" };
+  }
+
+  const nameField = readOwnDataField(errorField.value, "name");
+  const messageField = readOwnDataField(errorField.value, "message");
+  const codeField = readOwnDataField(errorField.value, "code");
+
+  if (
+    !nameField ||
+    !nameField.present ||
+    typeof nameField.value !== "string" ||
+    !messageField ||
+    !messageField.present ||
+    typeof messageField.value !== "string" ||
+    !codeField
+  ) {
+    return { ok: false as const, reason: "evaluation returned invalid error" };
+  }
+
+  if (
+    codeField.present &&
+    codeField.value !== undefined &&
+    codeField.value !== null &&
+    typeof codeField.value !== "string"
+  ) {
+    return { ok: false as const, reason: "evaluation returned invalid error" };
+  }
+
+  return {
+    ok: true as const,
+    value: { name: nameField.value, message: messageField.value },
+  };
+}
+
+function readOutcomeAsyncError(outcome: object) {
+  const asyncField = readOwnDataField(outcome, "asyncError");
+
+  if (!asyncField) {
+    return {
+      ok: false as const,
+      reason: "evaluation returned invalid async error",
+    };
+  }
+
+  if (
+    !asyncField.present ||
+    asyncField.value === null ||
+    asyncField.value === undefined
+  ) {
+    return { ok: true as const, value: null };
+  }
+
+  const normalized = normalizeThrownDescription(asyncField.value);
+
+  if (normalized === null) {
+    return {
+      ok: false as const,
+      reason: "evaluation returned invalid async error",
+    };
+  }
+
+  return { ok: true as const, value: normalized };
+}
+
+function readValidatedOutcome(rawOutcome: EngineEvaluation | null | undefined) {
+  try {
+    if (
+      typeof rawOutcome !== "object" ||
+      rawOutcome === null ||
+      types.isProxy(rawOutcome)
+    ) {
       return "evaluation returned an invalid outcome";
     }
 
-    const logs = Reflect.get(outcome, "logs");
-    if (logs !== undefined && !Array.isArray(logs)) {
-      return "evaluation returned invalid logs";
+    const logs = readOutcomeLogs(rawOutcome);
+
+    if (typeof logs === "string") {
+      return logs;
     }
 
-    if (Array.isArray(logs)) {
-      for (const entry of logs) {
-        if (
-          typeof entry !== "object" ||
-          entry === null ||
-          typeof Reflect.get(entry, "level") !== "string" ||
-          typeof Reflect.get(entry, "text") !== "string"
-        ) {
-          return "evaluation returned invalid log entry";
-        }
-      }
-    }
+    const okField = readOwnDataField(rawOutcome, "ok");
 
-    const ok = Reflect.get(outcome, "ok");
-    if (ok !== undefined && typeof ok !== "boolean") {
+    if (!okField || !okField.present || typeof okField.value !== "boolean") {
       return "evaluation returned invalid ok flag";
     }
-    const truncated = Reflect.get(outcome, "truncated");
-    if (truncated !== undefined && typeof truncated !== "boolean") {
+
+    const truncatedField = readOwnDataField(rawOutcome, "truncated");
+
+    if (
+      !truncatedField ||
+      !truncatedField.present ||
+      typeof truncatedField.value !== "boolean"
+    ) {
       return "evaluation returned invalid truncated flag";
     }
-    const timedOut = Reflect.get(outcome, "timedOut");
-    if (timedOut !== undefined && typeof timedOut !== "boolean") {
+
+    const timedOutField = readOwnDataField(rawOutcome, "timedOut");
+
+    if (
+      !timedOutField ||
+      !timedOutField.present ||
+      typeof timedOutField.value !== "boolean"
+    ) {
       return "evaluation returned invalid timedOut flag";
     }
-    const asyncOnlyTruncated = Reflect.get(outcome, "asyncOnlyTruncated");
+
+    const asyncOnlyField = readOwnDataField(rawOutcome, "asyncOnlyTruncated");
+
     if (
-      asyncOnlyTruncated !== undefined &&
-      typeof asyncOnlyTruncated !== "boolean"
+      !asyncOnlyField ||
+      (asyncOnlyField.present &&
+        asyncOnlyField.value !== undefined &&
+        typeof asyncOnlyField.value !== "boolean")
     ) {
       return "evaluation returned invalid asyncOnlyTruncated flag";
     }
-    const droppedLogs = Reflect.get(outcome, "droppedLogs");
+
+    const droppedField = readOwnDataField(rawOutcome, "droppedLogs");
+
     if (
-      droppedLogs !== undefined &&
-      (typeof droppedLogs !== "number" ||
-        !Number.isSafeInteger(droppedLogs) ||
-        droppedLogs < 0)
+      !droppedField ||
+      !droppedField.present ||
+      typeof droppedField.value !== "number" ||
+      !Number.isSafeInteger(droppedField.value) ||
+      droppedField.value < 0
     ) {
       return "evaluation returned invalid droppedLogs count";
     }
 
-    const error = Reflect.get(outcome, "error");
-    if (error !== undefined && error !== null) {
-      if (
-        typeof error !== "object" ||
-        Array.isArray(error) ||
-        typeof Reflect.get(error, "name") !== "string" ||
-        typeof Reflect.get(error, "message") !== "string"
-      ) {
-        return "evaluation returned invalid error";
-      }
+    const error = readOutcomeError(rawOutcome);
+
+    if (!error.ok) {
+      return error.reason;
     }
 
-    const asyncError = Reflect.get(outcome, "asyncError");
-    if (asyncError !== undefined && asyncError !== null) {
-      if (
-        typeof asyncError !== "object" ||
-        Array.isArray(asyncError) ||
-        typeof Reflect.get(asyncError, "name") !== "string" ||
-        typeof Reflect.get(asyncError, "message") !== "string"
-      ) {
-        return "evaluation returned invalid async error";
-      }
-      const code = Reflect.get(asyncError, "code");
-      if (code !== undefined && code !== null && typeof code !== "string") {
-        return "evaluation returned invalid async error";
-      }
+    const asyncError = readOutcomeAsyncError(rawOutcome);
+
+    if (!asyncError.ok) {
+      return asyncError.reason;
     }
 
-    return null;
+    const valueField = readOwnDataField(rawOutcome, "value");
+
+    if (!valueField || !valueField.present) {
+      return "evaluation returned an invalid outcome";
+    }
+
+    // SAFETY: createSandbox() decodes guest values into host DecodedValue
+    // instances before returning an EngineEvaluation; validation only checks
+    // that the field is an own data property.
+    const value = valueField.value as ProbeValue;
+
+    return {
+      ok: okField.value,
+      value,
+      logs,
+      truncated: truncatedField.value,
+      timedOut: timedOutField.value,
+      droppedLogs: droppedField.value,
+      error: error.value,
+      asyncError: asyncError.value,
+    } satisfies ValidatedOutcome;
   } catch {
     return "evaluation returned an invalid outcome";
   }
 }
 
-function outcomeErrorText(error: EngineEvaluation["error"]) {
-  if (typeof error === "object" && error !== null) {
-    const name = Reflect.get(error, "name");
-    const message = Reflect.get(error, "message");
-    return `${String(name ?? "Error")}: ${String(message ?? "")}`;
+function normalizeThrownDescription(raw: unknown) {
+  if (
+    typeof raw !== "object" ||
+    raw === null ||
+    Array.isArray(raw) ||
+    types.isProxy(raw)
+  ) {
+    return null;
   }
 
-  return `Error: ${String(error)}`;
+  const nameField = readOwnDataField(raw, "name");
+  const messageField = readOwnDataField(raw, "message");
+  const codeField = readOwnDataField(raw, "code");
+
+  if (
+    !nameField ||
+    !nameField.present ||
+    typeof nameField.value !== "string" ||
+    !messageField ||
+    !messageField.present ||
+    typeof messageField.value !== "string" ||
+    !codeField
+  ) {
+    return null;
+  }
+
+  let code: string | null = null;
+
+  if (
+    codeField.present &&
+    codeField.value !== undefined &&
+    codeField.value !== null
+  ) {
+    if (typeof codeField.value !== "string") {
+      return null;
+    }
+    code = codeField.value;
+  }
+
+  return { name: nameField.value, message: messageField.value, code };
+}
+
+function outcomeErrorText(error: {
+  readonly name: string;
+  readonly message: string;
+}) {
+  return `${error.name}: ${error.message}`;
 }
 
 function selectAsyncError(
@@ -521,9 +742,27 @@ function selectAsyncError(
 
 function drainAsyncError(sandbox: EngineSandbox) {
   try {
-    return typeof sandbox.takeAsyncError === "function"
-      ? sandbox.takeAsyncError()
-      : null;
+    if (typeof sandbox.takeAsyncError !== "function") {
+      return null;
+    }
+
+    const raw = sandbox.takeAsyncError();
+
+    if (raw === null || raw === undefined) {
+      return null;
+    }
+
+    const normalized = normalizeThrownDescription(raw);
+
+    if (normalized === null) {
+      return {
+        name: "SandboxError",
+        message: "invalid async error description",
+        code: null,
+      } satisfies ThrownDescription;
+    }
+
+    return normalized;
   } catch (error) {
     return {
       name: "SandboxError",
