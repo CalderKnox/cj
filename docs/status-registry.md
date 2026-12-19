@@ -32,7 +32,7 @@
 ## 实施与残余说明（计划 1）
 
 - Wave 1 工作包（P0-A 证据 / 报告完整性、P0-B CI/CD provenance、P0-C 运行时边界、P1-D 测试资产、P1-E 分析 / restore 语义、P1-F 公共契约、P2-G 性能实验、P2-H 文档 / 本体）已在本地工作树实施，证据见 [改进计划 1](improvement-plan-1-adaptive-cook.md) 的本地实施与验收记录及工作包专属测试；同一次连续六阶段链已通过（`2026-12-18T20-00-06-498Z`，ACCEPTED，16/16 criteria）。
-- hosted CI / CD / Node 兼容矩阵（22.18.0 / 24.11.0 / 24 / 26）已在 `main` 推送后的 hosted 运行中成功（第三轮 CI run `50542960357`、CD run `50544251191`）；本地未执行 hosted 工作流，release workflow 与 heavy 真实语料基准仍未在 hosted 环境覆盖；`@vitest/coverage-v8` 仍缺失，覆盖率配置在依赖添加前不产生证据且证据门禁保持失败关闭；外部隔离声明只是 contract / attestation，不创建沙箱。完整残余见[历史残余](historical-residuals.md)。
+- hosted CI / CD / Node 兼容矩阵（22.18.0 / 24.11.0 / 24 / 26）已在 `main` 推送后的 hosted 运行中成功（第四轮 CI run `50552669458`、CD run `50553709394`）；本地未执行 hosted 工作流，release workflow 与 heavy 真实语料基准仍未在 hosted 环境覆盖；`@vitest/coverage-v8` 仍缺失，覆盖率配置在依赖添加前不产生证据且证据门禁保持失败关闭；外部隔离声明只是 contract / attestation，不创建沙箱。完整残余见[历史残余](historical-residuals.md)。
 
 ## 相关记录与契约
 
