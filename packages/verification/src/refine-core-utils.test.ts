@@ -162,6 +162,67 @@ describe("apply array binding stability", () => {
   });
 });
 
+describe("array destructuring pattern resolution", () => {
+  it("fails closed when a spread occurs at or before the target member", () => {
+    const spreadBefore = collectGlobalMemberWrites(
+      programPathOf(
+        'const src = [0, window]; let h = {}; let a; [a, h.x] = [...src, {}]; const k = "y"; h.x[k] = 1;'
+      )
+    );
+
+    expect(spreadBefore.has("*")).toBe(true);
+
+    const spreadAtTarget = collectGlobalMemberWrites(
+      programPathOf(
+        'const src = [window]; let h = {}; let a; [a, h.x] = [0, ...src]; const k = "y"; h.x[k] = 1;'
+      )
+    );
+
+    expect(spreadAtTarget.has("*")).toBe(true);
+  });
+
+  it("fails closed for non-literal array RHS destructuring", () => {
+    const windowArray = collectGlobalMemberWrites(
+      programPathOf(
+        'const arr = [0, window]; let h = {}; let a; [a, h.x] = arr; const k = "y"; h.x[k] = 1;'
+      )
+    );
+
+    expect(windowArray.has("*")).toBe(true);
+
+    const unknownArray = collectGlobalMemberWrites(
+      programPathOf(
+        'let arr; let h = {}; let a; [a, h.x] = arr; const k = "y"; h.x[k] = 1;'
+      )
+    );
+
+    expect(unknownArray.has("*")).toBe(true);
+  });
+
+  it("accepts literal destructuring of a global member", () => {
+    const writes = collectGlobalMemberWrites(
+      programPathOf(
+        'let h = {}; let a; [a, h.x] = [0, window]; const k = "y"; h.x[k] = 1;'
+      )
+    );
+
+    expect(writes.has("*")).toBe(true);
+  });
+
+  it("keeps ordinary non-global destructuring untainted", () => {
+    for (const code of [
+      'let h = {}; let a; [a, h.x] = [0, {}]; const k = "y"; h.x[k] = 1;',
+      'const arr = [0, {}]; let h = {}; let a; [a, h.x] = arr; const k = "y"; h.x[k] = 1;',
+      'let h = { x: {} }; const k = "y"; ({ x: h.x } = { x: {} }); h.x[k] = 1;',
+    ]) {
+      expect(
+        collectGlobalMemberWrites(programPathOf(code)).has("*"),
+        code
+      ).toBe(false);
+    }
+  });
+});
+
 describe("assignment-expression callables and self-named functions", () => {
   it("resolves call sites and returned prototypes through assignment IIFEs", () => {
     const assignedCall = collectGlobalMemberWrites(

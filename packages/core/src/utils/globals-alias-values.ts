@@ -678,7 +678,8 @@ function collectBindingReceiverWrites(
       for (const valueNode of extractPatternTargetValues(
         store.node.left,
         memberPath.node,
-        store.node.right
+        store.node.right,
+        store.scope
       )) {
         results.push({ node: valueNode, scope: store.scope });
       }
@@ -795,7 +796,8 @@ function matchObjectPatternValue(
 function extractPatternTargetValues(
   pattern: t.Node | null | undefined,
   target: t.Node,
-  value: t.Node | null | undefined
+  value: t.Node | null | undefined,
+  scope: Scope
 ): t.Node[] {
   if (!pattern || !patternContainsTarget(pattern, target)) {
     return [];
@@ -807,8 +809,8 @@ function extractPatternTargetValues(
 
   if (t.isAssignmentPattern(pattern)) {
     return [
-      ...extractPatternTargetValues(pattern.left, target, value),
-      ...extractPatternTargetValues(pattern.left, target, pattern.right),
+      ...extractPatternTargetValues(pattern.left, target, value, scope),
+      ...extractPatternTargetValues(pattern.left, target, pattern.right, scope),
     ];
   }
 
@@ -839,7 +841,7 @@ function extractPatternTargetValues(
 
       if (matched) {
         results.push(
-          ...extractPatternTargetValues(property.value, target, matched)
+          ...extractPatternTargetValues(property.value, target, matched, scope)
         );
       }
     }
@@ -848,6 +850,8 @@ function extractPatternTargetValues(
   }
 
   if (t.isArrayPattern(pattern)) {
+    const arrayValue = resolvePatternArrayExpression(value, scope);
+
     for (const [index, element] of pattern.elements.entries()) {
       if (!element || !patternContainsTarget(element, target)) {
         continue;
@@ -858,21 +862,69 @@ function extractPatternTargetValues(
         continue;
       }
 
-      if (value && t.isArrayExpression(value)) {
-        const rhs = value.elements[index];
+      if (!arrayValue) {
+        results.push(UNKNOWN_VALUE_NODE);
+        continue;
+      }
 
-        if (rhs && !t.isSpreadElement(rhs)) {
-          results.push(...extractPatternTargetValues(element, target, rhs));
-        } else {
-          results.push(UNKNOWN_VALUE_NODE);
-        }
+      const hasEarlierSpread = arrayValue.elements
+        .slice(0, index + 1)
+        .some((entry) => entry && t.isSpreadElement(entry));
+
+      if (hasEarlierSpread) {
+        results.push(UNKNOWN_VALUE_NODE);
+        continue;
+      }
+
+      const rhs = arrayValue.elements[index];
+
+      if (rhs && !t.isSpreadElement(rhs) && t.isExpression(rhs)) {
+        results.push(
+          ...extractPatternTargetValues(element, target, rhs, scope)
+        );
       } else {
-        results.push(value ?? UNKNOWN_VALUE_NODE);
+        results.push(UNKNOWN_VALUE_NODE);
       }
     }
   }
 
   return results;
+}
+
+function resolvePatternArrayExpression(
+  value: t.Node | null | undefined,
+  scope: Scope
+) {
+  const node = unwrapValueNode(value);
+
+  if (!node || isUnknownValueNode(node)) {
+    return null;
+  }
+
+  if (t.isArrayExpression(node)) {
+    return node;
+  }
+
+  if (!t.isIdentifier(node)) {
+    return null;
+  }
+
+  const binding = scope.getBinding(node.name);
+
+  if (
+    !binding ||
+    !binding.constant ||
+    !binding.path.isVariableDeclarator() ||
+    !binding.path.node.init ||
+    !t.isIdentifier(binding.path.node.id, { name: node.name }) ||
+    !bindingReferencesAreReadStable(binding, node)
+  ) {
+    return null;
+  }
+
+  const init = unwrapValueNode(binding.path.node.init);
+
+  return init && t.isArrayExpression(init) ? init : null;
 }
 
 function directValueSourceBindings(binding: Binding) {
