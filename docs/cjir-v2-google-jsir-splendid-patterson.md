@@ -1,5 +1,17 @@
 # CJIR v2：设计 / 规格 / 计划（参考 google/jsir）
 
+**结论：这是 2026-12-09 的用户派工说明，只交付三份 CJIR v2 文档（设计、规格、开发计划）及其同步改动；不作为当前架构或进度证据。**
+
+阅读顺序：先看交付范围与已拍板决策，再按步骤核对三份文档与同步改动，最后看验证命令。
+
+```text
+结论：一次文档交付任务——用三份文档定义 CJIR v2（历史派工说明）
+│
+├── 交付物      analysis-ir-design.md（设计）、analysis-ir.md（v2 规格）、analysis-ir-development-plan.md（计划）
+├── 已拍板      可逆设计先分析后变换；原地替换 v1；Op 全覆盖分 Cut；本次只改文档与同步改动
+└── 不做什么    不改历史快照中的 src / tests / ontology；文档阶段不加未落地的本体词汇；不提交除非用户要求
+```
+
 ## Context
 
 - 仓库已有 **CJIR v1**（`docs/analysis-ir.md` + 历史快照中的 src/insights/ir.js / ir-verify.js / call-op.js）：MLIR 形状的**只读投影式** IR，只有 `js.call` 与 `js.tagged_template` 两个 op，绑定到 `cfg.js` 的语句级 CFG；SSA / Region / lowering 明确列为 NO-GO。

@@ -1,5 +1,15 @@
 # 程序分析引擎
 
+**结论：`packages/analysis/src` 只提供分层、可失败关闭的静态事实，不执行输入、不修改 AST，也不替 pass 做删除决定；未知与截断必须显式暴露，不能当作安全或等价的证明。**
+
+```text
+交付目标：把“可证明的事实”和“不可判定的未知”分开，供 rebuild / restore / clean 保守消费
+│
+├── 1. MECE 分层  按回答的问题划分层与模块，以 taxonomy 的 ANALYSIS_LAYERS 为准
+├── 2. 证据与报告 稳定的分层报告、跨层交叉验证、快照事实与显式 limitations
+└── 3. 失败边界   complete=false / truncated / unknown 必须降级，预算耗尽不得冒充证明
+```
+
 `packages/analysis/src` 为代码清理器提供只读的程序分析。它不执行输入、不修改 AST，也不替 pass 做删除决定；它把“可证明的事实”和“不可判定的未知”分开，
 让 `rebuild` / `restore` / `clean` 能在保守前提下使用更多证据。
 

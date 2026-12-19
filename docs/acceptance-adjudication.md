@@ -1,5 +1,16 @@
 # cj Phase 1「精细化裁决」最终验收报告
 
+**金字塔结论：Phase 1「精细化裁决」验收通过（ACCEPTED）；C3 的 H1、M1、M2、M3 均已修复，唯一既有审计形状变化是 verified reduction 的 `attempts[].start/end` 从 `-1` 变为 `null`。**
+
+```text
+结论：Phase 1 验收 ACCEPTED（历史快照）
+│
+├── 修复确认    H1 / M1 / M2 / M3 在最终工作树独立复现为已修复；LOW 项逐项核对，无遗留高 / 中危问题
+├── 行为边界    输出代码、status、rejection、refusals、transforms 与改动前一致
+│               唯一形状变化：attempts[].start/end -1 → null；新增 audit.adjudication 与 CLI --decisions
+└── 证据        独立重跑全量测试与严格 V&V；环境、基准身份、三次运行一致性、off / summary / full 与证据索引见正文
+```
+
 > 本报告记录当时的验收结果、工具版本和基线；数字不是当前运行结果。当前验证步骤见 [V&V 规范](verification-validation.md)。
 
 - 日期：2026-12-10

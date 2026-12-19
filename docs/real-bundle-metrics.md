@@ -2,6 +2,14 @@
 
 **先看哪些样本进入分母，再分别判断行为验证率和结构恢复程度。候选通过重放不意味着恢复了目标结构；接受次数也不等于成功的样本数。**
 
+```text
+交付目标：在真实 bundle 上分别度量行为验证率与结构恢复程度，不把有限样本外推为通用能力
+│
+├── 1. 语料口径  未配对 npm dist 文件，manifest 固定版本 / 许可 / 字节哈希；ES module 单列 excludedModule
+├── 2. 核心指标  eligible、verifiedRate、reconstructionRate、accepts 深度与 family 覆盖
+└── 3. 验证边界  verified 只代表封闭运行时观测内等价且发生改变；无 canonical 真值，不声称恢复原文
+```
+
 > 状态：现行基线。语料与脚本由 L0 建立，指标只新增、不替代任何既有 oracle。§8 另定义 P2-G 的合成 / 真实语料性能实验、opt-in 能力门禁与 RSS / 超时协议；完整 heavy 真实语料基准尚未执行，`opFacts` / Cut3 默认启用 / CFG frontier 保持 `not-measured`，且不改变默认语义。
 > 相关规格：[restore-spec](restore-spec.md) §R3/§R4、[reconstruction-closed-scope](reconstruction-closed-scope.md) §1.3、[verification-validation](verification-validation.md)。
 

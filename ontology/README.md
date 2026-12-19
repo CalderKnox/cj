@@ -1,6 +1,14 @@
 # cj ontology
 
-Code-verified semantic model for the cj repository. It records **facts**, not source code: every individual binds a repo-relative `cj:sourceFile`, and every constraint is machine-checkable.
+**Conclusion: `ontology/` records code-verified semantic facts, not source code; every individual binds a repo-relative `cj:sourceFile`, and every constraint is machine-checkable so contributors can trace architecture, passes, guards, layering and verification claims back to repository evidence.**
+
+```text
+Delivery goal: every semantic constraint is traceable to source, test or document evidence and machine-checkable
+│
+├── 1. Schema     ontology/schema/  — classes and properties for the cj namespace
+├── 2. Facts      ontology/facts/   — individuals with repo-relative cj:sourceFile bindings
+└── 3. Shapes     ontology/shapes/  — SHACL and ASK invariants checked in the V&V graph
+```
 
 Files live in `ontology/schema/`, `ontology/facts/` and `ontology/shapes/`; the query recipe below shows how they combine.
 
