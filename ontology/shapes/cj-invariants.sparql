@@ -190,3 +190,13 @@ ASK {
     WHERE { ?command a cj:Command ; cj:defaultMode true . } }
   FILTER (?defaults = 1)
 }
+
+# INV-15: the adjudication span invariant is registered with source evidence.
+ASK {
+  cj:adjudicationSpanInvariant cj:sourceFile "packages/verification/src/vv/validate/adjudication.ts" ;
+      cj:evidence ?evidence .
+  FILTER (CONTAINS(STR(?evidence), "refine-vv-gates.test.ts"))
+  { SELECT (COUNT(*) AS ?n)
+    WHERE { ?i a cj:Invariant ; cj:sourceFile "packages/verification/src/vv/validate/adjudication.ts" . } }
+  FILTER (?n = 1)
+}

@@ -190,7 +190,7 @@ cj:VerificationLane a owl:Class ;
 cj:CheckLane a owl:Class ;
     rdfs:subClassOf cj:VerificationLane ;
     rdfs:label "Check lane"@en , "静态检查 lane"@zh ;
-    rdfs:comment "检测阶段的 12 项静态检查。"@zh .
+    rdfs:comment "检测阶段的 13 项静态检查。"@zh .
 
 cj:TestLane a owl:Class ;
     rdfs:subClassOf cj:VerificationLane ;
