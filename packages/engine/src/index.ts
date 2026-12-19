@@ -48,7 +48,15 @@ export {
   seededHex,
 } from "./shim/identity.js";
 
-export { hashJson, sha256, stableStringify } from "./hash.js";
+export {
+  hashJson,
+  hashUntrustedJson,
+  sha256,
+  stableStringify,
+  stableStringifyUntrusted,
+  DEFAULT_UNTRUSTED_HASH_LIMITS,
+  UntrustedHashError,
+} from "./hash.js";
 
 export {
   PROBES,
