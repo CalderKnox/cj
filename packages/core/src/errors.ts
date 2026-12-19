@@ -122,10 +122,17 @@ const MAX_ARRAY_LENGTH = 1000;
 const REDACTED = "[REDACTED]";
 const SENSITIVE_KEY_PATTERN =
   /authorization|token|secret|password|passwd|credential|cookie|api[_-]?key|private[_-]?key|session|passphrase/iu;
-const BEARER_PATTERN = /(Bearer\s+)\S+/giu;
 const KEY_VALUE_SECRET_PATTERN =
-  /(\b(?:token|secret|password|passwd|api[_-]?key)\b\s*[:=]\s*)[^\s,;]+/giu;
+  // oxlint-disable-next-line sonarjs/regex-complexity -- escaped-quote aware value alternatives for redaction
+  /(\b([a-z_][a-z0-9_-]{0,64})\b(["']?)\s*[:=]\s*)("(?:\\[^\n]|[^"\\\n])*"|'(?:\\[^\n]|[^'\\\n])*'|[^\s,;"'{}][^\r\n,;"'{}]*)/giu;
+const BEARER_PATTERN = /(Bearer\s+)[^\s,;"'{}]+/giu;
 const URL_CREDENTIAL_PATTERN = /(https?:\/\/)[^/\s:@]+:[^/\s@]+@/giu;
+
+function normalizeLimit(value: number | undefined, fallback: number) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : fallback;
+}
 
 function stripControlCharacters(input: string) {
   let output = "";
@@ -176,12 +183,32 @@ export function sanitizeText(
 
   if (options.redact !== false) {
     text = text
+      .replaceAll(
+        KEY_VALUE_SECRET_PATTERN,
+        (
+          match,
+          prefix: string,
+          key: string,
+          _keyQuote: string,
+          rawValue: string
+        ) => {
+          if (!SENSITIVE_KEY_PATTERN.test(key)) {
+            return match;
+          }
+
+          const quote = rawValue.slice(0, 1);
+          const quoted = quote === '"' || quote === "'";
+
+          return quoted
+            ? `${prefix}${quote}${REDACTED}${quote}`
+            : `${prefix}${REDACTED}`;
+        }
+      )
       .replaceAll(BEARER_PATTERN, `$1${REDACTED}`)
-      .replaceAll(KEY_VALUE_SECRET_PATTERN, `$1${REDACTED}`)
       .replaceAll(URL_CREDENTIAL_PATTERN, `$1${REDACTED}:${REDACTED}@`);
   }
 
-  const maxLength = options.maxLength ?? DEFAULT_MAX_TEXT_LENGTH;
+  const maxLength = normalizeLimit(options.maxLength, DEFAULT_MAX_TEXT_LENGTH);
 
   if (text.length > maxLength) {
     return `${text.slice(0, maxLength)}...[truncated]`;
@@ -214,9 +241,12 @@ export function sanitizeJsonValue(
   options: SanitizeOptions = {}
 ): SafeJsonValue {
   const state: SanitizeState = { nodes: 0, seen: new Set<object>() };
-  const maxDepth = options.maxDepth ?? MAX_JSON_DEPTH;
-  const maxNodes = options.maxNodes ?? MAX_JSON_NODES;
-  const maxStringLength = options.maxStringLength ?? MAX_JSON_STRING_LENGTH;
+  const maxDepth = normalizeLimit(options.maxDepth, MAX_JSON_DEPTH);
+  const maxNodes = normalizeLimit(options.maxNodes, MAX_JSON_NODES);
+  const maxStringLength = normalizeLimit(
+    options.maxStringLength,
+    MAX_JSON_STRING_LENGTH
+  );
   const redact = options.redact !== false;
 
   return visit(value, 0);
@@ -382,27 +412,61 @@ export function toSafeJsonObject(value: unknown): SafeJsonObject {
 
 /** Deterministically serialize safe JSON with recursively sorted object keys. */
 export function stableJsonStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value) ?? "null";
-  }
+  const seen = new Set<object>();
 
-  try {
-    if (Array.isArray(value)) {
-      return `[${value.map((entry) => stableJsonStringify(entry)).join(",")}]`;
+  return serialize(value);
+
+  function serialize(input: unknown): string {
+    if (input === null || typeof input !== "object") {
+      try {
+        return JSON.stringify(input) ?? "null";
+      } catch {
+        return JSON.stringify("[Unsupported]");
+      }
     }
 
-    const keys = Object.keys(value).sort(compareText);
-    const entries = keys.map((key) => {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      const entry =
-        descriptor && "value" in descriptor ? descriptor.value : null;
+    if (seen.has(input)) {
+      return JSON.stringify("[Circular]");
+    }
 
-      return `${JSON.stringify(key)}:${stableJsonStringify(entry)}`;
-    });
+    seen.add(input);
 
-    return `{${entries.join(",")}}`;
-  } catch {
-    return JSON.stringify("[Unsupported]");
+    try {
+      if (Array.isArray(input)) {
+        const entries: string[] = [];
+        const length = input.length;
+
+        for (let index = 0; index < length; index += 1) {
+          const descriptor = Object.getOwnPropertyDescriptor(
+            input,
+            String(index)
+          );
+
+          entries.push(
+            descriptor && "value" in descriptor
+              ? serialize(descriptor.value)
+              : "null"
+          );
+        }
+
+        return `[${entries.join(",")}]`;
+      }
+
+      const keys = Object.keys(input).sort(compareText);
+      const entries = keys.map((key) => {
+        const descriptor = Object.getOwnPropertyDescriptor(input, key);
+        const entry =
+          descriptor && "value" in descriptor ? descriptor.value : null;
+
+        return `${JSON.stringify(key)}:${serialize(entry)}`;
+      });
+
+      return `{${entries.join(",")}}`;
+    } catch {
+      return JSON.stringify("[Unsupported]");
+    } finally {
+      seen.delete(input);
+    }
   }
 }
 

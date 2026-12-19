@@ -51,12 +51,26 @@ export interface SchemaCompatibilityRow {
   readonly migration: string;
 }
 
+function freezeRegistry<Registry extends Record<string, SchemaVersionEntry>>(
+  registry: Registry
+): Registry {
+  for (const entry of Object.values(registry)) {
+    Object.freeze(entry.supported);
+    Object.freeze(entry.sources);
+    Object.freeze(entry);
+  }
+
+  Object.freeze(registry);
+
+  return registry;
+}
+
 /**
  * Inventory of every schemaVersion / version identity in analysis, restore,
  * engine and V&V. All numeric schema versions are currently 1; bumping one
  * requires an explicit rationale and baseline refresh (see docs/cli.md).
  */
-export const SCHEMA_VERSION_REGISTRY = Object.freeze({
+export const SCHEMA_VERSION_REGISTRY = freezeRegistry({
   "analysis.report": {
     field: "schemaVersion",
     current: 1,
@@ -742,6 +756,23 @@ export function checkSchemaVersion(
     };
   }
 
+  const expectedNumeric = typeof entry.current === "number";
+
+  if (expectedNumeric ? typeof value !== "number" : typeof value !== "string") {
+    return {
+      ok: false,
+      code: "CJ_SCHEMA_VERSION_INVALID",
+      kind,
+      field: entry.field,
+      expected: entry.current,
+      actual: value,
+      accepted: entry.supported,
+      message: expectedNumeric
+        ? `${kind}.${entry.field} must be a non-negative integer (expected ${String(entry.current)})`
+        : `${kind}.${entry.field} must be a non-empty string (expected ${String(entry.current)})`,
+    };
+  }
+
   if (entry.supported.some((supported) => supported === value)) {
     return {
       ok: true,
@@ -798,14 +829,56 @@ export function assertDocumentSchemaVersion(
   options: { field?: string; allowMissing?: boolean } = {}
 ): SchemaVersionValue {
   const entry = getSchemaEntry(kind);
-  const field = options.field ?? entry?.field ?? "schemaVersion";
-  const value =
-    document !== null &&
-    typeof document === "object" &&
-    !Array.isArray(document) &&
-    Object.hasOwn(document, field)
+
+  if (!entry) {
+    return assertSchemaVersion(kind, undefined, options);
+  }
+
+  const field = options.field ?? entry.field;
+
+  if (
+    document === null ||
+    typeof document !== "object" ||
+    Array.isArray(document)
+  ) {
+    throw new CjError(
+      "CJ_SCHEMA_VERSION_INVALID",
+      `${kind} document must be an object`,
+      {
+        details: {
+          actual:
+            document === null
+              ? "null"
+              : Array.isArray(document)
+                ? "array"
+                : typeof document,
+          expected: entry.current,
+          field,
+          kind,
+        },
+      }
+    );
+  }
+
+  let value: SchemaVersionValue | null | undefined = null;
+
+  try {
+    value = Object.hasOwn(document, field)
       ? Reflect.get(document, field)
       : undefined;
+  } catch {
+    throw new CjError(
+      "CJ_SCHEMA_VERSION_INVALID",
+      `${kind}.${field} could not be read safely`,
+      {
+        details: {
+          expected: entry.current,
+          field,
+          kind,
+        },
+      }
+    );
+  }
 
   return assertSchemaVersion(kind, value, options);
 }
