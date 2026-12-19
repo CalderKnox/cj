@@ -77,7 +77,11 @@ export function compareBehavior(
 
   const original = execute(originalCode, options);
   const transformed = execute(outputCode, options);
-  const comparable = !original.truncated && !transformed.truncated;
+  const comparable =
+    !original.truncated &&
+    !transformed.truncated &&
+    !original.timedOut &&
+    !transformed.timedOut;
 
   return {
     comparable,

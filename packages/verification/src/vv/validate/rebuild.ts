@@ -257,7 +257,8 @@ export const rebuildLane = {
       };
       const original = execute(code, executeOptions);
       const rebuilt = execute(result.code, executeOptions);
-      const comparable = !original.truncated && !rebuilt.truncated;
+      const timedOut = original.timedOut || rebuilt.timedOut;
+      const comparable = !original.truncated && !rebuilt.truncated && !timedOut;
 
       const matched =
         comparable && original.fingerprint === rebuilt.fingerprint;
@@ -268,7 +269,9 @@ export const rebuildLane = {
         status: matched ? "pass" : comparable ? "fail" : "skip",
         expected: original.fingerprint,
         actual: rebuilt.fingerprint,
-        ...(comparable ? {} : { reason: "truncated-result" }),
+        ...(comparable
+          ? {}
+          : { reason: timedOut ? "timeout-result" : "truncated-result" }),
       });
 
       if (!matched) {
@@ -280,7 +283,9 @@ export const rebuildLane = {
           file: id,
           message: comparable
             ? "重建前后的行为指纹不一致"
-            : "行为指纹被截断，无法证明等价",
+            : timedOut
+              ? "执行超时，无法证明等价"
+              : "行为指纹被截断，无法证明等价",
           evidence: {
             original: truncate(JSON.stringify(original), 1000),
             rebuilt: truncate(JSON.stringify(rebuilt), 1000),

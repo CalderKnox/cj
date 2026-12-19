@@ -2,14 +2,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import type { JsonObject } from "@cj/engine/hash.js";
+import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 import {
   PINNED_PROBE_IDS,
   PINNED_PROBE_SET_HASH,
   PROOF_OBLIGATIONS,
 } from "@cj/engine/verify/index.js";
-import { afterAll, describe, expect, it } from "vitest";
+import { isValidLintReport } from "@cj/restore/output-lint.js";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
+import { ontologyLane } from "./vv/checks/ontology.js";
+import { outputLintLane } from "./vv/checks/output-lint.js";
+import { DEFAULT_CONFIG, mergeConfig } from "./vv/config.js";
 import { hashJson } from "./vv/harness/stable.js";
 import {
   CORPUS_FLOOR_PATH,
@@ -27,7 +31,44 @@ import {
 import type { EngineProbeReport } from "./vv/validate/engine.js";
 import { rebuildContractPassed } from "./vv/validate/rebuild.js";
 
+interface CommandStubResult {
+  ok: boolean;
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  error: { code: string; message: string } | null;
+  durationMs: number;
+  signal: string | null;
+}
+
+const commandState = vi.hoisted(() => {
+  const result: CommandStubResult = {
+    ok: true,
+    status: 0,
+    stdout: '{"diagnostics":[]}',
+    stderr: "",
+    error: null,
+    durationMs: 1,
+    signal: null,
+  };
+
+  return { result };
+});
+
+vi.mock(import("./vv/harness/commands.js"), async (importOriginal) => {
+  const actual = await importOriginal();
+
+  return {
+    ...actual,
+    runNodeBin: () => commandState.result,
+  };
+});
+
 const tempDirs: string[] = [];
+
+afterEach(() => {
+  setCommandResult();
+});
 
 afterAll(() => {
   for (const dir of tempDirs.splice(0)) {
@@ -39,6 +80,23 @@ function makeTempDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cj-refine-vv-gates-"));
   tempDirs.push(dir);
   return dir;
+}
+
+function setCommandResult(overrides: Partial<CommandStubResult> = {}) {
+  commandState.result = {
+    ok: true,
+    status: 0,
+    stdout: JSON.stringify({ diagnostics: [] }),
+    stderr: "",
+    error: null,
+    durationMs: 1,
+    signal: null,
+    ...overrides,
+  };
+  commandState.result.ok =
+    commandState.result.status === 0 &&
+    !commandState.result.error &&
+    !commandState.result.signal;
 }
 
 function writeBaseline(cwd: string, files: { [name: string]: number }) {
@@ -568,5 +626,400 @@ describe("rebuild contract completeness", () => {
         false
       );
     }
+  });
+});
+
+interface OntologyBatchOverrides {
+  validate?: JsonObject | null;
+  lint?: JsonObject | null;
+  shacl?: JsonObject | null;
+}
+
+function ontologyBatchStdout(overrides: OntologyBatchOverrides = {}) {
+  const cell = (value: JsonObject | null | undefined, fallback: JsonObject) => {
+    if (value === null) {
+      return {};
+    }
+
+    return { result: value ?? fallback };
+  };
+  const lines = [
+    { result: { version: "test" } },
+    { result: { ok: true, triples_loaded: 1 } },
+    cell(overrides.validate, { ok: true, triples: 1 }),
+    cell(overrides.lint, { ok: true, issue_count: 0, issues: [] }),
+    cell(overrides.shacl, {
+      conforms: true,
+      focus_nodes: 1,
+      violation_count: 0,
+      violations: [],
+    }),
+    { result: { results: [{ file: JSON.stringify("present.js") }] } },
+    ...Array.from({ length: 14 }, () => ({ result: { result: true } })),
+  ];
+
+  return `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`;
+}
+
+async function runOntologyBatch(overrides: OntologyBatchOverrides = {}) {
+  const cwd = makeTempDir();
+  const constraintsDir = path.join(cwd, "ontology", "shapes");
+  fs.mkdirSync(constraintsDir, { recursive: true });
+  fs.writeFileSync(path.join(constraintsDir, "cj-shapes.ttl"), "");
+  fs.writeFileSync(
+    path.join(constraintsDir, "cj-invariants.sparql"),
+    "ASK {\n}\n".repeat(14)
+  );
+  fs.writeFileSync(path.join(cwd, "present.js"), "");
+  const binary = path.join(cwd, "ontology-stub");
+  const stdout = ontologyBatchStdout(overrides);
+  fs.writeFileSync(
+    binary,
+    `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(stdout)});\n`,
+    { mode: 0o755 }
+  );
+  const config = mergeConfig(DEFAULT_CONFIG, {
+    check: { ontology: { binary, timeoutMs: 5000 } },
+  });
+
+  return ontologyLane.run({ cwd, config });
+}
+
+describe("ontology lane batch result hardening", () => {
+  it("accepts a well-formed clean batch", async () => {
+    const result = await runOntologyBatch();
+
+    expect(result.status).toBe("pass");
+    expect(result.findings).toEqual([]);
+    expect(result.summary).toMatchObject({
+      conforms: true,
+      lintIssues: 0,
+      violations: 0,
+    });
+  });
+
+  it("accepts the open-ontologies lint shape without an ok field", async () => {
+    const result = await runOntologyBatch({
+      lint: { issue_count: 0, issues: [], suppressed_count: 0 },
+    });
+
+    expect(result.status).toBe("pass");
+    expect(result.findings).toEqual([]);
+    expect(result.summary).toMatchObject({ lintIssues: 0 });
+  });
+
+  it("fails closed on malformed or contradictory batch results", async () => {
+    const cases: {
+      label: string;
+      overrides: OntologyBatchOverrides;
+      code: string;
+    }[] = [
+      {
+        label: "missing shacl result",
+        overrides: { shacl: null },
+        code: "ontology-shacl-result-invalid",
+      },
+      {
+        label: "empty shacl result",
+        overrides: { shacl: {} },
+        code: "ontology-shacl-result-invalid",
+      },
+      {
+        label: "missing conforms",
+        overrides: { shacl: { focus_nodes: 1, violations: [] } },
+        code: "ontology-shacl-result-invalid",
+      },
+      {
+        label: "malformed violations",
+        overrides: { shacl: { conforms: true, violations: "bad" } },
+        code: "ontology-shacl-result-invalid",
+      },
+      {
+        label: "conforms false without violations",
+        overrides: { shacl: { conforms: false } },
+        code: "ontology-shacl-nonconforming",
+      },
+      {
+        label: "conforms false with empty violations",
+        overrides: { shacl: { conforms: false, violations: [] } },
+        code: "ontology-shacl-nonconforming",
+      },
+      {
+        label: "lint ok false with issues",
+        overrides: {
+          lint: { ok: false, issue_count: 1, issues: [{ message: "bad" }] },
+        },
+        code: "ontology-lint",
+      },
+      {
+        label: "lint ok false without issues",
+        overrides: { lint: { ok: false, issue_count: 0, issues: [] } },
+        code: "ontology-lint",
+      },
+      {
+        label: "lint missing issue_count",
+        overrides: { lint: { ok: true, issues: [] } },
+        code: "ontology-lint-result-invalid",
+      },
+      {
+        label: "lint missing issues",
+        overrides: { lint: { ok: true, issue_count: 0 } },
+        code: "ontology-lint-result-invalid",
+      },
+      {
+        label: "lint missing result",
+        overrides: { lint: null },
+        code: "ontology-lint-result-invalid",
+      },
+      {
+        label: "validate missing ok",
+        overrides: { validate: { triples: 1 } },
+        code: "ontology-invalid",
+      },
+    ];
+
+    for (const { label, overrides, code } of cases) {
+      const result = await runOntologyBatch(overrides);
+
+      expect(result.status, label).toBe("fail");
+      expect(result.findings, label).toContainEqual(
+        expect.objectContaining({ severity: "error", code })
+      );
+    }
+  });
+
+  it("still reports SHACL violations when conforms is true", async () => {
+    const result = await runOntologyBatch({
+      shacl: {
+        conforms: true,
+        focus_nodes: 1,
+        violation_count: 1,
+        violations: [{ message: "broken" }],
+      },
+    });
+
+    expect(result.status).toBe("fail");
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        severity: "error",
+        code: "ontology-shacl-violation",
+        message: "broken",
+      })
+    );
+  });
+});
+
+describe("output-lint report validation and exit accounting", () => {
+  const diagnostic = {
+    severity: "error",
+    code: "eslint(no-debugger)",
+    message: "bad",
+    labels: [{ span: { line: 1 } }],
+  };
+
+  function outputLintContext() {
+    const code = "var value = 1;\n";
+    const outputs = new Map([["clean", "let value = 1;\n"]]);
+
+    return {
+      cwd: process.cwd(),
+      config: mergeConfig(DEFAULT_CONFIG, {
+        check: { lint: { timeoutMs: 5000 } },
+      }),
+      cases: [{ id: "clean", code }],
+      transforms: {
+        async get(testCase: { id: string }) {
+          const output = outputs.get(testCase.id);
+
+          if (output === undefined) {
+            throw new Error("missing lint output");
+          }
+
+          return { ok: true as const, output };
+        },
+      },
+    };
+  }
+
+  it("rejects malformed diagnostic entries", () => {
+    expect(isValidLintReport({ diagnostics: [] })).toBe(true);
+    expect(
+      isValidLintReport({
+        diagnostics: [
+          {
+            severity: "error",
+            code: "eslint(no-debugger)",
+            message: "bad",
+            labels: [{ span: { line: 2 } }],
+          },
+        ],
+      })
+    ).toBe(true);
+    expect(
+      isValidLintReport({
+        diagnostics: [{ severity: "warning", message: "Unexpected token" }],
+      })
+    ).toBe(true);
+    expect(isValidLintReport({ diagnostics: [{ code: "rule" }] })).toBe(true);
+
+    const malformed: JsonSerializable[] = [
+      null,
+      [],
+      "bad",
+      {},
+      { diagnostics: "bad" },
+      { diagnostics: [null] },
+      { diagnostics: ["bad"] },
+      { diagnostics: [{}] },
+      {
+        diagnostics: [{ severity: "fatal", code: "rule", message: "bad" }],
+      },
+      {
+        diagnostics: [{ severity: "error", code: 1, message: "bad" }],
+      },
+      {
+        diagnostics: [{ severity: "error", code: "rule", message: 2 }],
+      },
+      {
+        diagnostics: [{ severity: "error", labels: [{ span: { line: 1 } }] }],
+      },
+      {
+        diagnostics: [{ severity: "error", code: "rule", labels: "bad" }],
+      },
+      {
+        diagnostics: [{ severity: "error", code: "rule", labels: [null] }],
+      },
+      {
+        diagnostics: [
+          {
+            severity: "error",
+            code: "rule",
+            labels: [{ span: { line: 1.5 } }],
+          },
+        ],
+      },
+      {
+        diagnostics: [
+          {
+            severity: "error",
+            code: "rule",
+            labels: [{ span: { line: -1 } }],
+          },
+        ],
+      },
+    ];
+
+    for (const report of malformed) {
+      expect(isValidLintReport(report), JSON.stringify(report)).toBe(false);
+    }
+  });
+
+  it("passes status 0 without diagnostics and status 1 with diagnostics", async () => {
+    setCommandResult({
+      status: 0,
+      stdout: JSON.stringify({ diagnostics: [] }),
+    });
+    const clean = await outputLintLane.run(outputLintContext());
+
+    expect(clean.status).toBe("pass");
+    expect(clean.findings).toEqual([]);
+
+    setCommandResult({
+      status: 1,
+      stdout: JSON.stringify({ diagnostics: [diagnostic] }),
+    });
+    const inherited = await outputLintLane.run(outputLintContext());
+
+    expect(inherited.status).toBe("pass");
+    expect(inherited.summary).toMatchObject({
+      diagnostics: 1,
+      inherited: 1,
+      errors: 0,
+      warnings: 0,
+    });
+    expect(inherited.findings).toContainEqual(
+      expect.objectContaining({
+        severity: "info",
+        code: "output-lint-inherited",
+      })
+    );
+  });
+
+  it("fails when exit status, error, or signal contradicts the report", async () => {
+    const cases: { label: string; overrides: Partial<CommandStubResult> }[] = [
+      {
+        label: "status 0 with diagnostics",
+        overrides: {
+          status: 0,
+          stdout: JSON.stringify({ diagnostics: [diagnostic] }),
+        },
+      },
+      {
+        label: "status 1 without diagnostics",
+        overrides: {
+          status: 1,
+          stdout: JSON.stringify({ diagnostics: [] }),
+        },
+      },
+      {
+        label: "status 2 without diagnostics",
+        overrides: {
+          status: 2,
+          stdout: JSON.stringify({ diagnostics: [] }),
+        },
+      },
+      {
+        label: "status null",
+        overrides: {
+          status: null,
+          stdout: JSON.stringify({ diagnostics: [] }),
+        },
+      },
+      {
+        label: "spawn error",
+        overrides: {
+          status: 0,
+          stdout: JSON.stringify({ diagnostics: [] }),
+          error: { code: "ETIMEDOUT", message: "timed out" },
+        },
+      },
+      {
+        label: "signal",
+        overrides: {
+          status: 0,
+          stdout: JSON.stringify({ diagnostics: [] }),
+          signal: "SIGKILL",
+        },
+      },
+    ];
+
+    for (const { label, overrides } of cases) {
+      setCommandResult(overrides);
+      const result = await outputLintLane.run(outputLintContext());
+
+      expect(result.status, label).toBe("fail");
+      expect(result.findings, label).toContainEqual(
+        expect.objectContaining({
+          severity: "error",
+          code: "output-lint-tool-error",
+        })
+      );
+    }
+  });
+
+  it("fails closed when diagnostics are malformed in a status 0 report", async () => {
+    setCommandResult({
+      status: 0,
+      stdout: JSON.stringify({ diagnostics: [{}] }),
+    });
+    const result = await outputLintLane.run(outputLintContext());
+
+    expect(result.status).toBe("fail");
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        severity: "error",
+        code: "output-lint-report-missing",
+      })
+    );
   });
 });

@@ -1105,7 +1105,7 @@ describe("lane taxonomy", () => {
         { version: "test" },
         { ok: true },
         { ok: true },
-        { issues: [] },
+        { ok: true, issue_count: 0, issues: [] },
         { conforms: true },
         { results: [{ file: JSON.stringify(sourceFile) }] },
         ...Array.from({ length: 14 }, () => ({ result: true })),

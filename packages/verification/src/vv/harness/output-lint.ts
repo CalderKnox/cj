@@ -236,13 +236,52 @@ export function runOutputLint(
   });
 
   const report = parseReport(result.stdout);
+  const signal: unknown = Reflect.get(result, "signal");
 
   return {
     ...result,
     directory,
     report,
     diagnostics: isValidLintReport(report) ? report.diagnostics : [],
+    signal: typeof signal === "string" && signal.length > 0 ? signal : null,
   };
+}
+
+/**
+ * 判断一次 oxlint 执行是否与它的 JSON 报告一致。
+ *
+ * 与 clean 门禁的 `isUsableLintRun` 保持同一纪律：崩溃（error / signal）、
+ * 非 0/1 退出码、status 0 带诊断或 status 1 无诊断都无法证明“零新增诊断”，
+ * 必须 fail-closed。
+ */
+export function isUsableLintRun(run: {
+  report: JsonSerializable;
+  diagnostics: readonly OutputLintDiagnostic[];
+  status: number | null;
+  error: { code: string; message: string } | null;
+  signal?: string | null;
+}) {
+  if (!isValidLintReport(run.report) || run.error) {
+    return false;
+  }
+
+  if (run.signal !== null && run.signal !== undefined && run.signal !== "") {
+    return false;
+  }
+
+  if (typeof run.status !== "number" || !Number.isInteger(run.status)) {
+    return false;
+  }
+
+  if (run.status === 0) {
+    return run.diagnostics.length === 0;
+  }
+
+  if (run.status === 1) {
+    return run.diagnostics.length > 0;
+  }
+
+  return false;
 }
 
 /** 把 oxlint 诊断转成 lane findings；只有新引入的才可能是 error / warn。 */

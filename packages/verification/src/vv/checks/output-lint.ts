@@ -8,6 +8,7 @@ import {
   buildCaseMap,
   classifyDiagnostics,
   createLintWorkspace,
+  isUsableLintRun,
   isValidLintReport,
   normalizeResidueLimit,
   resolveLintVersion,
@@ -141,7 +142,9 @@ export const outputLintLane = {
           findings: [
             {
               severity: "error",
-              code: "output-lint-report-missing",
+              code: outputRun.error
+                ? "output-lint-tool-error"
+                : "output-lint-report-missing",
               message: truncate(
                 `${outputRun.stdout}\n${outputRun.stderr}`.trim() ||
                   "oxlint produced no usable JSON report for transform outputs",
@@ -152,7 +155,42 @@ export const outputLintLane = {
         };
       }
 
-      if (!isValidLintReport(inputRun.report)) {
+      if (!isUsableLintRun(outputRun)) {
+        return {
+          status: "fail",
+          summary: {
+            ...evidence,
+            cases: ctx.cases?.length ?? 0,
+            linted: entries.length,
+            skipped: skipped.length,
+            exitCode: outputRun.status,
+            inputReportMissing:
+              !isValidLintReport(inputRun.report) || !isUsableLintRun(inputRun),
+            error: outputRun.error,
+            durationMs: roundMs(performance.now() - started),
+          },
+          findings: [
+            {
+              severity: "error",
+              code: "output-lint-tool-error",
+              message: truncate(
+                unusableRunMessage(outputRun, "transform outputs"),
+                4000
+              ),
+            },
+          ],
+        };
+      }
+
+      const inputReportUsable =
+        isValidLintReport(inputRun.report) && isUsableLintRun(inputRun);
+
+      if (!inputReportUsable) {
+        const inputMessage = isValidLintReport(inputRun.report)
+          ? unusableRunMessage(inputRun, "input sources")
+          : `${inputRun.stdout}\n${inputRun.stderr}`.trim() ||
+            "oxlint produced no usable JSON report for input sources";
+
         return {
           status: "fail",
           summary: {
@@ -169,11 +207,7 @@ export const outputLintLane = {
             {
               severity: "error",
               code: "output-lint-input-report-missing",
-              message: truncate(
-                `${inputRun.stdout}\n${inputRun.stderr}`.trim() ||
-                  "oxlint produced no usable JSON report for input sources",
-                4000
-              ),
+              message: truncate(inputMessage, 4000),
             },
           ],
         };
@@ -244,3 +278,26 @@ export const outputLintLane = {
     }
   },
 } satisfies CheckLane;
+
+function unusableRunMessage(
+  run: ReturnType<typeof runOutputLint>,
+  target: string
+) {
+  const output = `${run.stdout}\n${run.stderr}`.trim();
+  const details = [
+    `status ${String(run.status)}`,
+    `diagnostics ${run.diagnostics.length}`,
+  ];
+
+  if (run.error) {
+    details.push(`error ${run.error.code}: ${run.error.message}`);
+  }
+
+  if (run.signal) {
+    details.push(`signal ${run.signal}`);
+  }
+
+  return `${target} oxlint run is unusable (${details.join(", ")})${
+    output ? `\n${output}` : ""
+  }`;
+}

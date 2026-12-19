@@ -280,6 +280,18 @@ function readMetricPair(
   return { covered, total };
 }
 
+const FORBIDDEN_COVERAGE_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+function rejectForbiddenCoverageKey(name: string) {
+  if (FORBIDDEN_COVERAGE_KEYS.has(name)) {
+    throw new Error(`coverage entry uses forbidden key: ${name}`);
+  }
+}
+
 function readSummaryFiles(raw: JsonObject) {
   const files: Record<string, CoverageCounts> = {};
 
@@ -287,6 +299,11 @@ function readSummaryFiles(raw: JsonObject) {
     if (name === "total") {
       continue;
     }
+
+    const normalizedName = normalizeCoveragePath(name);
+
+    rejectForbiddenCoverageKey(name);
+    rejectForbiddenCoverageKey(normalizedName);
 
     if (!isRecord(value)) {
       throw new Error(`coverage entry ${name} must be an object`);
@@ -300,8 +317,6 @@ function readSummaryFiles(raw: JsonObject) {
     if (!lines || !branches || !functions || !statements) {
       throw new Error(`coverage entry ${name} has invalid metric counts`);
     }
-
-    const normalizedName = normalizeCoveragePath(name);
 
     if (Object.hasOwn(files, normalizedName)) {
       throw new Error(`duplicate coverage entry: ${normalizedName}`);
@@ -469,11 +484,14 @@ function readFinalFiles(raw: JsonObject) {
   const files: Record<string, CoverageCounts> = {};
 
   for (const [name, value] of Object.entries(raw)) {
+    const normalizedName = normalizeCoveragePath(name);
+
+    rejectForbiddenCoverageKey(name);
+    rejectForbiddenCoverageKey(normalizedName);
+
     if (!isRecord(value)) {
       throw new Error(`coverage entry ${name} must be an object`);
     }
-
-    const normalizedName = normalizeCoveragePath(name);
 
     if (Object.hasOwn(files, normalizedName)) {
       throw new Error(`duplicate coverage entry: ${normalizedName}`);

@@ -201,10 +201,77 @@ export function isValidLintReport(
 
   return (
     Array.isArray(diagnostics) &&
-    diagnostics.every(
-      (entry) =>
-        entry !== null && typeof entry === "object" && !Array.isArray(entry)
-    )
+    diagnostics.every((entry) => isValidLintDiagnostic(entry))
+  );
+}
+
+const LINT_SEVERITIES = new Set(["error", "warning"]);
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON report entries are validated before use
+function isValidLintDiagnostic(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const severity: unknown = Reflect.get(value, "severity");
+
+  if (
+    severity !== undefined &&
+    (typeof severity !== "string" || !LINT_SEVERITIES.has(severity))
+  ) {
+    return false;
+  }
+
+  for (const field of ["code", "message", "filename", "help"]) {
+    const fieldValue: unknown = Reflect.get(value, field);
+
+    if (fieldValue !== undefined && typeof fieldValue !== "string") {
+      return false;
+    }
+  }
+
+  const code: unknown = Reflect.get(value, "code");
+  const message: unknown = Reflect.get(value, "message");
+  const hasIdentity =
+    (typeof code === "string" && code.trim().length > 0) ||
+    (typeof message === "string" && message.trim().length > 0);
+
+  if (!hasIdentity) {
+    return false;
+  }
+
+  const labels: unknown = Reflect.get(value, "labels");
+
+  return (
+    labels === undefined ||
+    (Array.isArray(labels) && labels.every((label) => isValidLintLabel(label)))
+  );
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON report labels are validated before use
+function isValidLintLabel(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const span: unknown = Reflect.get(value, "span");
+
+  if (span === undefined) {
+    return true;
+  }
+
+  if (typeof span !== "object" || span === null || Array.isArray(span)) {
+    return false;
+  }
+
+  const line: unknown = Reflect.get(span, "line");
+
+  return (
+    line === undefined ||
+    (typeof line === "number" &&
+      Number.isFinite(line) &&
+      Number.isInteger(line) &&
+      line >= 0)
   );
 }
 

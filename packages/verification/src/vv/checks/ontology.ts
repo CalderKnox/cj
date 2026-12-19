@@ -159,22 +159,9 @@ export const ontologyLane = {
       const [status, load, validate, lint, shacl, sourceFiles, ...queries] =
         parsed;
       findings.push(...checkSourceFiles(ctx.cwd, sourceFiles?.result?.results));
-      const summary = {
-        version: status?.result?.version ?? null,
-        files: ttlFiles.length,
-        triples: load?.result?.triples_loaded ?? 0,
-        statements: validate?.result?.triples ?? null,
-        lintIssues: lint?.result?.issue_count ?? null,
-        conforms: shacl?.result?.conforms ?? false,
-        focusNodes: shacl?.result?.focus_nodes ?? null,
-        violations: shacl?.result?.violation_count ?? null,
-        invariants: invariants.length,
-        invariantsPassed: queries.filter(
-          (entry) => entry.result?.result === true
-        ).length,
-      };
+      const loadResult = resultObject(load);
 
-      if (!load?.result?.ok) {
+      if (!loadResult || loadResult.ok !== true) {
         findings.push({
           severity: "error",
           code: "ontology-load-failed",
@@ -182,45 +169,28 @@ export const ontologyLane = {
         });
       }
 
-      if (validate && !validate.result?.ok) {
-        findings.push({
-          severity: "error",
-          code: "ontology-invalid",
-          message: "RDF/OWL syntax validation failed",
-        });
-      }
+      const validateCheck = checkValidateResult(validate, findings);
+      const lintIssues = checkLintResult(lint, findings);
+      const shaclCheck = checkShaclResult(shacl, findings);
+      const statusResult = resultObject(status);
 
-      for (const issue of (lint?.result?.issues ?? []).slice(0, 20)) {
-        findings.push({
-          severity: "error",
-          code: "ontology-lint",
-          message: issue.message ?? "ontology lint issue",
-          detail: issue,
-        });
-      }
-
-      for (const violation of (shacl?.result?.violations ?? []).slice(0, 20)) {
-        findings.push({
-          severity: "error",
-          code: "ontology-shacl-violation",
-          message: violation.message ?? "SHACL violation",
-          detail: violation,
-        });
-      }
-
-      // `conforms: false` 即使没有逐条 violation 明细也必须失败；否则
-      // SHACL 结论与门禁结论会互相矛盾。
-      if (
-        shacl?.result &&
-        shacl.result.conforms === false &&
-        (shacl.result.violations ?? []).length === 0
-      ) {
-        findings.push({
-          severity: "error",
-          code: "ontology-shacl-nonconforming",
-          message: "SHACL reported conforms=false without violation details",
-        });
-      }
+      const summary = {
+        version:
+          typeof statusResult?.version === "string"
+            ? statusResult.version
+            : null,
+        files: ttlFiles.length,
+        triples: numberOrNull(loadResult?.triples_loaded) ?? 0,
+        statements: validateCheck.triples,
+        lintIssues,
+        conforms: shaclCheck.conforms,
+        focusNodes: shaclCheck.focusNodes,
+        violations: shaclCheck.violations,
+        invariants: invariants.length,
+        invariantsPassed: queries.filter(
+          (entry) => entry.result?.result === true
+        ).length,
+      };
 
       invariants.forEach((entry, index) => {
         if (queries[index]?.result?.result !== true) {
@@ -255,6 +225,206 @@ export const ontologyLane = {
     }
   },
 } satisfies CheckLane;
+
+const MAX_ONTOLOGY_DETAILS = 20;
+
+interface BatchMessage {
+  message?: string;
+}
+
+function isBatchResultValue(value: unknown): value is BatchResultValue {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function resultObject(entry: BatchEntry | undefined) {
+  if (!entry) {
+    return null;
+  }
+
+  const value: unknown = Reflect.get(entry, "result");
+
+  return isBatchResultValue(value) ? value : null;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON batch cells are unvalidated input by definition
+function numberOrNull(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function isValidCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isMessageRecord(value: unknown): value is BatchMessage {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    (Reflect.get(value, "message") === undefined ||
+      typeof Reflect.get(value, "message") === "string")
+  );
+}
+
+function isMessageRecordArray(value: unknown): value is BatchMessage[] {
+  return Array.isArray(value) && value.every(isMessageRecord);
+}
+
+function messageOf(value: BatchMessage, fallback: string) {
+  return typeof value.message === "string" ? value.message : fallback;
+}
+
+function validationFinding(message: string) {
+  const finding: Finding = {
+    severity: "error",
+    code: "ontology-invalid",
+    message,
+  };
+
+  return finding;
+}
+
+function checkValidateResult(
+  entry: BatchEntry | undefined,
+  findings: Finding[]
+) {
+  const result = resultObject(entry);
+
+  if (!result) {
+    findings.push(
+      validationFinding("RDF/OWL syntax validation result missing or malformed")
+    );
+    return { triples: null };
+  }
+
+  if (result.ok !== true) {
+    findings.push(validationFinding("RDF/OWL syntax validation failed"));
+  }
+
+  return { triples: numberOrNull(result.triples) };
+}
+
+function checkLintResult(entry: BatchEntry | undefined, findings: Finding[]) {
+  const result = resultObject(entry);
+
+  if (!result) {
+    findings.push({
+      severity: "error",
+      code: "ontology-lint-result-invalid",
+      message: "ontology lint result missing or malformed",
+    });
+    return null;
+  }
+
+  const issuesValue = result.issues;
+  const issues = isMessageRecordArray(issuesValue) ? issuesValue : null;
+  const ok = result.ok;
+  const issueCount = result.issue_count;
+  const okWellFormed = ok === undefined || typeof ok === "boolean";
+  const fieldsWellFormed = okWellFormed && isValidCount(issueCount);
+
+  if (!fieldsWellFormed || !issues) {
+    findings.push({
+      severity: "error",
+      code: "ontology-lint-result-invalid",
+      message: "ontology lint result is missing or malformed",
+      detail: {
+        ok,
+        issue_count: issueCount,
+        issues: Array.isArray(issuesValue) ? issuesValue.length : issuesValue,
+      },
+    });
+  }
+
+  if (ok === false) {
+    findings.push({
+      severity: "error",
+      code: "ontology-lint",
+      message: "ontology lint reported failure",
+      detail: { ok, issue_count: issueCount },
+    });
+  }
+
+  if (issues) {
+    for (const issue of issues.slice(0, MAX_ONTOLOGY_DETAILS)) {
+      findings.push({
+        severity: "error",
+        code: "ontology-lint",
+        message: messageOf(issue, "ontology lint issue"),
+        detail: issue,
+      });
+    }
+
+    if (issues.length === 0 && isValidCount(issueCount) && issueCount !== 0) {
+      findings.push({
+        severity: "error",
+        code: "ontology-lint",
+        message: `ontology lint reported ${issueCount} issue(s) without details`,
+        detail: { ok, issue_count: issueCount },
+      });
+    }
+  }
+
+  return isValidCount(issueCount) ? issueCount : null;
+}
+
+function checkShaclResult(entry: BatchEntry | undefined, findings: Finding[]) {
+  const result = resultObject(entry);
+
+  if (!result) {
+    findings.push({
+      severity: "error",
+      code: "ontology-shacl-result-invalid",
+      message: "SHACL result missing or malformed",
+    });
+    return { conforms: false, focusNodes: null, violations: null };
+  }
+
+  const conforms = result.conforms;
+  const violationsValue = result.violations;
+  const violations = isMessageRecordArray(violationsValue)
+    ? violationsValue
+    : null;
+  const violationsWellFormed =
+    violationsValue === undefined || violations !== null;
+
+  if (violationsWellFormed && violations) {
+    for (const violation of violations.slice(0, MAX_ONTOLOGY_DETAILS)) {
+      findings.push({
+        severity: "error",
+        code: "ontology-shacl-violation",
+        message: messageOf(violation, "SHACL violation"),
+        detail: violation,
+      });
+    }
+  }
+
+  if (typeof conforms !== "boolean") {
+    findings.push({
+      severity: "error",
+      code: "ontology-shacl-result-invalid",
+      message: "SHACL result missing boolean conforms verdict",
+    });
+  } else if (!violationsWellFormed) {
+    findings.push({
+      severity: "error",
+      code: "ontology-shacl-result-invalid",
+      message: "SHACL violations list is malformed",
+      detail: violationsValue,
+    });
+  } else if (conforms === false && (violations?.length ?? 0) === 0) {
+    findings.push({
+      severity: "error",
+      code: "ontology-shacl-nonconforming",
+      message: "SHACL reported conforms=false without violation details",
+    });
+  }
+
+  return {
+    conforms: conforms === true,
+    focusNodes: numberOrNull(result.focus_nodes),
+    violations: numberOrNull(result.violation_count),
+  };
+}
 
 function isSourceFileRow(value: unknown): value is SourceFileRow {
   return (

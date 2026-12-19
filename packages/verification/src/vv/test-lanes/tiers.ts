@@ -893,6 +893,54 @@ function evaluateTierGateReport(
     return false;
   }
 
+  const laneIds = new Set<string>();
+
+  for (const entry of raw.lanes) {
+    if (!isRecordValue(entry) || typeof entry.laneId !== "string") {
+      pushReportInvalid(
+        findings,
+        "tier",
+        "P1-D tier report lane telemetry is malformed"
+      );
+      return false;
+    }
+
+    if (laneIds.has(entry.laneId)) {
+      pushReportInvalid(
+        findings,
+        "tier",
+        `P1-D tier report contains a duplicate lane id: ${entry.laneId}`
+      );
+      return false;
+    }
+
+    laneIds.add(entry.laneId);
+  }
+
+  const expectedLaneIds = definition.lanes;
+  const missingLaneIds = expectedLaneIds.filter(
+    (laneId) => !laneIds.has(laneId)
+  );
+  const unknownLaneIds = [...laneIds].filter(
+    (laneId) => !expectedLaneIds.includes(laneId)
+  );
+
+  if (
+    raw.lanes.length !== expectedLaneIds.length ||
+    laneIds.size !== expectedLaneIds.length ||
+    missingLaneIds.length > 0 ||
+    unknownLaneIds.length > 0 ||
+    total !== raw.lanes.length ||
+    summary.total !== expectedLaneIds.length
+  ) {
+    pushReportInvalid(
+      findings,
+      "tier",
+      `P1-D tier report lanes do not match tier ${definition.tier}: expected ${expectedLaneIds.length} lane(s), got ${raw.lanes.length}`
+    );
+    return false;
+  }
+
   if (definition.coverageRequired && summary.coverage !== true) {
     pushReportInvalid(
       findings,

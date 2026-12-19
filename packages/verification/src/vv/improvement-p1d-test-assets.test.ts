@@ -56,6 +56,7 @@ import {
   shrinkProgram,
 } from "./test-lanes/failure-evidence.js";
 import { fuzzLane } from "./test-lanes/fuzz.js";
+import { compareBehavior } from "./test-lanes/helpers.js";
 import type { TestLaneContext } from "./test-lanes/helpers.js";
 import { propertyLane } from "./test-lanes/property.js";
 import {
@@ -620,6 +621,52 @@ describe("coverage evidence gate", () => {
         }),
       ])
     );
+  });
+
+  it("rejects prototype-named coverage entries without polluting prototypes", () => {
+    for (const forbidden of ["__proto__", "constructor", "prototype"]) {
+      const summary: JsonObject = JSON.parse(
+        `{"total":${JSON.stringify(coverageEntry())},${JSON.stringify(forbidden)}:{"polluted":true}}`
+      );
+
+      expect(Object.hasOwn(summary, forbidden)).toBe(true);
+      expect(() => parseCoverageReport(summary, "v8"), forbidden).toThrow(
+        new RegExp(`forbidden key: ${forbidden}`, "u")
+      );
+      expect(
+        evaluateCoverageEvidence({
+          provider: "v8",
+          report: summary,
+          sourceInventory: defaultSourceInventory(),
+        }),
+        forbidden
+      ).toEqual([
+        expect.objectContaining({
+          code: "coverage-evidence-invalid",
+          message: expect.stringContaining(forbidden),
+        }),
+      ]);
+    }
+
+    const finalReport: JsonObject = JSON.parse(
+      `{"__proto__":{"statementMap":{},"s":{},"f":{},"b":{}}}`
+    );
+
+    expect(Object.hasOwn(finalReport, "__proto__")).toBe(true);
+    expect(() => parseCoverageReport(finalReport, "istanbul")).toThrow(
+      /forbidden key: __proto__/u
+    );
+
+    const normalizedSummary: JsonObject = JSON.parse(
+      `{"total":${JSON.stringify(coverageEntry())},"./__proto__":{"polluted":true}}`
+    );
+
+    expect(() => parseCoverageReport(normalizedSummary, "v8")).toThrow(
+      /forbidden key: __proto__/u
+    );
+    expect(
+      Object.getOwnPropertyDescriptor(Object.prototype, "polluted")
+    ).toBeUndefined();
   });
 });
 
@@ -2060,6 +2107,92 @@ describe("unified P1-D report gate entry point", () => {
     );
   });
 
+  it("accepts complete tier lanes and rejects forged or inconsistent lane lists", () => {
+    const tier = validTierReport();
+    const definition = getTierDefinition("full-vv");
+
+    expect(definition?.lanes).toBeDefined();
+    expect(tier.lanes.map((lane) => lane.laneId)).toEqual([
+      ...(definition?.lanes ?? []),
+    ]);
+
+    const accepted = evaluateP1dReports({
+      schemaVersion: P1D_REPORT_SCHEMA_VERSION,
+      tier,
+      coverage: validCoverageReport(),
+      periodic: validPeriodicReport(),
+    });
+
+    expect(accepted.ok).toBe(true);
+    expect(accepted.gates.tier).toBe(true);
+
+    const firstLane = tier.lanes[0];
+    const secondLane = tier.lanes[1];
+    const lastLane = tier.lanes.at(-1);
+
+    if (!firstLane || !secondLane || !lastLane) {
+      throw new Error("valid tier report has too few lanes");
+    }
+
+    const forgedCases: [string, TierReport][] = [
+      ["forged single-lane full-vv bundle", { ...tier, lanes: [firstLane] }],
+      [
+        "single lane with matching summary total",
+        {
+          ...tier,
+          lanes: [firstLane],
+          summary: { ...tier.summary, total: 1, passed: 1 },
+        },
+      ],
+      [
+        "missing lane",
+        {
+          ...tier,
+          lanes: tier.lanes.slice(0, -1),
+          summary: {
+            ...tier.summary,
+            total: tier.summary.total - 1,
+            passed: tier.summary.passed - 1,
+          },
+        },
+      ],
+      [
+        "unknown lane",
+        {
+          ...tier,
+          lanes: [
+            ...tier.lanes.slice(0, -1),
+            { ...lastLane, laneId: "test/unknown" },
+          ],
+        },
+      ],
+      [
+        "duplicate lane",
+        {
+          ...tier,
+          lanes: [firstLane, { ...secondLane, laneId: firstLane.laneId }],
+        },
+      ],
+    ];
+
+    for (const [label, forged] of forgedCases) {
+      const evaluation = evaluateP1dReports({
+        schemaVersion: P1D_REPORT_SCHEMA_VERSION,
+        tier: forged,
+        coverage: validCoverageReport(),
+        periodic: validPeriodicReport(),
+      });
+
+      expect(evaluation.ok, label).toBe(false);
+      expect(evaluation.gates.tier, label).toBe(false);
+      expect(evaluation.findings, label).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: "p1d-tier-report-invalid" }),
+        ])
+      );
+    }
+  });
+
   it("rejects NaN, infinite, fractional, negative and missing tier telemetry", () => {
     const baseTier = validTierReport();
     const evaluateTier = (
@@ -2182,5 +2315,45 @@ describe("unified P1-D report gate entry point", () => {
 
     expect(missingLaneField.ok).toBe(false);
     expect(missingLaneField.gates.tier).toBe(false);
+  });
+});
+
+describe("behavior differential comparability", () => {
+  it("treats timed-out executions as non-comparable instead of matched", () => {
+    const ctx = laneContext({
+      ...DEFAULT_CONFIG,
+      execute: { ...DEFAULT_CONFIG.execute, timeoutMs: 20 },
+    });
+    const bothTimedOut = compareBehavior(
+      ctx,
+      "while (true) {}",
+      "while (true) {}"
+    );
+
+    expect(bothTimedOut.original.timedOut).toBe(true);
+    expect(bothTimedOut.transformed.timedOut).toBe(true);
+    expect(bothTimedOut.comparable).toBe(false);
+    expect(bothTimedOut.matched).toBe(false);
+
+    const mixedTimeout = compareBehavior(ctx, "while (true) {}", "1;");
+
+    expect(mixedTimeout.comparable).toBe(false);
+    expect(mixedTimeout.matched).toBe(false);
+
+    const terminating = compareBehavior(
+      ctx,
+      "console.log('same'); 1;",
+      "console.log('same'); 1;"
+    );
+
+    expect(terminating.original.timedOut).toBe(false);
+    expect(terminating.transformed.timedOut).toBe(false);
+    expect(terminating.comparable).toBe(true);
+    expect(terminating.matched).toBe(true);
+
+    const mismatched = compareBehavior(ctx, "1;", "2;");
+
+    expect(mismatched.comparable).toBe(true);
+    expect(mismatched.matched).toBe(false);
   });
 });
