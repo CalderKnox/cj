@@ -40,5 +40,58 @@ export default {
       "**/.orca/**",
       "**/coverage/**",
     ],
+    // V8 coverage is opt-in via `--coverage` and requires the
+    // `@vitest/coverage-v8` devDependency (not installed yet). The same
+    // per-package/branch policy is enforced fail-closed from evidence by
+    // `packages/verification/src/vv/test-lanes/coverage.ts`; keep both lists in
+    // sync. Thresholds are per critical package so a high-coverage package
+    // cannot mask semantic gaps elsewhere.
+    coverage: {
+      provider: "v8",
+      enabled: false,
+      reportsDirectory: "coverage",
+      reporter: ["text", "json-summary", "json"],
+      reportOnFailure: true,
+      include: [
+        "packages/core/src/**/*.ts",
+        "packages/engine/src/**/*.ts",
+        "packages/analysis/src/**/*.ts",
+        "packages/restore/src/**/*.ts",
+        "packages/cj/src/**/*.ts",
+      ],
+      exclude: ["**/*.test.ts", "**/*.d.ts", "packages/verification/**"],
+      thresholds: {
+        "packages/core/src/**/*.ts": {
+          lines: 85,
+          branches: 75,
+          functions: 85,
+          statements: 85,
+        },
+        "packages/engine/src/**/*.ts": {
+          lines: 85,
+          branches: 75,
+          functions: 85,
+          statements: 85,
+        },
+        "packages/analysis/src/**/*.ts": {
+          lines: 80,
+          branches: 70,
+          functions: 80,
+          statements: 80,
+        },
+        "packages/restore/src/**/*.ts": {
+          lines: 80,
+          branches: 70,
+          functions: 80,
+          statements: 80,
+        },
+        "packages/cj/src/**/*.ts": {
+          lines: 75,
+          branches: 65,
+          functions: 80,
+          statements: 75,
+        },
+      },
+    },
   },
 };
