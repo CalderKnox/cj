@@ -12,6 +12,7 @@ import {
 } from "@cj/engine/runtime/normalize.js";
 import { describeThrown, sanitizeMessage } from "@cj/engine/runtime/result.js";
 import { decodeValue, describeValue } from "@cj/engine/runtime/serialize.js";
+import type { DecodedValue } from "@cj/engine/runtime/serialize.js";
 import { browserScriptUrl } from "@cj/engine/shim/environment.js";
 import { describe, expect, it } from "vitest";
 
@@ -1227,5 +1228,455 @@ describe("quickjs decoder sandbox fail-closed boundaries", () => {
       mismatched: 1,
       agreed: 0,
     });
+  });
+});
+
+function evaluateInRuntime(
+  runtime: "quickjs" | "vm",
+  source: string,
+  limits: { maxStringLength?: number; timeoutMs?: number } = {}
+) {
+  return withSandbox(
+    { runtime, limits: { timeoutMs: 2000, ...limits } },
+    (sandbox) => sandbox.evaluate(source)
+  );
+}
+
+function observation(result: {
+  ok: boolean;
+  truncated: boolean;
+  value: DecodedValue;
+}) {
+  return {
+    ok: result.ok,
+    truncated: result.truncated,
+    value: describeValue(result.value),
+  };
+}
+
+describe("cross-runtime serialized protocol string bounds", () => {
+  it("bounds long protocol strings consistently across runtimes", async () => {
+    const limits = { maxStringLength: 16, timeoutMs: 5000 };
+    const cases = [
+      {
+        label: "long error name, message and stack",
+        source: `(function () {
+          var error = new Error("m".repeat(64));
+          error.name = "N".repeat(64);
+          return error;
+        })()`,
+        check: (value: DecodedValue) => {
+          const record = recordOf(value);
+          expect(record.name).toBe("N".repeat(16));
+          expect(record.message).toBe("m".repeat(16));
+        },
+      },
+      {
+        label: "oversized bigint",
+        source: "1n << 400000n",
+        check: (value: DecodedValue) => {
+          expect(value).toEqual({ $type: "bigint", value: "<bigint>" });
+        },
+      },
+      {
+        label: "long regexp source",
+        source: 'new RegExp("a".repeat(64), "gi")',
+        check: (value: DecodedValue) => {
+          expect(value).toBeInstanceOf(RegExp);
+          if (!(value instanceof RegExp)) {
+            throw new TypeError("expected RegExp");
+          }
+          expect(value.source).toBe("a".repeat(16));
+          expect(value.flags).toBe("gi");
+        },
+      },
+      {
+        label: "long function name",
+        source: `(function () {
+          var fn = function () {};
+          Object.defineProperty(fn, "name", {
+            value: "F".repeat(64),
+            configurable: true
+          });
+          return fn;
+        })()`,
+        check: (value: DecodedValue) => {
+          expect(value).toEqual({
+            $type: "function",
+            name: "F".repeat(16),
+            length: 0,
+          });
+        },
+      },
+      {
+        label: "long object key",
+        source: `(function () {
+          var value = {};
+          value["k".repeat(64)] = 1;
+          return value;
+        })()`,
+        check: (value: DecodedValue) => {
+          expect(value).toEqual({ ["k".repeat(16)]: 1 });
+        },
+      },
+      {
+        label: "long symbol description",
+        source: 'Symbol("s".repeat(64))',
+        check: (value: DecodedValue) => {
+          expect(value).toBeTypeOf("symbol");
+          if (typeof value !== "symbol") {
+            throw new TypeError("expected symbol");
+          }
+          expect(value.description).toBe("s".repeat(16));
+        },
+      },
+      {
+        label: "long symbol key label",
+        source: `(function () {
+          var key = Symbol("l".repeat(64));
+          var value = {};
+          value[key] = 2;
+          return value;
+        })()`,
+        check: (value: DecodedValue) => {
+          expect(value).toEqual({
+            [`@symbol:${"Symbol(" + "l".repeat(9)}`]: 2,
+          });
+        },
+      },
+      {
+        label: "long typed-array constructor name",
+        source: `(function () {
+          class LongName extends Uint8Array {}
+          Object.defineProperty(LongName, "name", {
+            value: "C".repeat(64),
+            configurable: true
+          });
+          return new LongName([1, 2]);
+        })()`,
+        check: (value: DecodedValue) => {
+          expect(value).toEqual({
+            $type: "typed",
+            ctor: "C".repeat(16),
+            items: [1, 2],
+          });
+        },
+      },
+      {
+        label: "long accessor getter name",
+        source: `(function () {
+          var value = {};
+          var getter = function () { return 1; };
+          Object.defineProperty(getter, "name", {
+            value: "G".repeat(64),
+            configurable: true
+          });
+          Object.defineProperty(value, "x", {
+            enumerable: false,
+            configurable: false,
+            get: getter
+          });
+          return value;
+        })()`,
+        check: (value: DecodedValue) => {
+          expect(recordOf(value).x).toEqual({
+            $type: "accessor",
+            get: true,
+            set: false,
+            enumerable: false,
+            configurable: false,
+            getterName: "G".repeat(16),
+            getterLength: 0,
+          });
+        },
+      },
+    ] as const;
+
+    for (const testCase of cases) {
+      const quickjs = await evaluateInRuntime(
+        "quickjs",
+        testCase.source,
+        limits
+      );
+      const vm = await evaluateInRuntime("vm", testCase.source, limits);
+
+      expect(quickjs.ok, testCase.label).toBe(true);
+      expect(vm.ok, testCase.label).toBe(true);
+      expect(quickjs.truncated, testCase.label).toBe(true);
+      expect(vm.truncated, testCase.label).toBe(true);
+      expect(observation(quickjs), testCase.label).toEqual(observation(vm));
+      testCase.check(quickjs.value);
+    }
+  });
+
+  it("keeps ordinary values untruncated under the same small limit", async () => {
+    const limits = { maxStringLength: 16 };
+    const source = `(function () {
+      function named(a, b) { return a + b; }
+      return [1, "ok", true, null, { a: "short" }, /ab/gi, 5n, named];
+    })()`;
+    const quickjs = await evaluateInRuntime("quickjs", source, limits);
+    const vm = await evaluateInRuntime("vm", source, limits);
+
+    expect(quickjs.ok).toBe(true);
+    expect(vm.ok).toBe(true);
+    expect(quickjs.truncated).toBe(false);
+    expect(vm.truncated).toBe(false);
+    expect(quickjs.value).toEqual(vm.value);
+
+    const values = quickjs.value;
+
+    if (!Array.isArray(values)) {
+      throw new TypeError("expected decoded array");
+    }
+
+    expect(values[1]).toBe("ok");
+    expect(values[2]).toBe(true);
+    expect(values[3]).toBeNull();
+    expect(values[4]).toEqual({ a: "short" });
+    expect(values[5]).toBeInstanceOf(RegExp);
+    if (!(values[5] instanceof RegExp)) {
+      throw new TypeError("expected RegExp");
+    }
+    expect(values[5].source).toBe("ab");
+    expect(values[6]).toBe(5n);
+    expect(values[7]).toEqual({ $type: "function", name: "named", length: 2 });
+  });
+
+  it("stays consistent below structural protocol field-name lengths", async () => {
+    const limits = { maxStringLength: 10 };
+    const source = `({ sym: Symbol("s".repeat(30)), text: "ok" })`;
+    const quickjs = await evaluateInRuntime("quickjs", source, limits);
+    const vm = await evaluateInRuntime("vm", source, limits);
+
+    expect(quickjs.ok).toBe(true);
+    expect(vm.ok).toBe(true);
+    expect(quickjs.truncated).toBe(true);
+    expect(vm.truncated).toBe(true);
+    expect(observation(quickjs)).toEqual(observation(vm));
+    const record = recordOf(quickjs.value);
+
+    expect(record.sym).toBeTypeOf("symbol");
+    expect(record.text).toBe("ok");
+
+    const tiny = await evaluateInRuntime("quickjs", '[1, "ok"]', {
+      maxStringLength: 8,
+    });
+    const tinyVm = await evaluateInRuntime("vm", '[1, "ok"]', {
+      maxStringLength: 8,
+    });
+
+    expect(tiny.ok).toBe(true);
+    expect(tiny.truncated).toBe(false);
+    expect(tiny.value).toEqual([1, "ok"]);
+    expect(tiny.value).toEqual(tinyVm.value);
+  });
+});
+
+describe("bigint typed-array serialization fidelity", () => {
+  const signedValues = [
+    1n,
+    9007199254740992n,
+    9007199254740993n,
+    -9007199254740993n,
+    9223372036854775807n,
+    -9223372036854775808n,
+  ] as const;
+  const unsignedValues = [
+    0n,
+    9007199254740992n,
+    9007199254740993n,
+    9223372036854775807n,
+    18446744073709551615n,
+  ] as const;
+
+  it("round-trips exact signed and unsigned 64-bit values across runtimes", async () => {
+    const source = `({
+      signed: new BigInt64Array([
+        1n,
+        9007199254740992n,
+        9007199254740993n,
+        -9007199254740993n,
+        9223372036854775807n,
+        -9223372036854775808n
+      ]),
+      unsigned: new BigUint64Array([
+        0n,
+        9007199254740992n,
+        9007199254740993n,
+        9223372036854775807n,
+        18446744073709551615n
+      ])
+    })`;
+    const quickjs = await evaluateInRuntime("quickjs", source);
+    const vm = await evaluateInRuntime("vm", source);
+
+    for (const result of [quickjs, vm]) {
+      expect(result.ok).toBe(true);
+      expect(result.truncated).toBe(false);
+      const record = recordOf(result.value);
+
+      expect(record.signed).toBeInstanceOf(BigInt64Array);
+      expect(record.unsigned).toBeInstanceOf(BigUint64Array);
+      if (!(record.signed instanceof BigInt64Array)) {
+        throw new TypeError("expected BigInt64Array");
+      }
+      if (!(record.unsigned instanceof BigUint64Array)) {
+        throw new TypeError("expected BigUint64Array");
+      }
+      expect(Array.from(record.signed)).toEqual([...signedValues]);
+      expect(Array.from(record.unsigned)).toEqual([...unsignedValues]);
+      const signed = Array.from(record.signed);
+      expect(signed[1]).not.toBe(signed[2]);
+      const unsigned = Array.from(record.unsigned);
+      expect(unsigned[1]).not.toBe(unsigned[2]);
+    }
+
+    expect(quickjs.value).toEqual(vm.value);
+  });
+
+  it("decodes marked bigint protocol nodes exactly and refuses ambiguous ones", () => {
+    const limits = {
+      maxResultDepth: 8,
+      maxResultEntries: 10,
+      maxStringLength: 32,
+    };
+    const accepted = normalizeResultPayload(
+      {
+        node: {
+          type: "typed",
+          ctor: "BigInt64Array",
+          itemType: "bigint",
+          items: ["9007199254740993", "-9223372036854775808"],
+        },
+        truncated: false,
+      },
+      limits
+    );
+
+    expect(accepted.truncated).toBe(false);
+    expect(accepted.value).toBeInstanceOf(BigInt64Array);
+    if (!(accepted.value instanceof BigInt64Array)) {
+      throw new TypeError("expected BigInt64Array");
+    }
+    expect(Array.from(accepted.value)).toEqual([
+      9007199254740993n,
+      -9223372036854775808n,
+    ]);
+
+    const acceptedUnsigned = normalizeResultPayload(
+      {
+        node: {
+          type: "typed",
+          ctor: "BigUint64Array",
+          itemType: "bigint",
+          items: ["9223372036854775808", "18446744073709551615"],
+        },
+        truncated: false,
+      },
+      limits
+    );
+
+    expect(acceptedUnsigned.truncated).toBe(false);
+    expect(acceptedUnsigned.value).toBeInstanceOf(BigUint64Array);
+    if (!(acceptedUnsigned.value instanceof BigUint64Array)) {
+      throw new TypeError("expected BigUint64Array");
+    }
+    expect(Array.from(acceptedUnsigned.value)).toEqual([
+      9223372036854775808n,
+      18446744073709551615n,
+    ]);
+
+    const refused = [
+      {
+        type: "typed",
+        ctor: "BigInt64Array",
+        items: ["1"],
+      },
+      {
+        type: "typed",
+        ctor: "BigInt64Array",
+        itemType: "bigint",
+        items: [1],
+      },
+      {
+        type: "typed",
+        ctor: "BigInt64Array",
+        itemType: "bigint",
+        items: ["9223372036854775808"],
+      },
+      {
+        type: "typed",
+        ctor: "BigInt64Array",
+        itemType: "bigint",
+        items: ["-9223372036854775809"],
+      },
+      {
+        type: "typed",
+        ctor: "BigUint64Array",
+        itemType: "bigint",
+        items: ["-1"],
+      },
+      {
+        type: "typed",
+        ctor: "BigUint64Array",
+        itemType: "bigint",
+        items: ["18446744073709551616"],
+      },
+      {
+        type: "typed",
+        ctor: "BigInt64Array",
+        itemType: "bigint",
+        items: ["0x10"],
+      },
+      {
+        type: "typed",
+        ctor: "BigInt64Array",
+        itemType: "bigint",
+        items: ["01"],
+      },
+      {
+        type: "typed",
+        ctor: "Uint8Array",
+        itemType: "bigint",
+        items: ["1"],
+      },
+      {
+        type: "typed",
+        ctor: "BigInt64Array",
+        itemType: "number",
+        items: ["1"],
+      },
+      {
+        type: "typed",
+        ctor: "BigInt64Array",
+        itemType: "bigint",
+        items: ["1".repeat(33)],
+      },
+    ] as const;
+
+    for (const node of refused) {
+      expect(
+        normalizeResultPayload({ node, truncated: false }, limits),
+        JSON.stringify(node)
+      ).toEqual({ value: undefined, truncated: true });
+    }
+  });
+
+  it("fails closed when a bigint element exceeds maxStringLength", async () => {
+    const source = "new BigInt64Array([9223372036854775807n])";
+    const quickjs = await evaluateInRuntime("quickjs", source, {
+      maxStringLength: 10,
+    });
+    const vm = await evaluateInRuntime("vm", source, {
+      maxStringLength: 10,
+    });
+
+    expect(quickjs.ok).toBe(true);
+    expect(vm.ok).toBe(true);
+    expect(quickjs.truncated).toBe(true);
+    expect(vm.truncated).toBe(true);
+    expect(quickjs.value).toEqual({ $type: "truncated", reason: "string" });
+    expect(vm.value).toEqual(quickjs.value);
   });
 });

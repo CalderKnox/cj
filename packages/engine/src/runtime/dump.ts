@@ -46,6 +46,78 @@ const MAX_DUMP_DEPTH = 512;
 const MAX_DUMP_ENTRIES = 1_000_000;
 const MIN_PROTOCOL_RECORD_KEYS = 16;
 
+// Engine-owned protocol field names and fixed node literals are structural,
+// not guest data. Exempting them keeps QuickJS dumping equivalent to the vm
+// decoder when maxStringLength is smaller than a field name or a node kind;
+// guest strings are still bounded by the string branch below.
+const PROTOCOL_KEYS = new Set([
+  "node",
+  "truncated",
+  "type",
+  "value",
+  "items",
+  "entries",
+  "description",
+  "name",
+  "message",
+  "length",
+  "reason",
+  "tag",
+  "get",
+  "set",
+  "enumerable",
+  "configurable",
+  "writable",
+  "getterName",
+  "getterLength",
+  "setterName",
+  "setterLength",
+  "stack",
+  "source",
+  "flags",
+  "ctor",
+  "itemType",
+  "fired",
+  "pending",
+  "dropped",
+  "level",
+  "text",
+]);
+
+const PROTOCOL_LITERALS = new Set([
+  "undefined",
+  "null",
+  "boolean",
+  "number",
+  "bigint",
+  "string",
+  "symbol",
+  "function",
+  "array",
+  "object",
+  "date",
+  "regexp",
+  "error",
+  "map",
+  "set",
+  "typed",
+  "accessor",
+  "property",
+  "opaque",
+  "truncated",
+  "hole",
+  "depth",
+  "cycle",
+  "entries",
+  "Throwing",
+  "Unreadable",
+  "NaN",
+  "Infinity",
+  "-Infinity",
+  "-0",
+  "<bigint>",
+]);
+
 function clampDumpLimit(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- limits may cross an untrusted boundary
   value: unknown,
@@ -230,7 +302,10 @@ const dumpHandle: DumpHandler = (handle, state, depth, limits) => {
   if (handle.isString) {
     const value = handle.toString();
 
-    if (value.length > limits.maxStringLength) {
+    if (
+      value.length > limits.maxStringLength &&
+      !PROTOCOL_LITERALS.has(value)
+    ) {
       throw new Error("guest dump string too long");
     }
 
@@ -352,7 +427,7 @@ function dumpObjectHandle(
       throw new Error("invalid guest dump key");
     }
 
-    if (key.length > limits.maxStringLength) {
+    if (key.length > limits.maxStringLength && !PROTOCOL_KEYS.has(key)) {
       throw new Error("guest dump key too long");
     }
 

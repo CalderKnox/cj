@@ -52,6 +52,7 @@ interface SerializedNode {
   readonly source?: SerializedTree;
   readonly flags?: SerializedTree;
   readonly ctor?: SerializedTree;
+  readonly itemType?: SerializedTree;
 }
 
 /** Limits enforced while decoding a serialized result tree on the host. */
@@ -171,9 +172,12 @@ const TYPED_ARRAY_FACTORIES = new Map<string, TypedArrayFactory>([
   ["Uint32Array", (items) => new Uint32Array(items)],
   ["Float32Array", (items) => new Float32Array(items)],
   ["Float64Array", (items) => new Float64Array(items)],
-  ["BigInt64Array", (items) => new BigInt64Array(items.map(BigInt))],
-  ["BigUint64Array", (items) => new BigUint64Array(items.map(BigInt))],
 ]);
+
+const MIN_INT64 = -(1n << 63n);
+const MAX_INT64 = (1n << 63n) - 1n;
+const MAX_UINT64 = (1n << 64n) - 1n;
+const BIGINT_ELEMENT_PATTERN = /^(?:0|-?[1-9][0-9]*)$/;
 
 const STACK_FORBIDDEN_PATTERNS = [
   /__cj_|cj-engine|quickjs/i,
@@ -1059,9 +1063,37 @@ function decodeTyped(
   limits: DecodeLimits
 ) {
   const ctor = readStringField(node, "ctor", null, state, limits);
+  const itemTypeField = readField(node, "itemType");
+  let itemType: "bigint" | null = null;
+
+  if (itemTypeField.found) {
+    if (itemTypeField.value !== "bigint") {
+      throw malformed();
+    }
+
+    itemType = "bigint";
+  }
+
+  const bigintCtor = ctor === "BigInt64Array" || ctor === "BigUint64Array";
+
+  // BigInt typed-array elements must arrive as decimal strings with the
+  // explicit marker; numeric items silently lose precision past 2^53.
+  if (bigintCtor && itemType !== "bigint") {
+    throw malformed();
+  }
+
+  if (itemType === "bigint" && TYPED_ARRAY_FACTORIES.has(ctor)) {
+    throw malformed();
+  }
+
   const items = optionalArray(node, "items", limits);
-  const values: number[] = [];
   const length = arrayLength(items, limits);
+
+  if (itemType === "bigint") {
+    return decodeBigIntTyped(ctor, items, length, state, limits);
+  }
+
+  const values: number[] = [];
 
   for (let index = 0; index < length; index++) {
     const field = readField(items, index);
@@ -1085,6 +1117,59 @@ function decodeTyped(
   } catch {
     return { $type: "typed", ctor, items: values };
   }
+}
+
+function decodeBigIntTyped(
+  ctor: string,
+  items: readonly unknown[],
+  length: number,
+  state: DecodeState,
+  limits: DecodeLimits
+) {
+  const values: bigint[] = [];
+
+  for (let index = 0; index < length; index++) {
+    const field = readField(items, index);
+
+    if (
+      !field.found ||
+      typeof field.value !== "string" ||
+      field.value.length > limits.maxStringLength ||
+      !BIGINT_ELEMENT_PATTERN.test(field.value)
+    ) {
+      throw malformed();
+    }
+
+    consumeDecodedNode(state);
+
+    let parsed: bigint;
+
+    try {
+      parsed = BigInt(field.value);
+    } catch {
+      throw malformed();
+    }
+
+    if (
+      (ctor === "BigInt64Array" &&
+        (parsed < MIN_INT64 || parsed > MAX_INT64)) ||
+      (ctor === "BigUint64Array" && (parsed < 0n || parsed > MAX_UINT64))
+    ) {
+      throw malformed();
+    }
+
+    values.push(parsed);
+  }
+
+  if (ctor === "BigInt64Array") {
+    return new BigInt64Array(values);
+  }
+
+  if (ctor === "BigUint64Array") {
+    return new BigUint64Array(values);
+  }
+
+  return { $type: "typed", ctor, items: values };
 }
 
 function decodeAccessor(

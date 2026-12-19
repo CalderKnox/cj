@@ -218,6 +218,28 @@ export const SERIALIZER_SOURCE = String.raw`
     }
   }
 
+  // 协议字符串字段（错误信息、正则源、bigint、键等）必须与 guest 字符串
+  // 分支使用同一上限：超长值截断到 limits.maxStringLength 并标记
+  // state.truncated，否则 QuickJS safeDump 会丢弃整个结果，而 vm 会正常
+  // 截断，导致跨运行时观测不一致。
+  function boundProtocolString(value, state) {
+    var text = typeof value === "string" ? value : "";
+    if (text.length > limits.maxStringLength) {
+      state.truncated = true;
+      return stringSlice.call(text, 0, limits.maxStringLength);
+    }
+    return text;
+  }
+
+  function opaqueNode(tag, state) {
+    return { type: "opaque", tag: boundProtocolString(tag, state) };
+  }
+
+  function truncatedNode(reason, state) {
+    state.truncated = true;
+    return { type: "truncated", reason: boundProtocolString(reason, state) };
+  }
+
   function numberNode(value) {
     if (value !== value) return { type: "number", value: "NaN" };
     if (value === Infinity) return { type: "number", value: "Infinity" };
@@ -237,17 +259,19 @@ export const SERIALIZER_SOURCE = String.raw`
       .join("\n");
   }
 
-  function errorNode(error) {
+  function errorNode(error, state) {
     var rawName = readDataProperty(error, "name");
     var rawMessage = readDataProperty(error, "message");
     var node = {
       type: "error",
-      name: safeText(rawName, "Error") || "Error",
-      message: safeText(rawMessage, "")
+      name: boundProtocolString(safeText(rawName, "Error") || "Error", state),
+      message: boundProtocolString(safeText(rawMessage, ""), state)
     };
     if (cfg.policy.captureStack) {
       try {
-        if (typeof error.stack === "string") node.stack = scrubStack(error.stack);
+        if (typeof error.stack === "string") {
+          node.stack = boundProtocolString(scrubStack(error.stack), state);
+        }
       } catch (ignored) {
         void ignored;
       }
@@ -268,9 +292,22 @@ export const SERIALIZER_SOURCE = String.raw`
       if (type === "undefined") return { type: "undefined" };
       if (type === "boolean") return { type: "boolean", value: value };
       if (type === "number") return numberNode(value);
-      if (type === "bigint") return { type: "bigint", value: stringFunction(value) };
+      if (type === "bigint") {
+        var bigintText = stringFunction(value);
+        if (bigintText.length > limits.maxStringLength) {
+          state.truncated = true;
+          return {
+            type: "bigint",
+            value: boundProtocolString("<bigint>", state)
+          };
+        }
+        return { type: "bigint", value: bigintText };
+      }
       if (type === "symbol") {
-        return { type: "symbol", description: symbolDescription(value) };
+        return {
+          type: "symbol",
+          description: boundProtocolString(symbolDescription(value), state)
+        };
       }
       if (type === "string") {
         if (value.length > limits.maxStringLength) {
@@ -279,19 +316,23 @@ export const SERIALIZER_SOURCE = String.raw`
         }
         return { type: "string", value: value };
       }
-      if (type === "function") return { type: "function", name: safeName(value), length: safeLength(value) };
+      if (type === "function") {
+        return {
+          type: "function",
+          name: boundProtocolString(safeName(value), state),
+          length: safeLength(value)
+        };
+      }
     } catch (error) {
-      return { type: "opaque", tag: "Throwing" };
+      return opaqueNode("Throwing", state);
     }
 
     if (depth >= limits.maxResultDepth) {
-      state.truncated = true;
-      return { type: "truncated", reason: "depth" };
+      return truncatedNode("depth", state);
     }
     for (var s = 0; s < state.seen.length; s++) {
       if (state.seen[s] === value) {
-        state.truncated = true;
-        return { type: "truncated", reason: "cycle" };
+        return truncatedNode("cycle", state);
       }
     }
     state.seen.push(value);
@@ -303,11 +344,14 @@ export const SERIALIZER_SOURCE = String.raw`
       if (isRegExpValue(value)) {
         return {
           type: "regexp",
-          source: regexpSourceGetter.call(value),
-          flags: regexpFlagsGetter ? regexpFlagsGetter.call(value) : ""
+          source: boundProtocolString(regexpSourceGetter.call(value), state),
+          flags: boundProtocolString(
+            regexpFlagsGetter ? regexpFlagsGetter.call(value) : "",
+            state
+          )
         };
       }
-      if (isErrorValue(value)) return errorNode(value);
+      if (isErrorValue(value)) return errorNode(value, state);
       if (arrayIsArray(value)) return arrayNode(value, depth, state);
       if (isMapValue(value)) return mapNode(value, depth, state);
       if (isSetValue(value)) return setNode(value, depth, state);
@@ -346,7 +390,7 @@ export const SERIALIZER_SOURCE = String.raw`
       try {
         descriptor = getOwnPropertyDescriptor(value, i);
       } catch (error) {
-        items.push({ type: "opaque", tag: "Throwing" });
+        items.push(opaqueNode("Throwing", state));
         continue;
       }
       if (!descriptor) {
@@ -358,7 +402,7 @@ export const SERIALIZER_SOURCE = String.raw`
         try {
           item = walk(descriptor.value, depth + 1, state);
         } catch (error) {
-          item = { type: "opaque", tag: "Throwing" };
+          item = opaqueNode("Throwing", state);
         }
       } else {
         item = propertyNode(value, i, depth, state);
@@ -378,7 +422,7 @@ export const SERIALIZER_SOURCE = String.raw`
     try {
       descriptor = getOwnPropertyDescriptor(value, key);
     } catch (error) {
-      return { type: "opaque", tag: "Throwing" };
+      return opaqueNode("Throwing", state);
     }
     if (!descriptor) return { type: "undefined" };
 
@@ -387,7 +431,7 @@ export const SERIALIZER_SOURCE = String.raw`
       try {
         node = walk(descriptor.value, depth + 1, state);
       } catch (error) {
-        node = { type: "opaque", tag: "Throwing" };
+        node = opaqueNode("Throwing", state);
       }
       if (
         descriptor.enumerable === true &&
@@ -423,11 +467,11 @@ export const SERIALIZER_SOURCE = String.raw`
       configurable: descriptor.configurable === true
     };
     if (typeof descriptor.get === "function") {
-      accessor.getterName = safeName(descriptor.get);
+      accessor.getterName = boundProtocolString(safeName(descriptor.get), state);
       accessor.getterLength = safeLength(descriptor.get);
     }
     if (typeof descriptor.set === "function") {
-      accessor.setterName = safeName(descriptor.set);
+      accessor.setterName = boundProtocolString(safeName(descriptor.set), state);
       accessor.setterLength = safeLength(descriptor.set);
     }
     return accessor;
@@ -441,12 +485,15 @@ export const SERIALIZER_SOURCE = String.raw`
       // 都依赖可枚举性，不能继续静默丢弃。
       keys = getOwnPropertyNames(value);
     } catch (error) {
-      return { type: "opaque", tag: "Unreadable" };
+      return opaqueNode("Unreadable", state);
     }
     var limit = mathMin(keys.length, limits.maxResultEntries);
     var entries = [];
     for (var i = 0; i < limit; i++) {
-      entries.push([keys[i], propertyNode(value, keys[i], depth, state)]);
+      entries.push([
+        boundProtocolString(keys[i], state),
+        propertyNode(value, keys[i], depth, state)
+      ]);
     }
     var truncated = keys.length > limit;
 
@@ -467,7 +514,7 @@ export const SERIALIZER_SOURCE = String.raw`
             break;
           }
           entries.push([
-            symbolLabel(symbols[s], state),
+            boundProtocolString(symbolLabel(symbols[s], state), state),
             propertyNode(value, symbols[s], depth, state),
             "symbol"
           ]);
@@ -476,14 +523,19 @@ export const SERIALIZER_SOURCE = String.raw`
     }
 
     if (truncated) state.truncated = true;
-    return { type: "object", entries: entries, truncated: truncated, tag: safeTag(value) };
+    return {
+      type: "object",
+      entries: entries,
+      truncated: truncated,
+      tag: boundProtocolString(safeTag(value), state)
+    };
   }
 
   function mapNode(value, depth, state) {
     var entries = [];
     var truncated = false;
     try {
-      if (typeof mapForEach !== "function") return { type: "opaque", tag: "Unreadable" };
+      if (typeof mapForEach !== "function") return opaqueNode("Unreadable", state);
       mapForEach.call(value, function (entryValue, entryKey) {
         if (entries.length >= limits.maxResultEntries) {
           truncated = true;
@@ -492,7 +544,7 @@ export const SERIALIZER_SOURCE = String.raw`
         entries.push([walk(entryKey, depth + 1, state), walk(entryValue, depth + 1, state)]);
       });
     } catch (error) {
-      return { type: "opaque", tag: "Unreadable" };
+      return opaqueNode("Unreadable", state);
     }
     if (truncated) state.truncated = true;
     return { type: "map", entries: entries, truncated: truncated };
@@ -502,7 +554,7 @@ export const SERIALIZER_SOURCE = String.raw`
     var items = [];
     var truncated = false;
     try {
-      if (typeof setForEach !== "function") return { type: "opaque", tag: "Unreadable" };
+      if (typeof setForEach !== "function") return opaqueNode("Unreadable", state);
       setForEach.call(value, function (entryValue) {
         if (items.length >= limits.maxResultEntries) {
           truncated = true;
@@ -511,7 +563,7 @@ export const SERIALIZER_SOURCE = String.raw`
         items.push(walk(entryValue, depth + 1, state));
       });
     } catch (error) {
-      return { type: "opaque", tag: "Unreadable" };
+      return opaqueNode("Unreadable", state);
     }
     if (truncated) state.truncated = true;
     return { type: "set", items: items, truncated: truncated };
@@ -520,9 +572,6 @@ export const SERIALIZER_SOURCE = String.raw`
   function typedNode(value, depth, state) {
     var length = safeLength(value);
     var limit = mathMin(length, limits.maxResultEntries);
-    var items = [];
-    for (var i = 0; i < limit; i++) items.push(Number(value[i]));
-    if (length > limit) state.truncated = true;
     var constructorName = "Uint8Array";
     try {
       var ctor = readDataProperty(value, "constructor");
@@ -531,7 +580,41 @@ export const SERIALIZER_SOURCE = String.raw`
     } catch (ignored) {
       void ignored;
     }
-    return { type: "typed", ctor: constructorName, items: items, truncated: length > limit };
+    var bigintElements =
+      constructorName === "BigInt64Array" || constructorName === "BigUint64Array";
+    var items = [];
+    for (var i = 0; i < limit; i++) {
+      var item = value[i];
+      if (!bigintElements && typeof item === "bigint") {
+        if (items.length > 0) return typedRefusal(state);
+        bigintElements = true;
+      }
+      if (bigintElements) {
+        if (typeof item !== "bigint") return typedRefusal(state);
+        var text = stringFunction(item);
+        if (text.length > limits.maxStringLength) return typedRefusal(state);
+        items.push(text);
+      } else {
+        items.push(Number(item));
+      }
+    }
+    if (length > limit) state.truncated = true;
+    var node = {
+      type: "typed",
+      ctor: boundProtocolString(constructorName, state),
+      items: items,
+      truncated: length > limit
+    };
+    if (bigintElements) node.itemType = "bigint";
+    return node;
+  }
+
+  function typedRefusal(state) {
+    state.truncated = true;
+    return {
+      type: "truncated",
+      reason: boundProtocolString("string", state)
+    };
   }
 
   function preview(value, depth, seen) {
