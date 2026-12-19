@@ -1,7 +1,6 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import {
-  collectGlobalMemberWrites,
   collectGlobalTaint,
   PROTOTYPE_WILDCARD,
 } from "@cj/core/utils/globals.js";
@@ -40,7 +39,6 @@ interface DestructureInfo {
  */
 export function runDestructuring(context: Es6Context) {
   const candidates: NodePath<t.VariableDeclaration>[] = [];
-  const memberWrites = collectGlobalMemberWrites(context.programPath);
   // 动态代码（eval / Function）可以间接改写 iterator；数组解构依赖该协议，
   // 因此与直接写入一样保守拒绝。
   const taint = collectGlobalTaint(context.programPath);
@@ -73,7 +71,6 @@ export function runDestructuring(context: Es6Context) {
         path,
         iteratorTampered,
         context.programPath,
-        memberWrites,
         dynamicScope
       );
     } catch {
@@ -138,7 +135,6 @@ function analyzeDestructuring(
   path: NodePath<t.VariableDeclaration>,
   iteratorTampered: boolean,
   programPath: NodePath<t.Program>,
-  memberWrites: ReadonlySet<string>,
   dynamicScope?: InlineDynamicScope
 ) {
   const declarations = path.node.declarations;
@@ -203,14 +199,7 @@ function analyzeDestructuring(
     return fail("static-data-source", "mutable-source");
   }
 
-  if (
-    isProgramBindingGlobalAliasRisk(
-      programPath,
-      binding,
-      memberWrites,
-      dynamicScope
-    )
-  ) {
+  if (isProgramBindingGlobalAliasRisk(programPath, binding, dynamicScope)) {
     return fail("static-data-source", "global-alias");
   }
 
@@ -370,21 +359,31 @@ function analyzeObjectDestructuring(
     }
   }
 
+  const patternProperties: t.ObjectProperty[] = [];
+
+  for (const info of infos) {
+    const key = keyNodeFor(info.init.property, info.init.computed);
+
+    if (!key) {
+      return fail("descriptor-difference", "non-static-key");
+    }
+
+    patternProperties.push(
+      t.objectProperty(
+        key,
+        t.identifier(info.id.name),
+        false,
+        t.isIdentifier(key) && key.name === info.id.name
+      )
+    );
+  }
+
   return {
     ok: true as const,
     sourceKind: "object",
     sourceName,
     count: infos.length,
-    pattern: t.objectPattern(
-      infos.map((info) =>
-        t.objectProperty(
-          keyNodeFor(info.init.property, info.init.computed),
-          t.identifier(info.id.name),
-          false,
-          true
-        )
-      )
-    ),
+    pattern: t.objectPattern(patternProperties),
   };
 }
 
@@ -456,7 +455,7 @@ function keyNodeFor(property: t.Node, computed: boolean) {
     return t.numericLiteral(property.value);
   }
 
-  return t.identifier("__unsupported_key__");
+  return null;
 }
 
 /**

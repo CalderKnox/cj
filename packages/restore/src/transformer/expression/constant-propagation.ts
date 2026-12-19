@@ -10,6 +10,7 @@ import {
 } from "@cj/core/utils/scope.js";
 
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import { hasShadowingArgumentsBinding } from "./arguments-alias.js";
 import { collectCapturedBindings } from "./captured-bindings.js";
 import {
   processAssignmentTarget,
@@ -138,7 +139,7 @@ function usesArguments(path: NodePath<t.Function>) {
         return;
       }
 
-      if (identifierPath.scope.getBinding("arguments")) {
+      if (hasShadowingArgumentsBinding(identifierPath)) {
         return;
       }
 

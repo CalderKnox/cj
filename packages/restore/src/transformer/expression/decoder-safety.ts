@@ -1,7 +1,10 @@
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { argumentsOwner } from "./arguments-alias.js";
+import {
+  argumentsOwner,
+  hasShadowingArgumentsBinding,
+} from "./arguments-alias.js";
 import { isSafeCallee } from "./decoder-check-callee.js";
 import {
   hasFunctionOrErrorProvenance,
@@ -118,7 +121,7 @@ function isMappedArgumentsReference(
     return false;
   }
 
-  if (path.scope.getBinding("arguments")) {
+  if (hasShadowingArgumentsBinding(path)) {
     return false;
   }
 

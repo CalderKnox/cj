@@ -10,6 +10,7 @@ import {
 } from "@cj/core/utils/globals.js";
 
 import { canReplaceWithStringLiteral } from "../statement/directive.js";
+import { hasShadowingArgumentsBinding } from "./arguments-alias.js";
 import { hasUnsafeGlobalComputedWrite } from "./closed-expression-safety.js";
 import { decodeCall } from "./decoder-calls.js";
 import { createHybridAnalysis } from "./hybrid-analysis.js";
@@ -224,7 +225,7 @@ function usesUnboundArguments(programPath: NodePath<t.Program>) {
         return;
       }
 
-      if (path.scope.getBinding("arguments")) {
+      if (hasShadowingArgumentsBinding(path)) {
         return;
       }
 

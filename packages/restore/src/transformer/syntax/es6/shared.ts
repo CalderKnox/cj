@@ -1,6 +1,5 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import { GLOBAL_MEMBER_WILDCARD } from "@cj/core/utils/globals.js";
 import { isGlobalBindingWritableByDynamicCode } from "@cj/core/utils/scope.js";
 
 import type {
@@ -218,14 +217,16 @@ export function hasDuplicateParameterNames(params: readonly t.Node[]) {
 }
 
 /**
- * 脚本顶层 `var` / 函数声明绑定同时是全局对象属性；通过全局对象的成员写入
- * 可能绕过局部数据流改写绑定值。与 `isGlobalObjectAliasRisk` 使用同一判定
- * 口径，供没有读取点 `NodePath` 的绑定级分析复用。
+ * 脚本顶层 `var` / 函数声明绑定同时是全局对象属性：宿主或先前脚本可以
+ * 安装访问器 / 直接写入同名属性，即使当前源码没有成员写或动态代码证据，
+ * 读取仍可能得到与初始化器不同的值（或触发 getter 副作用）。
+ * 脚本顶层 `let` / `const` 不属于全局对象属性，只有动态代码才可能改写
+ * （其中 `const` 不可写，始终安全）。供没有读取点 `NodePath` 的绑定级
+ * 分析复用。
  */
 export function isProgramBindingGlobalAliasRisk(
   programPath: NodePath<t.Program>,
   binding: Binding | null | undefined,
-  memberWrites: ReadonlySet<string>,
   dynamicScope: InlineDynamicScope = collectInlineDynamicScope(programPath)
 ) {
   if (!binding) {
@@ -240,24 +241,9 @@ export function isProgramBindingGlobalAliasRisk(
     return false;
   }
 
-  // 间接 eval / Function 构造器可改写脚本作用域的 var / let / hoisted 绑定，
-  // 不经过任何语法级成员写入，静态成员写集合看不到这类别名改写。
-  if (isGlobalBindingWritableByDynamicCode(binding, dynamicScope)) {
+  if (binding.kind === "var" || binding.kind === "hoisted") {
     return true;
   }
 
-  if (!memberWrites?.size) {
-    return false;
-  }
-
-  if (binding.kind !== "var" && binding.kind !== "hoisted") {
-    return false;
-  }
-
-  const name = binding.identifier?.name;
-
-  return (
-    typeof name === "string" &&
-    (memberWrites.has(name) || memberWrites.has(GLOBAL_MEMBER_WILDCARD))
-  );
+  return isGlobalBindingWritableByDynamicCode(binding, dynamicScope);
 }

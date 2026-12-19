@@ -1,6 +1,5 @@
 import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
-import { collectGlobalMemberWrites } from "@cj/core/utils/globals.js";
 import { isAlive } from "@cj/core/utils/path.js";
 
 import { isInitializedBeforeRead } from "../../inline/binding-initialization.js";
@@ -34,7 +33,6 @@ interface ReceiverFact {
  * 写目标 / 可选链延续）全部拒绝。
  */
 export function runConditionalAccess(context: Es6Context) {
-  const memberWrites = collectGlobalMemberWrites(context.programPath);
   const dynamicScope = collectInlineDynamicScope(context.programPath);
   const candidates: {
     path: NodePath<t.LogicalExpression>;
@@ -69,7 +67,6 @@ export function runConditionalAccess(context: Es6Context) {
         path,
         mode,
         context.programPath,
-        memberWrites,
         dynamicScope
       );
     } catch {
@@ -151,7 +148,6 @@ function analyzeConditionalAccess(
   path: NodePath<t.LogicalExpression>,
   mode: string,
   programPath: NodePath<t.Program>,
-  memberWrites: ReadonlySet<string>,
   dynamicScope?: InlineDynamicScope
 ) {
   const node = path.node;
@@ -166,14 +162,7 @@ function analyzeConditionalAccess(
   if (leftPath.isIdentifier()) {
     const binding = leftPath.scope.getBinding(leftPath.node.name);
 
-    if (
-      isProgramBindingGlobalAliasRisk(
-        programPath,
-        binding,
-        memberWrites,
-        dynamicScope
-      )
-    ) {
+    if (isProgramBindingGlobalAliasRisk(programPath, binding, dynamicScope)) {
       return fail("static-receiver", "global-alias");
     }
   }
