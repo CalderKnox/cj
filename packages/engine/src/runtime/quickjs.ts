@@ -410,27 +410,23 @@ function settleQuickJS(session: QuickJSSession) {
       return;
     }
     const budget = Math.floor(rawBudget);
-    for (let index = 0; index < budget; index++) {
-      let executed = 0;
-      try {
-        executed = vm.executePendingJobs();
-      } catch (error) {
-        recordQuickJSAsyncError(
-          state,
-          limits,
-          errorInfo(error, limits.maxStringLength)
-        );
-        return;
-      }
-      if (!executed) {
-        if (hasPendingQuickJSJob(vm) === true) {
-          state.settleTruncated = true;
-        }
-        return;
-      }
-      if (index === budget - 1 && hasPendingQuickJSJob(vm) !== false) {
+    if (budget <= 0) {
+      state.settleTruncated = true;
+      return;
+    }
+    try {
+      const executed = vm.executePendingJobs(budget);
+      const pending = hasPendingQuickJSJob(vm);
+      if (pending === true || (pending === null && executed >= budget)) {
         state.settleTruncated = true;
       }
+    } catch (error) {
+      recordQuickJSAsyncError(
+        state,
+        limits,
+        errorInfo(error, limits.maxStringLength)
+      );
+      return;
     }
   } finally {
     state.settling = false;

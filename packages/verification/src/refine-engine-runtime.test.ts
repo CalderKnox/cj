@@ -1,3 +1,6 @@
+import process from "node:process";
+import { setImmediate as yieldImmediate } from "node:timers/promises";
+
 import {
   buildEnvironmentSource,
   createClosedRuntime,
@@ -273,4 +276,139 @@ describe("refine: async error truncation is preserved when errors are consumed",
       }
     });
   }
+});
+
+describe("refine: vm async rejection attribution does not trust promise prototypes", () => {
+  it("vm: records a null-prototype guest primitive rejection without leaking to the host", async () => {
+    const hostErrors: string[] = [];
+    const listener = (error: Error) => {
+      hostErrors.push(error.message);
+    };
+    process.on("uncaughtException", listener);
+
+    try {
+      const sandbox = await createSandbox({ runtime: "vm", limits: LIMITS });
+
+      try {
+        const first = sandbox.evaluate(
+          'var p = Promise.reject("nullproto"); Object.setPrototypeOf(p, null); 0'
+        );
+
+        expect(first.ok).toBe(true);
+        await yieldImmediate();
+        await yieldImmediate();
+
+        const observed = sandbox.evaluate("0");
+
+        expect(observed.asyncError).toEqual({
+          name: "Throw:string",
+          message: "nullproto",
+          code: null,
+        });
+      } finally {
+        await sandbox.dispose();
+      }
+    } finally {
+      process.off("uncaughtException", listener);
+    }
+
+    expect(hostErrors).toEqual([]);
+  });
+
+  it("vm: still rethrows host rejections, including a null-prototype host promise", async () => {
+    const hostErrors: string[] = [];
+    const listener = (error: Error) => {
+      hostErrors.push(error.message);
+    };
+    process.on("uncaughtException", listener);
+
+    try {
+      const sandbox = await createSandbox({ runtime: "vm", limits: LIMITS });
+
+      try {
+        void Promise.reject(new Error("host-refusal"));
+        // oxlint-disable-next-line eslint/prefer-promise-reject-errors -- refusal test intentionally uses a primitive host rejection
+        const strippedHost = Promise.reject("host-nullproto");
+        Object.setPrototypeOf(strippedHost, null);
+        await yieldImmediate();
+        await yieldImmediate();
+
+        const observed = sandbox.evaluate("0");
+
+        expect(observed.asyncError ?? null).toBeNull();
+      } finally {
+        await sandbox.dispose();
+      }
+    } finally {
+      process.off("uncaughtException", listener);
+    }
+
+    expect(hostErrors).toContain("host-refusal");
+    expect(hostErrors).toContain("Unhandled rejection: host-nullproto");
+  });
+});
+
+describe("refine: quickjs microtask settlement respects settleMicrotasks", () => {
+  it("quickjs: completes a finite microtask chain without truncation", async () => {
+    const sandbox = await createSandbox({
+      runtime: "quickjs",
+      limits: { timeoutMs: 500, settleMicrotasks: 20 },
+    });
+
+    try {
+      const result = sandbox.evaluate(`(function () {
+        globalThis.__cj_chain_count = 0;
+        function step(remaining) {
+          if (remaining <= 0) return;
+          return Promise.resolve().then(function () {
+            globalThis.__cj_chain_count += 1;
+            return step(remaining - 1);
+          });
+        }
+        return step(4);
+      })()`);
+
+      expect(result.ok).toBe(true);
+      expect(result.timedOut).toBe(false);
+      expect(result.truncated).toBe(false);
+      expect(result.asyncError ?? null).toBeNull();
+      expect(sandbox.evaluate("__cj_chain_count").value).toBe(4);
+    } finally {
+      await sandbox.dispose();
+    }
+  });
+
+  it("quickjs: stops a self-scheduling microtask chain at the job budget", async () => {
+    const sandbox = await createSandbox({
+      runtime: "quickjs",
+      limits: { timeoutMs: 500, settleMicrotasks: 5 },
+    });
+
+    try {
+      const result = sandbox.evaluate(`(function () {
+        globalThis.__cj_loop_count = 0;
+        function loop() {
+          globalThis.__cj_loop_count += 1;
+          Promise.resolve().then(loop);
+        }
+        Promise.resolve().then(loop);
+        return 0;
+      })()`);
+
+      expect(result.ok).toBe(true);
+      expect(result.timedOut).toBe(false);
+      expect(result.truncated).toBe(true);
+      expect(result.asyncOnlyTruncated).toBe(false);
+      expect(result.asyncError ?? null).toBeNull();
+
+      const observed = sandbox.evaluate("__cj_loop_count");
+
+      expect(observed.ok).toBe(true);
+      expect(observed.truncated).toBe(true);
+      expect(observed.timedOut).toBe(false);
+      expect(observed.value).toBeTypeOf("number");
+    } finally {
+      await sandbox.dispose();
+    }
+  });
 });

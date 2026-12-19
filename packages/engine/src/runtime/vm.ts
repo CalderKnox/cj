@@ -1,6 +1,7 @@
 /* oxlint-disable sonarjs/code-eval -- vm adapter intentionally executes sandboxed guest source under explicit timeout/context controls */
 import process from "node:process";
 import { types } from "node:util";
+import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { Context } from "node:vm";
 
@@ -49,6 +50,9 @@ interface AsyncGuardState {
   removal: NodeJS.Immediate | null;
   sinks: VmAsyncSink[];
   markers: Map<GuestMarker, number>;
+  stopPromiseTracking: (() => void) | null;
+  activeSink: VmAsyncSink | null;
+  sinkByPromise: WeakMap<object, VmAsyncSink>;
 }
 
 interface VmAsyncSink {
@@ -68,11 +72,79 @@ const asyncGuard: AsyncGuardState = {
   removal: null,
   sinks: [],
   markers: new Map(),
+  stopPromiseTracking: null,
+  activeSink: null,
+  sinkByPromise: new WeakMap(),
 };
 
 // oxlint-disable-next-line anti-slop/no-object-parameters -- guest realm markers are opaque identity objects
 function retainMarker(marker: GuestMarker) {
   asyncGuard.markers.set(marker, (asyncGuard.markers.get(marker) ?? 0) + 1);
+}
+
+function installPromiseTracking() {
+  asyncGuard.activeSink = null;
+  asyncGuard.sinkByPromise = new WeakMap();
+  // v8 promise hooks observe creation without attaching Node async_hooks
+  // symbol properties to promises; async_hooks resources would leak
+  // `Symbol(async_id_symbol)` keys into guest-observable own symbols.
+  // SAFETY: v8.promiseHooks.createHook returns a zero-argument stop function.
+  const stop = promiseHooks.createHook({
+    init(promise) {
+      const sink = asyncGuard.activeSink;
+      if (!sink) {
+        return;
+      }
+      if (
+        promise === null ||
+        (typeof promise !== "object" && typeof promise !== "function")
+      ) {
+        return;
+      }
+      // SAFETY: real Promise resources are objects; the WeakMap key is used
+      // only for identity lookup and never inspected.
+      asyncGuard.sinkByPromise.set(promise, sink);
+    },
+  }) as () => void;
+  asyncGuard.stopPromiseTracking = stop;
+}
+
+function uninstallPromiseTracking() {
+  asyncGuard.activeSink = null;
+  asyncGuard.sinkByPromise = new WeakMap();
+  const stop = asyncGuard.stopPromiseTracking;
+  asyncGuard.stopPromiseTracking = null;
+  if (!stop) {
+    return;
+  }
+  try {
+    stop();
+  } catch (error) {
+    void error;
+  }
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node exposes rejection promises as unknown
+function trackedSinkForPromise(promise: unknown) {
+  if (
+    promise === null ||
+    (typeof promise !== "object" && typeof promise !== "function")
+  ) {
+    return null;
+  }
+  // SAFETY: object-like values are valid WeakMap identity keys without
+  // consulting guest getters or Proxy traps.
+  return asyncGuard.sinkByPromise.get(promise) ?? null;
+}
+
+function runWithGuestSink<T>(sink: VmAsyncSink, run: () => T) {
+  const previous = asyncGuard.activeSink;
+  asyncGuard.activeSink = sink;
+  try {
+    return run();
+  } finally {
+    asyncGuard.activeSink = previous;
+  }
 }
 
 function acquireAsyncGuard(markers: readonly GuestMarker[], sink: VmAsyncSink) {
@@ -91,6 +163,7 @@ function acquireAsyncGuard(markers: readonly GuestMarker[], sink: VmAsyncSink) {
     return;
   }
   asyncGuard.installed = true;
+  installPromiseTracking();
   process.on("unhandledRejection", handleUnhandledRejection);
   process.on("uncaughtException", handleUncaughtException);
 }
@@ -116,6 +189,7 @@ function releaseAsyncGuard(markers: readonly GuestMarker[], sink: VmAsyncSink) {
     asyncGuard.installed = false;
     process.off("unhandledRejection", handleUnhandledRejection);
     process.off("uncaughtException", handleUncaughtException);
+    uninstallPromiseTracking();
     asyncGuard.markers.clear();
     asyncGuard.sinks.length = 0;
   });
@@ -133,6 +207,7 @@ function detachAsyncGuard() {
   asyncGuard.installed = false;
   process.off("unhandledRejection", handleUnhandledRejection);
   process.off("uncaughtException", handleUncaughtException);
+  uninstallPromiseTracking();
   asyncGuard.markers.clear();
   asyncGuard.sinks.length = 0;
 }
@@ -156,14 +231,18 @@ function rethrowHostError(error: Error) {
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Node exposes rejection reasons and promises as unknown
 function handleUnhandledRejection(reason: unknown, promise: unknown) {
-  if (!isGuestRejection(reason, promise)) {
+  const trackedSink = trackedSinkForPromise(promise);
+  if (!trackedSink && !isGuestRejection(reason, promise)) {
     rethrowHostError(toHostRejectionError(reason));
     return;
   }
   if (asyncGuard.count === 0) {
     return;
   }
-  const sink = findAsyncSink(reason, promise);
+  const sink =
+    trackedSink && asyncGuard.sinks.includes(trackedSink)
+      ? trackedSink
+      : findAsyncSink(reason, promise);
   if (sink) {
     pushAsyncError(sink, describeThrown(reason));
   }
@@ -615,11 +694,13 @@ function runVmScript(
 function drainVmLogs(session: VmSession) {
   try {
     return normalizeLogs(
-      callGuarded(
-        session.context,
-        session.captured.drainLogs,
-        [],
-        session.limits.timeoutMs
+      runWithGuestSink(session.asyncSink, () =>
+        callGuarded(
+          session.context,
+          session.captured.drainLogs,
+          [],
+          session.limits.timeoutMs
+        )
       ),
       session.limits
     );
@@ -734,10 +815,12 @@ function evaluateVm(
   try {
     const script = new vm.Script(code, { filename });
     runStartedAt = process.hrtime.bigint();
-    completion = script.runInContext(context, {
-      timeout: limits.timeoutMs,
-      displayErrors: false,
-    });
+    completion = runWithGuestSink(session.asyncSink, () =>
+      script.runInContext(context, {
+        timeout: limits.timeoutMs,
+        displayErrors: false,
+      })
+    );
   } catch (error) {
     return failureFromVm(
       session,
@@ -750,11 +833,8 @@ function evaluateVm(
   let payload;
   try {
     runStartedAt = process.hrtime.bigint();
-    payload = callGuarded(
-      context,
-      captured.serialize,
-      [completion],
-      limits.timeoutMs
+    payload = runWithGuestSink(session.asyncSink, () =>
+      callGuarded(context, captured.serialize, [completion], limits.timeoutMs)
     );
   } catch (error) {
     return failureFromVm(
@@ -792,11 +872,13 @@ function advanceVm(session: VmSession, ms: number) {
   }
   const delta = normalizeAdvanceMs(ms);
   try {
-    const value = callGuarded(
-      session.context,
-      session.captured.advance,
-      [delta],
-      session.limits.timeoutMs
+    const value = runWithGuestSink(session.asyncSink, () =>
+      callGuarded(
+        session.context,
+        session.captured.advance,
+        [delta],
+        session.limits.timeoutMs
+      )
     );
     if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
       pushAsyncError(
@@ -826,11 +908,13 @@ function drainVm(session: VmSession, horizonMs: number, maxCallbacks: number) {
   }
   try {
     const payload = normalizeDrainPayload(
-      callGuarded(
-        session.context,
-        session.captured.drain,
-        [request.horizonMs, request.maxCallbacks],
-        session.limits.timeoutMs
+      runWithGuestSink(session.asyncSink, () =>
+        callGuarded(
+          session.context,
+          session.captured.drain,
+          [request.horizonMs, request.maxCallbacks],
+          session.limits.timeoutMs
+        )
       ),
       { maxCallbacks: request.maxCallbacks }
     );
@@ -846,11 +930,13 @@ function nowVm(session: VmSession) {
     return 0;
   }
   try {
-    const value = callGuarded(
-      session.context,
-      session.captured.now,
-      [],
-      session.limits.timeoutMs
+    const value = runWithGuestSink(session.asyncSink, () =>
+      callGuarded(
+        session.context,
+        session.captured.now,
+        [],
+        session.limits.timeoutMs
+      )
     );
     return typeof value === "number" && Number.isFinite(value) ? value : 0;
   } catch (error) {
@@ -901,20 +987,24 @@ function captureGlobalVm(session: VmSession, name: string) {
   if (typeof name !== "string" || name.length === 0) {
     throw new TypeError("global name must be a non-empty string");
   }
-  const value = callGuarded(
-    session.context,
-    session.readGlobalFunction,
-    [name],
-    session.limits.timeoutMs
+  const value = runWithGuestSink(session.asyncSink, () =>
+    callGuarded(
+      session.context,
+      session.readGlobalFunction,
+      [name],
+      session.limits.timeoutMs
+    )
   );
   if (typeof value !== "function") {
     throw new Error(`missing bootstrap function ${name}`);
   }
-  const removed = callGuarded(
-    session.context,
-    session.removeGlobalProperty,
-    [name],
-    session.limits.timeoutMs
+  const removed = runWithGuestSink(session.asyncSink, () =>
+    callGuarded(
+      session.context,
+      session.removeGlobalProperty,
+      [name],
+      session.limits.timeoutMs
+    )
   );
   if (removed !== true) {
     throw new Error(`failed to remove bootstrap function ${name}`);
@@ -943,18 +1033,17 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
   let runStartedAt: bigint | null = null;
   try {
     runStartedAt = process.hrtime.bigint();
-    const value = callGuarded(
-      session.context,
-      fn,
-      [],
-      session.limits.timeoutMs
+    const value = runWithGuestSink(session.asyncSink, () =>
+      callGuarded(session.context, fn, [], session.limits.timeoutMs)
     );
     runStartedAt = process.hrtime.bigint();
-    const payload = callGuarded(
-      session.context,
-      session.captured.serialize,
-      [value],
-      session.limits.timeoutMs
+    const payload = runWithGuestSink(session.asyncSink, () =>
+      callGuarded(
+        session.context,
+        session.captured.serialize,
+        [value],
+        session.limits.timeoutMs
+      )
     );
     const logResult = drainVmLogs(session);
     const asyncState = takeBoundedAsyncError(session);
