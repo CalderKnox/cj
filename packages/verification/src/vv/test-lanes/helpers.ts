@@ -42,6 +42,8 @@ export interface TestLaneContext {
   transforms: ReturnType<typeof createTransformCache>;
   analyze: ReturnType<typeof createAnalyzer>;
   suiteResult?: SuiteResult;
+  /** 真实阶段运行提供仓库根目录，用于落盘失败证据；测试 fixture 可省略。 */
+  cwd?: string;
 }
 
 /** 测试 lane 的返回值。 */
