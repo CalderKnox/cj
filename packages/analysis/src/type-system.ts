@@ -197,6 +197,7 @@ export function inferTypes(context: TypeSystemContext = {}) {
   const dynamicEvidence = context.dynamic ?? null;
   const dynamicUsable =
     dynamicEvidence != null &&
+    isNormalizedDynamicEvidence(dynamicEvidence) &&
     dynamicEvidence.complete === true &&
     dynamicEvidence.unbound === false;
 
@@ -888,6 +889,37 @@ function sortedValueEntries<Value>(state: ReadonlyMap<string | symbol, Value>) {
   }
 
   return result.sort((left, right) => compareText(left[0], right[0]));
+}
+
+/**
+ * 只接受 `normalizeDynamicObservations()` 的完整投影：缺字段或伪造
+ * `{complete:true, unbound:false}` 的原始输入一律失败关闭。
+ */
+function isNormalizedDynamicEvidence(value: DynamicObservationsView) {
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  const sourceHash: unknown = Reflect.get(value, "sourceHash");
+  const inputs: unknown = Reflect.get(value, "inputs");
+  const errors: unknown = Reflect.get(value, "errors");
+
+  return (
+    Number.isInteger(Reflect.get(value, "schemaVersion")) &&
+    Array.isArray(Reflect.get(value, "branches")) &&
+    Array.isArray(Reflect.get(value, "taint")) &&
+    Array.isArray(errors) &&
+    errors.length === 0 &&
+    Array.isArray(Reflect.get(value, "limitations")) &&
+    typeof Reflect.get(value, "complete") === "boolean" &&
+    typeof Reflect.get(value, "truncated") === "boolean" &&
+    typeof Reflect.get(value, "unbound") === "boolean" &&
+    (sourceHash === null || typeof sourceHash === "string") &&
+    (inputs === null ||
+      (typeof inputs === "object" && !Array.isArray(inputs))) &&
+    (Reflect.get(value, "unbound") !== false ||
+      (typeof sourceHash === "string" && sourceHash.length > 0))
+  );
 }
 
 function asMap<Entry>(value: ReadonlyMap<number, Entry> | null | undefined) {

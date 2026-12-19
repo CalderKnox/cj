@@ -595,6 +595,7 @@ const walkClass = (
   found: EffectSet
 ) => {
   add(found, "bind");
+  walkDecorators(node, found);
 
   if (node.superClass) {
     walkExpression(node.superClass, found);
@@ -610,6 +611,7 @@ const walkClass = (
   }
 
   for (const element of node.body.body) {
+    walkDecorators(element, found);
     const computed: unknown = Reflect.get(element, "computed");
 
     if (computed) {
@@ -634,6 +636,29 @@ const walkClass = (
     }
   }
 };
+
+/** decorator 在类 / 成员定义时求值并作为函数被调用，必然运行用户代码。 */
+function walkDecorators(node: t.Node, found: EffectSet) {
+  const decorators: unknown = Reflect.get(node, "decorators");
+
+  if (!Array.isArray(decorators)) {
+    return;
+  }
+
+  for (const decorator of decorators) {
+    add(found, "call");
+    const expression: unknown =
+      decorator && typeof decorator === "object"
+        ? Reflect.get(decorator, "expression")
+        : null;
+
+    if (t.isNode(expression)) {
+      walkExpression(expression, found);
+    } else {
+      add(found, "meta");
+    }
+  }
+}
 
 function walkDeclarationStatement(node: t.Node, found: EffectSet) {
   if (t.isVariableDeclaration(node)) {

@@ -808,7 +808,7 @@ function analyzeCallReachability(
       !edge ||
       typeof edge !== "object" ||
       typeof edge.caller !== "string" ||
-      typeof edge.callee !== "string"
+      (edge.callee !== null && typeof edge.callee !== "string")
     ) {
       malformed = true;
       continue;

@@ -402,7 +402,7 @@ function coverageIndex(
   const coverages = new Map<string, CoverageRecord>();
 
   for (const record of module?.coverage ?? []) {
-    if (!NODE_FIELDS[record.nodeType]) {
+    if (!Object.hasOwn(NODE_FIELDS, record.nodeType)) {
       diagnostics.push(
         diagnostic(
           -1,
@@ -1034,12 +1034,24 @@ function verifyCoverageOfOp(
     return;
   }
 
-  if (!reason) {
+  if (typeof type !== "string" || !Object.hasOwn(NODE_FIELDS, type)) {
+    diagnostics.push(
+      diagnostic(
+        op.id,
+        "ir/coverage-unknown-type",
+        `unknown node type ${String(type)}`
+      )
+    );
+
+    return;
+  }
+
+  if (typeof reason !== "string" || reason.length === 0) {
     diagnostics.push(
       diagnostic(
         op.id,
         "ir/coverage-reason",
-        `unlowered ${String(type)} needs a reason`
+        `unlowered ${type} needs a reason`
       )
     );
 
@@ -1047,15 +1059,11 @@ function verifyCoverageOfOp(
   }
 
   if (
-    coverages.get(String(type))?.status === "lowered" &&
-    !String(reason).startsWith("family/")
+    coverages.get(type)?.status === "lowered" &&
+    !reason.startsWith("family/")
   ) {
     diagnostics.push(
-      diagnostic(
-        op.id,
-        "ir/unlowered-covered",
-        `${String(type)} is declared lowered`
-      )
+      diagnostic(op.id, "ir/unlowered-covered", `${type} is declared lowered`)
     );
   }
 }

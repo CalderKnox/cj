@@ -572,43 +572,40 @@ class OpCFGBuilder {
     finalizers: readonly IROp[],
     targets: readonly number[]
   ) => CompletionPlan = (finalizers, targets) => {
-    if (finalizers.length === 0) {
+    const chain = finalizers
+      .map((tryOp) => {
+        const finalizer = tryOp.regions.finalizer;
+        const entry = finalizer ? regionEntry(finalizer) : null;
+
+        return entry == null ? null : { tryOp, entry };
+      })
+      .filter((item): item is { tryOp: IROp; entry: number } => item != null);
+
+    if (chain.length === 0) {
+      // 空 finalizer 是 no-op：完成去向直接是最终目标，不能被丢弃。
       return { first: [...targets], through: [] };
     }
 
-    const first: number[] = [];
     const through: { tryOp: IROp; targets: number[] }[] = [];
 
-    for (let index = 0; index < finalizers.length; index++) {
-      const tryOp = finalizers[index];
+    for (let index = 0; index < chain.length; index++) {
+      const item = chain[index];
 
-      if (!tryOp) {
+      if (!item) {
         continue;
       }
 
-      const finalizer = tryOp.regions.finalizer;
-      const entry = finalizer ? regionEntry(finalizer) : null;
+      const next = chain[index + 1];
 
-      if (entry == null) {
-        continue;
-      }
-
-      const nextTry = finalizers[index + 1];
-      const nextTargets =
-        nextTry === undefined
-          ? [...targets]
-          : [regionEntry(nextTry.regions.finalizer)].filter(
-              (value): value is number => value != null
-            );
-
-      if (first.length === 0) {
-        first.push(entry);
-      }
-
-      through.push({ tryOp, targets: nextTargets });
+      through.push({
+        tryOp: item.tryOp,
+        targets: next ? [next.entry] : [...targets],
+      });
     }
 
-    return { first, through };
+    const [head] = chain;
+
+    return { first: head ? [head.entry] : [], through };
   };
 
   private readonly completionPlan = (op: IROp, kind: CompletionKind) => {
