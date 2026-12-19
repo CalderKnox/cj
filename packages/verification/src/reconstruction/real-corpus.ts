@@ -850,10 +850,13 @@ export async function measureRealBundle(
   let staticResult: StaticBundleResult | null = null;
   let runtime: RuntimeBundleResult | null = null;
   let failureMessage: string | null = null;
-  try {
-    staticResult = measureStatic(source);
-  } catch (error) {
-    failureMessage = error instanceof Error ? error.message : String(error);
+  const excludedModule = classification.parseOk && classification.moduleSyntax;
+  if (!excludedModule) {
+    try {
+      staticResult = measureStatic(source);
+    } catch (error) {
+      failureMessage = error instanceof Error ? error.message : String(error);
+    }
   }
   if (options.execute && classification.scriptEligible && staticResult) {
     try {

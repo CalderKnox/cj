@@ -1515,9 +1515,9 @@ function assertDeterminismRun(value: unknown, label: string) {
 
 function runComplete(run: DeterminismRun) {
   return (
-    typeof run.outputHash === "string" &&
-    typeof run.auditHash === "string" &&
-    typeof run.decisionOrderHash === "string" &&
+    isHex64(run.outputHash) &&
+    isHex64(run.auditHash) &&
+    isHex64(run.decisionOrderHash) &&
     run.status !== "inconclusive" &&
     run.status !== "n/a"
   );

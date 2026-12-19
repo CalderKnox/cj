@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -8,6 +15,7 @@ import {
   classifyBundle,
   defaultCorpusRoot,
   loadRealCorpus,
+  measureRealBundle,
   parseBundle,
   summarizeRealResults,
 } from "./real-corpus.js";
@@ -277,6 +285,77 @@ describe("real-bundle metrics", () => {
     expect(metrics.eligible).toBe(0);
     expect(metrics.excludedModule).toBe(1);
     expect(metrics.excludedUnparseable).toBe(1);
+  });
+
+  it("treats ESM entries as excluded modules instead of measurement errors", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "cj-real-corpus-esm-"));
+
+    try {
+      const entryOf = (relative: string, source: string) => {
+        const target = path.join(root, "corpus/real", relative);
+
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, source);
+
+        return {
+          id: `${relative}@1.0.0`,
+          package: relative,
+          version: "1.0.0",
+          license: "MIT",
+          licenseExpression: null,
+          licenseSource: "test",
+          resolvedPath: relative,
+          resolvedVia: "test",
+          source: {
+            kind: "test",
+            url: "https://example.invalid",
+            registryUrl: "https://example.invalid",
+            fetchedAt: "2026-01-01T00:00:00Z",
+          },
+          file: relative,
+          sha256: sha256(Buffer.from(source, "utf8")),
+          bytes: Buffer.byteLength(source, "utf8"),
+          notes: null,
+        };
+      };
+      const options = {
+        execute: true,
+        replays: 2,
+        maxTimerHorizonMs: 600_000,
+        timeoutMs: 5_000,
+      };
+      const esm = await measureRealBundle(
+        root,
+        entryOf("bundles/esm.js", "export const x = 1;\n"),
+        options
+      );
+
+      expect(esm.classification).toMatchObject({
+        packaging: "esm",
+        parseOk: true,
+        moduleSyntax: true,
+        scriptEligible: false,
+      });
+      expect(esm.error).toBeNull();
+      expect(esm.static).toBeNull();
+      expect(esm.runtime).toBeNull();
+      expect(summarizeRealResults([esm])).toMatchObject({
+        excludedModule: 1,
+        runtimeErrors: 0,
+      });
+
+      const broken = await measureRealBundle(
+        root,
+        entryOf("bundles/broken.js", "function ( {"),
+        { ...options, execute: false }
+      );
+
+      expect(broken.classification.parseOk).toBe(false);
+      expect(broken.error).not.toBeNull();
+      expect(summarizeRealResults([broken]).runtimeErrors).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("aggregates packaging coverage independently of family", () => {

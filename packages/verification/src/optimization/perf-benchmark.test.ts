@@ -580,6 +580,23 @@ describe("report fail-closed validation", () => {
     );
   });
 
+  it("rejects determinism claims built from missing hash markers", () => {
+    const forged = cloneReport();
+    const record = recordByWorkload(forged, "rebuild");
+
+    for (const run of record.determinism.runs) {
+      run.outputHash = MISSING_NA;
+      run.auditHash = MISSING_INCONCLUSIVE;
+      run.decisionOrderHash = MISSING_NA;
+    }
+
+    record.determinism.identical = true;
+    resignReport(forged);
+    expect(() => validatePerformanceReport(forged)).toThrow(
+      /identical|missing|hash/i
+    );
+  });
+
   it("rejects a pass report that hides an explicitly opted-in rejected capability", () => {
     const forgedPass = cloneReport();
     forgedPass.config.optIn = ["cut3"];
