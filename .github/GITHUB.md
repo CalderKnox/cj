@@ -16,7 +16,7 @@
 ├── 协作层（人）         CONTRIBUTING · SUPPORT · SECURITY · CODE_OF_CONDUCT
 │                        CODEOWNERS · PR 模板 · Issue 表单
 │
-├── 自动化层（机器）     CI（六阶段 V&V）· CD（候选制品）· Release（标签发布）
+├── 自动化层（机器）     CI（六阶段 V&V）· CD（非可发布候选制品）· Release（标签重建发布）
 │                        CodeQL · Dependency Review · setup-environment
 │
 └── 治理层（长期）       dependabot · release notes 分类 · Copilot 指令
@@ -34,7 +34,7 @@
 
 ## 2. 目录地图
 
-目录内容不在此复制，以文件自身为准：工作流在 `.github/workflows/`（`ci.yml` 只调用 `reusable-ci.yml`，逻辑都在后者），工具链在 `.github/actions/setup-environment/action.yml`，门禁脚本在 `.github/scripts/`。
+目录内容不在此复制，以文件自身为准：工作流在 `.github/workflows/`（`ci.yml` 只调用 `reusable-ci.yml`，逻辑都在后者），工具链在 `.github/actions/setup-environment/action.yml`，门禁脚本在 `.github/scripts/`。CI / CD / release 的运行与证据解释见 [V&V 运行手册](../docs/vv-runbook.md)；计划当前状态见 [状态登记表](../docs/status-registry.md)；未闭合残余与重新进入条件见 [历史残余](../docs/historical-residuals.md)。
 
 > 与通用模板的差异：本仓库没有按“域”拆分的 instruction 文件；
 > 代理指令统一由根目录 [AGENTS.md](../AGENTS.md) 承担，避免同一规则在多处漂移。
@@ -49,6 +49,8 @@
 
 **为什么 CD 不发布？** 合并只代表“可交付”。发布需要一个显式、不可歧义的版本标签，并在发布前对同一提交重新跑 V&V、生成 SBOM 与来源证明。两件事分开，回滚边界才清楚。
 
+**P0-B 契约：CD 产出不可发布候选，Release 重建发布。** `.github/workflows/cd.yml` 只打包已有成功 CI 的 main 提交（`workflow_dispatch` 必须显式给出 40 位 SHA 与 CI run id，不回退 `github.sha`），在安装 / 构建前校验 CI provenance 与未过期 `vv-evidence-trusted`，写出并校验 `dist/artifact-manifest.json`（绑定 commit、tag/ref、包版本、lockfile、tarball / SBOM hash、toolchain 与 V&V runId）；上传的 `cj-release-candidate-*` 明确**不可发布**，不生成 provenance attestation。`.github/workflows/release.yml` 采用 `release-rebuild` 策略：从标签提交重新构建并重跑六阶段 V&V，上传 `vv-evidence-release` 证据工件，**从不下载或提升 CD 候选**；publish job 检出已验证的 commit 并校验 HEAD，重新校验 artifact manifest，生成 provenance attestation 后独立执行 `gh attestation verify`，验证失败即不创建 Release。workflow 与脚本由离线 contract 测试覆盖，边界见 [历史残余](../docs/historical-residuals.md)。
+
 ---
 
 ## 4. 单一事实源
@@ -62,6 +64,7 @@
 | 检查 / 测试 / 验证 lane 数量与阈值 | `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`（`packages/verification/src/vv/config.json` 只覆盖默认值） | 工作流不写死 lane 数量，只消费证据 |
 | 基线 / 阈值变更的原因 | PR 描述的“### 基线 / 阈值变更原因”一节（`PULL_REQUEST_TEMPLATE.md`） | `reusable-ci.yml` 的 `baseline-rationale` job 调用 `.github/scripts/assert-baseline-rationale.mjs`，脚本从 base 提交读取，覆盖 `packages/verification/src/vv/baselines/`、`packages/verification/src/vv/config.json`、`packages/verification/src/vv/config.ts` 与 `packages/verification/src/analysis/loc-budget.test.ts` |
 | 阶段 artifact 文件名 | `packages/verification/src/vv/stage-order.json`（`.github/scripts/assert-stage.mjs` 从中派生） | gate 直接调用该脚本 |
+| CD / release provenance 与 artifact manifest | `.github/workflows/cd.yml` / `.github/workflows/release.yml` 与 `.github/scripts/write-artifact-manifest.mjs` / `.github/scripts/assert-artifact-manifest.mjs` | 策略与字段由脚本和离线 contract 测试校验，运行手册只解释不复制 |
 | Node / pnpm / open-ontologies 版本 | `.github/actions/setup-environment/action.yml`（权威） | 所有需要 Node/pnpm 的工作流复用该 action；CodeQL 与 Dependency Review 只使用官方 action。`reusable-ci.yml` 的默认输入必须与 action.yml 保持一致 |
 | 发布说明分类 | `.github/release.yml` | `release.yml` 使用 `--generate-notes` |
 | 变更日志 | [CHANGELOG.md](../CHANGELOG.md) | Release 不替代人工变更日志 |
@@ -103,7 +106,7 @@
 1. 更新 `packages/cj/package.json` 版本与 `CHANGELOG.md`。
 2. 合并到 `main`，等待 CI 与 CD 绿灯。
 3. 推送与版本一致的标签：`git tag v1.0.0 && git push origin v1.0.0`。
-4. Release 工作流会复跑 V&V，生成 tarball / SBOM / 校验和，证明来源，再创建 Release。
+4. Release 工作流会复跑 V&V，重新构建 tarball / SBOM / checksums，写出并校验 artifact manifest，上传 `vv-evidence-release`，生成来源证明并独立执行 `gh attestation verify` 后才创建 Release（不提升 CD 候选）。
 
 ### 本地预检
 

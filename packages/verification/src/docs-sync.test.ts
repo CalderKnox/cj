@@ -35,6 +35,14 @@ const SNAPSHOT_DOCS = new Set([
   "docs/reconstruction-closed-scope.md",
 ]);
 
+/** Contributor-facing docs that must stay covered by the live docs checks. */
+const CONTRIBUTOR_DOCS = [
+  ".github/CONTRIBUTING.md",
+  ".github/SECURITY.md",
+  ".github/CODE_OF_CONDUCT.md",
+  ".github/SUPPORT.md",
+] as const;
+
 /** pnpm 自带的命令；文档提到它们不代表仓库脚本。 */
 const PNPM_BUILTINS = new Set([
   "add",
@@ -189,6 +197,34 @@ function exists(document: string, reference: string) {
   );
 }
 
+/** 提取 Markdown 本地链接目标；外部 URL、锚点与代码占位符不参与路径校验。 */
+function markdownLinkReferences(markdown: string) {
+  const references: string[] = [];
+
+  for (const match of markdown.matchAll(
+    // oxlint-disable-next-line sonarjs/super-linear-regex -- bounded markdown link scanner over repository docs
+    /!?\[[^\]]*\]\(([^)]+)\)/gu
+  )) {
+    const raw = (match[1] ?? "").trim().split(/\s+/u)[0] ?? "";
+
+    if (
+      raw.length === 0 ||
+      /^(?:https?:|mailto:|#|<)/u.test(raw) ||
+      raw.includes("${")
+    ) {
+      continue;
+    }
+
+    const target = raw.split(/[?#]/u)[0] ?? "";
+
+    if (target.length > 0) {
+      references.push(target);
+    }
+  }
+
+  return references;
+}
+
 describe("documentation matches the repository", () => {
   const docs = liveDocs().map((file) => ({ file, text: read(file) }));
 
@@ -255,6 +291,20 @@ describe("documentation matches the repository", () => {
         .map((reference) => `${file}: ${reference}`)
     );
 
+    expect(missing).toEqual([]);
+  });
+
+  it("covers contributor docs and keeps their local links resolvable", () => {
+    const covered = new Set(docs.map(({ file }) => file));
+    const uncovered = CONTRIBUTOR_DOCS.filter((file) => !covered.has(file));
+    const missing = docs.flatMap(({ file, text }) =>
+      markdownLinkReferences(text)
+        .filter((reference) => !exists(file, reference))
+        .map((reference) => `${file}: ${reference}`)
+    );
+
+    expect(uncovered).toEqual([]);
+    expect(covered.has(".github/CONTRIBUTING.md")).toBe(true);
     expect(missing).toEqual([]);
   });
 });

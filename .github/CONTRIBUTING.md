@@ -6,8 +6,8 @@
 
 - 先读 [README](../README.md) 了解概览、命令与各 pass 的安全边界；CLI 模式与选项组合规则见 [`docs/cli.md`](../docs/cli.md)，选项定义以 `packages/cj/src/cli/options.ts` 的 `OPTION_SPECS` 为准。
 - 改架构、变换、分析层、引擎、rebuild/restore/clean 或 V&V 之前，读 [AGENTS.md](../AGENTS.md) 并查询 [ontology](../ontology/README.md)。
-- 安全问题不要开公开 issue，见 [SECURITY.md](SECURITY.md)。
-- 使用问题先看 [SUPPORT.md](SUPPORT.md) 的文档地图。
+- 安全问题不要开公开 issue，见 [SECURITY.md](./SECURITY.md)。
+- 行为准则见 [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)；使用问题先看 [SUPPORT.md](./SUPPORT.md) 的文档地图。
 
 ## 2. 贡献路径
 
@@ -34,7 +34,7 @@
 
 `pnpm vv` 是仓库级定义：CI 的 `Trusted V&V` job 在 PR / merge_group 上先用 base 提交的验证器、全部非测试辅助模块、ontology schema / shapes、脚本 / actions、包清单与锁文件、构建 / 测试配置覆盖候选检出（覆盖发生在安装与候选代码执行之前，并移除嵌套 `node_modules` / 预置 `dist`），再运行同一条命令；`Candidate V&V` job 原样检出候选提交，直接调用候选构建与真实 `packages/verification/dist/vv/cli.js all` 入口，其证据在独立 clean job 中由 base 的 `.github/scripts/assert-stage.mjs` 核验。每个阶段各有独立 gate（`.github/workflows/reusable-ci.yml`），gate 始终运行并在必需路径失败时显式失败。`push` 到 main、手动执行与未来的定时调用只运行一次完整 V&V。它需要 `open-ontologies` v2.1.0 在 `PATH` 上；CI 由 `.github/actions/setup-environment/action.yml` 固定安装。
 
-以下规则已由 CI 或测试强制，不在本文重复：阶段顺序与 lane 计数、fail-closed 回退（`packages/verification/src/acceptance/clean.test.ts`）、pass 登记与事实标识符漂移（`packages/verification/src/ontology-facts.test.ts`）、公共 API 破坏性漂移（`packages/verification/src/vv/checks/api-compat.ts`）、基线 / 阈值变更的 PR 描述理由（`.github/scripts/assert-baseline-rationale.mjs`）、文档引用的脚本 / 命令 / 路径（`packages/verification/src/docs-sync.test.ts`）。
+以下规则已由 CI 或测试强制，不在本文重复：阶段顺序与 lane 计数、fail-closed 回退（`packages/verification/src/acceptance/clean.test.ts`）、pass 登记与事实标识符漂移（`packages/verification/src/ontology-facts.test.ts`）、公共 API 破坏性漂移（`packages/verification/src/vv/checks/api-compat.ts`）、基线 / 阈值变更的 PR 描述理由（`.github/scripts/assert-baseline-rationale.mjs`）、文档引用的脚本 / 命令 / 路径与本地 Markdown 链接（`packages/verification/src/docs-sync.test.ts`，覆盖 `.github/CONTRIBUTING.md`、`.github/SECURITY.md`、`.github/CODE_OF_CONDUCT.md` 与 `.github/SUPPORT.md`）、计划状态登记表结构与列、计划覆盖、逐行 runId 归属与 pending 措辞（`packages/verification/src/improvement-p2h-docs.test.ts`）。
 
 仍需作者自己确认：新增 / 删除 V&V 阶段或 lane、模块、guard、分析层或不变量时，已在同一个变更里同步 `ontology/facts/cj-facts.ttl` 并复跑 SHACL / ASK。文档所有权见 §6。
 
@@ -53,6 +53,8 @@
 | 代理与开发者工作流、任务入口 | `AGENTS.md` | README |
 | 代码验证过的语义事实 | `ontology/` | 任何散文文档 |
 | 规范、证明义务、威胁模型 | `docs/` | README |
+| 计划状态、证据 runId、新鲜度策略与历史残余 | [docs/status-registry.md](../docs/status-registry.md)、[docs/historical-residuals.md](../docs/historical-residuals.md)（集成负责人维护） | AGENTS / README |
+| V&V 运行与排障（本地与 hosted CI 差异、证据保留、失败归因） | [docs/vv-runbook.md](../docs/vv-runbook.md)（集成负责人维护） | 计划文档 / CHANGELOG |
 | GitHub 协作与自动化 | `.github/` | README / AGENTS |
 
 ## 7. 审查与合并
@@ -71,9 +73,9 @@
 2. 合并到 `main`，等待 CI / CD 绿灯。
 3. 确认仓库的 `release` environment 已配置 **required reviewers** 与 `v*.*.*` 的 deployment tag 规则（这些保护规则只能在 GitHub 设置 / API 中配置，不在 YAML 里；`release.yml` 的 `environment: release` 依赖它们）。
 4. 推送 `vX.Y.Z` 标签。
-5. `.github/workflows/release.yml` 拆成只读 verify 与最小权限 publish：verify 复跑 V&V、生成 tarball / SBOM / 校验和，并从 tarball 安装后跑 CLI / 库入口冒烟；publish 才持有 `contents:write` / `id-token:write` / `attestations:write`，证明来源并创建 GitHub Release。
+5. `.github/workflows/release.yml` 拆成只读 verify 与最小权限 publish：verify 复跑 V&V，按 `release-rebuild` 策略从标签提交重新构建并打包 tarball / SBOM / 校验和，写入并校验 artifact manifest（绑定 commit / tag、toolchain 与 V&V runId），上传 `vv-evidence-release` 证据工件，并从 tarball 安装后跑 CLI / 库入口冒烟；publish 先重新校验 artifact manifest，再持有 `contents:write` / `id-token:write` / `attestations:write`，证明来源、独立执行 `gh attestation verify` 校验 attestation 后创建 GitHub Release。
 6. 所有远程 `uses:` 必须是 40 位 commit SHA；`node .github/scripts/check-action-pins.mjs` 在 CI 中强制该规则。
 
 ## 9. 行为准则
 
-参与即表示同意遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。报告安全问题请使用 [SECURITY.md](SECURITY.md) 的私密渠道。
+参与即表示同意遵守 [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)。报告安全问题请使用 [SECURITY.md](./SECURITY.md) 的私密渠道。

@@ -42,7 +42,10 @@ cj 用“静态契约 + 封闭重放 + 证据绑定”恢复可验证的程序�
 | 判断能否改写 | [重建封闭范围](docs/reconstruction-closed-scope.md) | [Bundle 重建](docs/bundle-rebuild.md) 的守卫与拒绝边界 |
 | 判断能否交付 | [还原规格](docs/restore-spec.md) | [引擎验证](docs/engine-verification.md) 与 [clean 规格](docs/clean-spec.md) |
 | 贡献代码或更新门禁 | [仓库约定](AGENTS.md) | [V&V 规范](docs/verification-validation.md) 与 [本体](ontology/README.md) |
-| 并行修复语义与验证问题 | [语义可靠性与验证改进计划](docs/improvement-plan.md) | 反例、工作包依赖、接受与拒绝条件 |
+| 查看计划状态与当前路线 | [状态登记表](docs/status-registry.md) | 证据 runId、新鲜度策略与历史验收记录 |
+| 运行或排障 V&V | [V&V 运行手册](docs/vv-runbook.md) | 本地与 hosted CI 差异、工作树、证据保留与失败归因 |
+| 核对历史残余 | [历史残余与重新进入条件](docs/historical-residuals.md) | 未支持能力、边界与重新进入门槛 |
+| 并行修复语义与验证问题 | [状态登记表](docs/status-registry.md)（当前 [计划 1](docs/improvement-plan-1-adaptive-cook.md) 与 [语义可靠性计划](docs/improvement-plan.md)） | [语义可靠性与验证改进计划](docs/improvement-plan.md) 的反例、工作包依赖、接受与拒绝条件；[全仓库改进计划 1](docs/improvement-plan-1-adaptive-cook.md) 的证据可信性、运行时边界与本地验收 |
 | 回顾历史结果 | [CHANGELOG](CHANGELOG.md) | 对应验收报告中的提交、环境和证据身份 |
 
 ## 使用
@@ -222,7 +225,7 @@ pnpm exec ultracite doctor                            # 诊断 Ultracite 配置
 
 提交时，钩子对匹配的暂存文件运行 Ultracite，并将修复加入暂存区。部分暂存文件的未暂存修改会在修复后恢复。如果修复与未暂存修改重叠，钩子会中止提交。可先暂存目标修改，再重试提交。
 
-CLI 模式的完整列表、选项组合、模式 × 选项兼容规则与示例见 [CLI 使用文档](https://github.com/CalderKnox/cj/blob/main/docs/cli.md)；`pnpm cj -- --help` 是权威选项清单。
+CLI 模式的完整列表、选项组合、模式 × 选项兼容规则与示例见 [CLI 使用文档](docs/cli.md)；`pnpm cj -- --help` 是权威选项清单。
 
 ## 测试
 
@@ -233,5 +236,5 @@ CLI 模式的完整列表、选项组合、模式 × 选项兼容规则与示例
 ## Verification & Validation（严格 V&V）
 
 仓库验收检查的是 cj 的实现与验证流程，不能代替对某份输出的行为验证。`pnpm vv` 依次执行 detect → test → verify → evaluate → confirm → accept，`pnpm vv:json` 输出机器可读结果。
-证据写入 `.vv/reports/<run-id>/`。阶段契约、证据绑定和扩展方式见 [V&V 规格](https://github.com/CalderKnox/cj/blob/main/docs/verification-validation.md)。
+证据写入 `.vv/reports/<run-id>/`。阶段契约、证据绑定和扩展方式见 [V&V 规范](docs/verification-validation.md)；本地与 hosted CI 差异、证据保留、失败归因与旧链不复用规则见 [V&V 运行手册](docs/vv-runbook.md)。
 门禁配置由 `packages/verification/src/vv/config.ts` 提供，仓库覆盖项位于 `packages/verification/src/vv/config.json`。 `validate/rebuild` 与 `validate/restore` 共用 `packages/verification/src/vv/validate/adjudication.ts` 的裁决证据断言，避免两个 lane 对同一审计契约产生漂移。

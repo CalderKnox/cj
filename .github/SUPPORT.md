@@ -12,6 +12,9 @@
 | 开发命令、测试、V&V、格式化 | [README → 开发命令](../README.md#开发命令) |
 | 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) |
 | 模块 / pass / lane / 不变量的语义事实 | [ontology/README.md](../ontology/README.md) |
+| 当前计划状态、证据 runId 与新鲜度 | [docs/status-registry.md](../docs/status-registry.md) |
+| 如何运行、保留与解释 V&V 证据 | [docs/vv-runbook.md](../docs/vv-runbook.md) |
+| 已知残余边界与重新进入条件 | [docs/historical-residuals.md](../docs/historical-residuals.md) |
 | rebuild / restore / clean 规范 | [`docs/`](../docs/) |
 | 如何贡献、完成定义 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 漏洞报告 | [SECURITY.md](SECURITY.md) |

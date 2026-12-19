@@ -1,12 +1,14 @@
 # 安全策略
 
-**结论：只支持最新 `1.x`；请通过 GitHub 私密安全公告报告漏洞，不要开公开 issue，也不要在 issue 中粘贴在野恶意样本。**
+**结论：只支持最新 `2.x`；请通过 GitHub 私密安全公告报告漏洞，不要开公开 issue，也不要在 issue 中粘贴在野恶意样本。**
+
+**运行时边界：QuickJS 与 Node `vm` 是进程内边界，不是防御恶意代码的安全沙箱；`externalIsolation` 只是 contract / attestation 声明，不创建进程或容器隔离。** 敌对输入必须由宿主置于独立进程或容器中运行。
 
 ## 支持版本
 
 | 版本              | 安全更新 |
 | ----------------- | -------- |
-| `1.x`（最新补丁） | ✅       |
+| `2.x`（最新补丁） | ✅       |
 | 更早版本          | ❌       |
 
 在修复发布前，请给维护者合理的时间；披露时间线会在私密公告中协商。
@@ -55,6 +57,8 @@
 - 第三方混淆器 / 打包器的漏洞。
 - 在宿主环境直接运行不可信样本导致的问题；请使用容器或隔离环境。
 - 社会工程、物理访问、第三方服务配置错误。
+
+**边界说明：** QuickJS 与 `vm` 的隔离是进程内边界，不是 hostile-code 安全沙箱；`externalIsolation` / `RuntimeBoundaryContract` 只是 contract / attestation 校验（`processIsolated` 恒为 `false`），不会创建外部进程或容器。需要隔离敌对输入时，必须由宿主集成独立进程或容器运行器。
 
 引擎的完整威胁模型、隔离假设与证明义务见 [`docs/engine-verification.md`](../docs/engine-verification.md)；本节只定义报告范围与失效模式。
 

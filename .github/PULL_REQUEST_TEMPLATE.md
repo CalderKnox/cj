@@ -46,5 +46,8 @@
 
 - [ ] 命令 / 目录结构变化已更新 `README.md`；CLI 选项 / 模式变化已同步 `OPTION_SPECS`、`--help` 与 `docs/cli.md` 中的模式说明。
 - [ ] 架构 / 不变量变化已更新相关门禁、规格或测试；工作流变化已更新 `AGENTS.md`。
+- [ ] 若计划状态、证据 runId 或新鲜度变化，已同步 [状态登记表](../docs/status-registry.md) 与本体事实。
+- [ ] 运行 / 证据解释变化已同步 [V&V 运行手册](../docs/vv-runbook.md)；新增残余已记入 [历史残余](../docs/historical-residuals.md)。
+- [ ] 若涉及 CD / release 或打包，[artifact manifest](../.github/scripts/assert-artifact-manifest.mjs) 字段、`release-rebuild` 策略与文档保持一致。
 - [ ] 用户可见变化已记入 `CHANGELOG.md` 的 Unreleased。
 - [ ] PR 带有类型标签（`feature` / `bug` / `test` / `documentation` / `dependencies` 等），用于自动发布说明。
