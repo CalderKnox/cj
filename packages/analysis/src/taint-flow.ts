@@ -30,13 +30,7 @@ import type {
   TaintSharedContext,
 } from "./taint-types.js";
 
-/**
- * 表达式求值、CFG 迁移与单调不动点求解。
- *
- * MECE 定位：本模块只把“一个 CFG 节点如何改变污点状态”以及“前向传播到
- * 收敛”实现出来；sink 报告、过程间摘要与配置匹配分别在其他 `taint-*` 模块。
- *
- */
+/** 表达式求值、CFG 迁移与单调不动点求解；sink 报告与过程间摘要位于其他 taint-* 模块。 */
 
 type EvalExpr = (
   path: NodePath<t.Node | null> | null | undefined,
@@ -48,10 +42,7 @@ function isExpressionType(type: unknown): type is string {
   return typeof type === "string" && type.endsWith("Expression");
 }
 
-/**
- * 求值一个表达式的污点，并执行其中内嵌赋值的状态副作用。
- *
- */
+/** 求值一个表达式的污点，并执行其中内嵌赋值的状态副作用。 */
 export const evalExpr: EvalExpr = (path, state, ctx) => {
   if (!path?.node) {
     return emptyInfo();
@@ -101,7 +92,12 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
       const objectInfo = evalExpr(path.get("object"), state, ctx);
 
       if (node.computed) {
-        evalExpr(path.get("property"), state, ctx);
+        evalMaybeSkipped(
+          path.get("property"),
+          state,
+          ctx,
+          node.type === "OptionalMemberExpression"
+        );
       }
 
       return joinInfo(objectInfo, { ...emptyInfo(), unknown: true });
@@ -272,10 +268,7 @@ function replaceState(
   }
 }
 
-/**
- * 条件表达式只有一支会执行：两支必须在各自的状态副本上求值后 join，
- * 否则后求值一支的干净写入会覆盖另一支的污点。
- */
+/** 条件表达式只有一支会执行：两支各自求值后 join，避免干净写入覆盖污点。 */
 function evalConditional(
   path: NodePath<t.ConditionalExpression>,
   state: Map<string, TaintInfo>,
@@ -345,6 +338,8 @@ function evalCall(
   // JS 先求值 callee（含成员 receiver 与计算键），再求值实参；callee 中的
   // 赋值等副作用必须写回状态，否则后续读取会漏掉污点。
   const receiver = evaluateCallee(path.get("callee"), state, ctx);
+  const skipped =
+    path.node.type === "OptionalCallExpression" ? cloneState(state) : null;
   const argumentPaths = path.get("arguments");
 
   const argumentInfos = argumentPaths.map((argument) => {
@@ -357,6 +352,10 @@ function evalCall(
 
     return evalExpr(target, state, ctx);
   });
+
+  if (skipped) {
+    replaceState(state, joinState(skipped, state));
+  }
 
   const policy = taintPolicyOf(callee, ctx.spec);
   ctx.observer?.onCall?.({
@@ -441,7 +440,12 @@ function evaluateCallee(
     const receiver = evalExpr(calleePath.get("object"), state, ctx);
 
     if (node.computed) {
-      evalExpr(calleePath.get("property"), state, ctx);
+      evalMaybeSkipped(
+        calleePath.get("property"),
+        state,
+        ctx,
+        node.type === "OptionalMemberExpression"
+      );
     }
 
     return receiver;
@@ -453,16 +457,14 @@ function evaluateCallee(
   return emptyInfo();
 }
 
-/**
- * 静态访问路径只读取绑定表，但仍需执行对象链中计算键的副作用。
- */
+/** 静态访问路径只读取绑定表，但仍需执行对象链中计算键的副作用。 */
 function evaluateMemberChainSideEffects(
   path: NodePath<t.Node | null> | null | undefined,
   state: Map<string, TaintInfo>,
   ctx: TaintEvaluationContext
 ) {
   let current: NodePath<t.Node | null> | null | undefined = path;
-  const computedKeys: NodePath<t.Node | null>[] = [];
+  const computedKeys: [NodePath<t.Node | null>, boolean][] = [];
 
   while (
     current?.node &&
@@ -470,7 +472,10 @@ function evaluateMemberChainSideEffects(
       current.node.type === "OptionalMemberExpression")
   ) {
     if (current.node.computed) {
-      computedKeys.push(current.get("property"));
+      computedKeys.push([
+        current.get("property"),
+        current.node.type === "OptionalMemberExpression",
+      ]);
     }
 
     current = current.get("object");
@@ -478,27 +483,31 @@ function evaluateMemberChainSideEffects(
 
   // 对象链由内向外求值：内层计算键先于外层。
   for (let index = computedKeys.length - 1; index >= 0; index -= 1) {
-    evalExpr(computedKeys[index], state, ctx);
+    const entry = computedKeys[index];
+
+    if (entry) {
+      evalMaybeSkipped(entry[0], state, ctx, entry[1]);
+    }
   }
 }
 
-function targetName(path: NodePath<t.Node | null> | null | undefined) {
-  const node = path?.node;
-
-  if (!node) {
-    return null;
+/** 可选链可能短路：被跳过的子表达式副作用按“可能执行”合并状态。 */
+function evalMaybeSkipped(
+  path: NodePath<t.Node | null> | null | undefined,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext,
+  skipped: boolean
+) {
+  if (!skipped) {
+    evalExpr(path, state, ctx);
+    return;
   }
-
-  if (t.isIdentifier(node)) {
-    return node.name;
-  }
-
-  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
-    return staticName(node);
-  }
-
-  return null;
+  const before = cloneState(state);
+  evalExpr(path, state, ctx);
+  replaceState(state, joinState(before, state));
 }
+
+const LOGICAL_ASSIGNMENT_OPERATORS = new Set(["&&=", "||=", "??="]);
 
 function evalAssignment(
   path: NodePath<t.AssignmentExpression>,
@@ -519,13 +528,18 @@ function evalAssignment(
 
   // 复合赋值在 RHS 求值前读取左值旧值。
   const previous =
-    node.operator === "="
-      ? null
-      : lookupRead(accessPath, targetName(leftPath), state, ctx);
+    node.operator === "=" ? null : lookupRead(accessPath, null, state, ctx);
+  const skipped = LOGICAL_ASSIGNMENT_OPERATORS.has(node.operator)
+    ? cloneState(state)
+    : null;
   const rightInfo = evalExpr(path.get("right"), state, ctx);
   const info = previous ? joinInfo(previous, rightInfo) : rightInfo;
 
   writeTarget(leftPath, cloneInfo(info), state, ctx, !directMember);
+
+  if (skipped) {
+    replaceState(state, joinState(skipped, state));
+  }
 
   return info;
 }
@@ -550,9 +564,7 @@ function evalUpdate(
   return info;
 }
 
-/**
- * 求值赋值目标成员表达式的对象 / 计算键（副作用写回状态）。
- */
+/** 求值赋值目标成员表达式的对象 / 计算键（副作用写回状态）。 */
 function evaluateTargetEffects(
   path: NodePath<t.Node | null> | null | undefined,
   state: Map<string, TaintInfo>,
@@ -721,9 +733,7 @@ function writeTarget(
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* CFG 迁移与不动点                                                    */
-/* ------------------------------------------------------------------ */
+/* CFG 迁移与不动点 */
 
 function transferNode(
   node: TaintCFGNode,
@@ -813,7 +823,9 @@ function transferNode(
       ) {
         const declaration = path.get("declaration");
 
-        if (declaration?.node?.type === "VariableDeclaration") {
+        if (declaration?.node && isClassNode(declaration.node)) {
+          evalClass(declaration, state, ctx);
+        } else if (declaration?.node?.type === "VariableDeclaration") {
           evalDeclaration(declaration, state, ctx);
         } else if (
           declaration?.node &&
@@ -862,7 +874,6 @@ function evalClass(
   }
 
   const elements = pathArray(body);
-  const keyPaths: NodePath<t.Node>[] = [];
 
   for (const elementPath of elements) {
     const element = elementPath?.node;
@@ -871,13 +882,9 @@ function evalClass(
       const keyPath = elementPath.get("key");
 
       if (!Array.isArray(keyPath) && keyPath?.node) {
-        keyPaths.push(keyPath);
+        evalExpr(keyPath, state, ctx);
       }
     }
-  }
-
-  for (const keyPath of keyPaths) {
-    evalExpr(keyPath, state, ctx);
   }
 
   for (const elementPath of elements) {
@@ -1150,10 +1157,7 @@ function evalIteration(
   }
 }
 
-/**
- * 按 CFG 实际求值顺序重放每个可达节点，供 finding 收集与过程间实参读取。
- *
- */
+/** 按 CFG 实际求值顺序重放每个可达节点，供 finding 收集与过程间实参读取。 */
 export function observeEvaluation(
   cfg: TaintFunctionCFG,
   ctx: TaintEvaluationContext,
@@ -1183,10 +1187,7 @@ export function observeEvaluation(
   }
 }
 
-/**
- * 求解单张 CFG 的污点不动点，并返回最终 in/out 状态。
- *
- */
+/** 求解单张 CFG 的污点不动点，并返回最终 in/out 状态。 */
 export function runAnalysis(
   cfg: TaintFunctionCFG,
   refs: TaintReferenceIndex,

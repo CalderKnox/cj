@@ -736,3 +736,183 @@ describe("taint side-effect and fail-closed coverage", () => {
     expect(fallback.findings).toHaveLength(1);
   });
 });
+
+describe("taint short-circuit and exported class coverage", () => {
+  it("preserves taint when logical assignment may skip its right side", () => {
+    for (const operator of ["&&=", "||=", "??="]) {
+      const { report } = run(
+        [
+          "let x = document.cookie;",
+          "let flag = 1;",
+          `flag ${operator} (x = 'safe');`,
+          "eval(x);",
+        ].join("\n")
+      );
+
+      expect(report.findings, operator).toHaveLength(1);
+    }
+
+    const mayTaint = run(
+      [
+        "let x = 'safe';",
+        "let flag = 1;",
+        "flag ||= (x = document.cookie);",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const sanitized = run(
+      [
+        "let x = 'safe';",
+        "let flag = 1;",
+        "flag ??= (x = encodeURIComponent(document.cookie));",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const clean = run(
+      [
+        "let x = 'safe';",
+        "let flag = 1;",
+        "flag &&= (x = 'safe');",
+        "flag ||= (x = 'safe');",
+        "flag ??= (x = 'safe');",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+
+    expect(mayTaint.findings).toHaveLength(1);
+    expect(sanitized.findings).toEqual([]);
+    expect(clean.findings).toEqual([]);
+  });
+
+  it("preserves taint when optional chains skip keys and arguments", () => {
+    const optionalCall = run(
+      [
+        "const fn = null;",
+        "let x = document.cookie;",
+        "fn?.(x = 'safe');",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const optionalKey = run(
+      [
+        "const target = null;",
+        "let x = document.cookie;",
+        "target?.[x = 'safe'];",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const optionalMethod = run(
+      [
+        "const target = null;",
+        "let x = document.cookie;",
+        "target?.m(x = 'safe');",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const dynamicKey = run(
+      [
+        "const getTarget = () => null;",
+        "let x = document.cookie;",
+        "getTarget()?.[x = 'safe'];",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const chainKey = run(
+      [
+        "const target = null;",
+        "let x = document.cookie;",
+        "target?.m[x = 'safe'];",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const calleeKey = run(
+      [
+        "const target = null;",
+        "let x = document.cookie;",
+        "target?.[x = 'safe']();",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+
+    for (const report of [
+      optionalCall,
+      optionalKey,
+      optionalMethod,
+      dynamicKey,
+      chainKey,
+      calleeKey,
+    ]) {
+      expect(report.findings).toHaveLength(1);
+    }
+
+    const executedKey = run(
+      [
+        "const target = {};",
+        "let x;",
+        "target?.[x = document.cookie];",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const parenthesizedKey = run(
+      [
+        "const target = null;",
+        "let x = document.cookie;",
+        "(target?.m)[x = 'safe'];",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const clean = run(
+      [
+        "const fn = null;",
+        "const target = null;",
+        "let x = 'safe';",
+        "fn?.(x = 'safe');",
+        "target?.[x = 'safe'];",
+        "target?.m(x = 'safe');",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+
+    expect(executedKey.findings).toHaveLength(1);
+    expect(parenthesizedKey.findings).toEqual([]);
+    expect(clean.findings).toEqual([]);
+  });
+
+  it("evaluates exported class declarations and default classes", () => {
+    const named = buildFixture(
+      [
+        "let x = 'safe';",
+        "export class C {",
+        "  [x = document.cookie]() {}",
+        "  static { x = document.cookie; }",
+        "}",
+        "eval(x);",
+      ].join("\n"),
+      { sourceType: "module" }
+    );
+    const defaultClass = buildFixture(
+      [
+        "let x = 'safe';",
+        "export default class {",
+        "  static { x = document.cookie; }",
+        "}",
+        "eval(x);",
+      ].join("\n"),
+      { sourceType: "module" }
+    );
+    const clean = buildFixture(
+      [
+        "let x = 'safe';",
+        "export class C {",
+        "  static { x = encodeURIComponent(document.cookie); }",
+        "}",
+        "eval(x);",
+      ].join("\n"),
+      { sourceType: "module" }
+    );
+
+    expect(analyzeTaint(named.program).findings).toHaveLength(1);
+    expect(analyzeTaint(defaultClass.program).findings).toHaveLength(1);
+    expect(analyzeTaint(clean.program).findings).toEqual([]);
+  });
+});
