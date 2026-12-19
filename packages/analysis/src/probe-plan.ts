@@ -13,6 +13,7 @@
  * 确定、可哈希。
  */
 
+import * as t from "@babel/types";
 import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
 import { positiveInteger } from "@cj/core/shared/budgets.js";
 
@@ -874,7 +875,7 @@ function parameterIndex(cfg: FunctionCFG, ir: ProgramIR | null) {
       : null;
   const byKey = new Map<string, number>();
   const byName = new Map<string, number>();
-  let index = 0;
+  const slots = parameterSlots(cfg);
 
   for (const definition of asList(references?.entryDefs)) {
     if (!definition || typeof definition !== "object") {
@@ -885,23 +886,58 @@ function parameterIndex(cfg: FunctionCFG, ir: ProgramIR | null) {
       continue;
     }
 
+    // 解构参数里的标识符共享同一个运行时实参，不能各自占一个位置槽位。
+    const slot = slots.get(definition.node);
+
+    if (slot == null) {
+      continue;
+    }
+
     if (
       typeof definition.bindingKey === "string" &&
       !byKey.has(definition.bindingKey)
     ) {
-      byKey.set(definition.bindingKey, index);
+      byKey.set(definition.bindingKey, slot);
     }
 
     if (typeof definition.name === "string" && !byName.has(definition.name)) {
-      byName.set(definition.name, index);
+      byName.set(definition.name, slot);
     }
-
-    index++;
   }
 
   const result: ParameterIndex = { byKey, byName };
 
   return result;
+}
+
+function parameterSlots(cfg: FunctionCFG) {
+  const slots = new Map<t.Node, number>();
+
+  if (!t.isFunction(cfg.node)) {
+    return slots;
+  }
+
+  cfg.node.params.forEach((param, index) => {
+    const identifier = directParameterIdentifier(param);
+
+    if (identifier) {
+      slots.set(identifier, index);
+    }
+  });
+
+  return slots;
+}
+
+function directParameterIdentifier(param: t.Node | null | undefined) {
+  if (t.isIdentifier(param)) {
+    return param;
+  }
+
+  if (t.isAssignmentPattern(param) && t.isIdentifier(param.left)) {
+    return param.left;
+  }
+
+  return null;
 }
 
 function createFuzzPlan(

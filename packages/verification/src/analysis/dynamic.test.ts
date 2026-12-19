@@ -7,6 +7,8 @@ import { sourceHash } from "@cj/analysis/dynamic.js";
 import type { DynamicObservationInput } from "@cj/analysis/dynamic.js";
 import { describe, expect, it } from "vitest";
 
+import { buildFixture } from "./helpers.js";
+
 function dynamicOf(report: ReturnType<typeof analyzeProgram>) {
   const dynamic = report.dynamic;
 
@@ -401,5 +403,109 @@ describe("crossValidateDynamic direct API", () => {
     expect(report.complete).toBe(false);
     expect(report.unmatched).toBe(1);
     expect(JSON.parse(JSON.stringify(report))).toEqual(report);
+  });
+
+  it("keeps complete only for internally consistent normalized observations", () => {
+    const normalized = normalizeDynamicObservations(
+      { sourceHash: "hash-a", complete: true, branches: [], taint: [] },
+      {},
+      { sourceHash: "hash-a" }
+    );
+    const valid = crossValidateDynamic({
+      sourceHash: "hash-a",
+      observations: normalized,
+    });
+
+    expect(valid.complete).toBe(true);
+
+    const forgedTruncated = crossValidateDynamic({
+      sourceHash: "hash-a",
+      observations: { ...normalized, truncated: true },
+    });
+
+    expect(forgedTruncated.complete).toBe(false);
+    expect(forgedTruncated.state).toBe("degraded");
+
+    const forgedLimitations = crossValidateDynamic({
+      sourceHash: "hash-a",
+      observations: { ...normalized, limitations: ["dynamic-unbound"] },
+    });
+
+    expect(forgedLimitations.complete).toBe(false);
+    expect(forgedLimitations.limitations).toContain("dynamic-unbound");
+
+    const forgedUnbound = crossValidateDynamic({
+      sourceHash: "hash-a",
+      observations: { ...normalized, unbound: true },
+    });
+
+    expect(forgedUnbound.complete).toBe(false);
+  });
+
+  it("flags malformed abstract branch verdicts instead of inventing contradictions", () => {
+    const source = "function f(x) { if (x) { return 1; } return 2; }";
+    const fixture = buildFixture(source);
+    const cfg = fixture.functions.find((entry) => entry.name === "f");
+
+    if (!cfg) {
+      throw new Error("missing f cfg");
+    }
+
+    const testNode = cfg.nodes.find((node) => node.kind === "test");
+
+    if (!testNode) {
+      throw new Error("missing test node");
+    }
+
+    const hash = sourceHash(source);
+    const observations = {
+      sourceHash: hash,
+      complete: true,
+      branches: [{ nodeId: testNode.id, taken: true as const }],
+    };
+    // SAFETY: the crafted map intentionally bypasses the typed option contract
+    // to exercise runtime validation of malformed branch verdicts.
+    const valid = crossValidateDynamic({
+      functions: fixture.functions,
+      abstractResults: new Map([
+        [
+          cfg.id,
+          {
+            branchFeasibility: new Map([[testNode.id, "both"]]),
+            complete: true,
+          },
+        ],
+      ]) as never,
+      sourceHash: hash,
+      observations,
+    });
+
+    expect(valid.complete).toBe(true);
+    expect(valid.contradicted).toBe(0);
+
+    // SAFETY: crafted malformed verdict map for runtime rejection coverage.
+    const malformed = crossValidateDynamic({
+      functions: fixture.functions,
+      abstractResults: new Map([
+        [
+          cfg.id,
+          {
+            branchFeasibility: new Map([[testNode.id, "bogus"]]),
+            complete: true,
+          },
+        ],
+      ]) as never,
+      sourceHash: hash,
+      observations,
+    });
+
+    expect(malformed.complete).toBe(false);
+    expect(malformed.limitations).toContain("dynamic-malformed");
+    expect(malformed.contradicted).toBe(0);
+    expect(
+      malformed.findings.some(
+        (finding) => finding.code === "dynamic-contradiction"
+      )
+    ).toBe(false);
   });
 });

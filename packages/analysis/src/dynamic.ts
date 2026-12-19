@@ -4,6 +4,10 @@ import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import type { AbstractInterpretationResult } from "./abstract-interpretation.js";
 import type { FunctionCFG, CFGNode } from "./cfg.js";
+import {
+  abstractBranchVerdict,
+  isValidAbstractBranchEntry,
+} from "./cross-validate.js";
 import { provenanceOf } from "./provenance.js";
 import type { AnalysisProvenance, AnalysisState } from "./provenance.js";
 import { toSerializable, uniqueSorted } from "./report.js";
@@ -515,11 +519,7 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
   const limitations = [...observations.limitations];
   if (
     [...abstractResults.values()].some(
-      (entry) =>
-        !entry ||
-        typeof entry !== "object" ||
-        Array.isArray(entry) ||
-        !(entry.branchFeasibility instanceof Map)
+      (entry) => !isValidAbstractBranchEntry(entry)
     ) ||
     [...symbolicResults.values()].some((entry) => !isValidSymbolicEntry(entry))
   ) {
@@ -552,11 +552,10 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
       if (!entry) {
         continue;
       }
-      const abstractEntry = abstractResults.get(entry.cfg.id);
-      const abstractVerdict =
-        abstractEntry?.branchFeasibility instanceof Map
-          ? abstractEntry.branchFeasibility.get(entry.node.id)
-          : undefined;
+      const abstractVerdict = abstractBranchVerdict(
+        abstractResults.get(entry.cfg.id),
+        entry.node.id
+      );
       const symbolicInfeasible = infeasibleDirections(
         symbolicResults.get(entry.cfg.id),
         entry.node.id
@@ -613,6 +612,9 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
   const complete =
     !malformed &&
     observations.complete &&
+    !observations.unbound &&
+    !observations.truncated &&
+    observations.limitations.length === 0 &&
     unmatched === 0 &&
     ambiguous === 0 &&
     contradicted === 0 &&
@@ -1236,6 +1238,11 @@ function resolveObservations(
   if (isNormalizedObservations(value)) {
     // SAFETY: shape guard establishes every NormalizedDynamicObservations field.
     const normalized = value as NormalizedDynamicObservations;
+    // 已声明 unbound 的归一化证据不能重新归一化成 bound（相同 hash 会掩盖
+    // 拒绝标记）；原样保留，让调用方继续按 unbound 失败关闭。
+    if (normalized.unbound === true) {
+      return normalized;
+    }
     if (
       normalized.unbound === false &&
       (expectedHash == null || normalized.sourceHash === expectedHash)

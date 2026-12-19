@@ -266,4 +266,34 @@ describe(createProbePlan, () => {
 
     expect(JSON.stringify(again)).toBe(JSON.stringify(probePlan));
   });
+
+  it("keeps positional slots aligned after a destructured parameter", () => {
+    const { probePlan } = plan(`
+      function f({ a, b }, c) {
+        if (c === 42) { return 1; }
+        return 2;
+      }
+    `);
+    const seed = defined(
+      probePlan.seeds.find((entry) => entry.args?.[1] === 42)
+    );
+
+    expect(seed.args).toEqual([null, 42]);
+    expect(seed.args[2]).toBeUndefined();
+  });
+
+  it("refuses to bind destructured parameter names to scalar argument slots", () => {
+    const { probePlan } = plan(`
+      function f({ a, b }) {
+        if (a === 5) { return 1; }
+        return 2;
+      }
+    `);
+
+    expect(
+      probePlan.seeds.some(
+        (entry) => entry.args.length === 1 && entry.args[0] === 5
+      )
+    ).toBe(false);
+  });
 });

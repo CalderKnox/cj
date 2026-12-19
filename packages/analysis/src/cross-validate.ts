@@ -319,15 +319,53 @@ function compareCrossValidateFunction(
     : null;
 }
 
-function isBranchVerdict(
-  value: BranchVerdict | undefined
-): value is BranchVerdict {
+/** 判断值是否为已知分支可行性裁决。 */
+export function isBranchVerdict(value: unknown): value is BranchVerdict {
   return (
     value === "true" ||
     value === "false" ||
     value === "infeasible" ||
     value === "both"
   );
+}
+
+/** 校验抽象结果的 branchFeasibility 映射形状与取值，供动态层共用。 */
+export function isValidAbstractBranchEntry(
+  entry: AbstractResult | null | undefined
+) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return false;
+  }
+
+  const feasibility: unknown = Reflect.get(entry, "branchFeasibility");
+
+  if (!(feasibility instanceof Map)) {
+    return false;
+  }
+
+  // SAFETY: instanceof Map() narrows the runtime value; entries are checked below.
+  for (const [nodeId, verdict] of feasibility as Map<unknown, unknown>) {
+    if (!Number.isInteger(nodeId) || !isBranchVerdict(verdict)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/** 读取抽象结果里合法的分支可行性结论；畸形或缺失一律返回 undefined。 */
+export function abstractBranchVerdict(
+  entry: AbstractResult | null | undefined,
+  nodeId: number
+) {
+  const feasibility =
+    entry && typeof entry === "object" && !Array.isArray(entry)
+      ? Reflect.get(entry, "branchFeasibility")
+      : null;
+  const verdict: unknown =
+    feasibility instanceof Map ? feasibility.get(nodeId) : null;
+
+  return isBranchVerdict(verdict) ? verdict : undefined;
 }
 
 function parseAbstractResult(value: AbstractResult | undefined) {

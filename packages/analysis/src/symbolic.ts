@@ -837,8 +837,26 @@ function bindIteration(
       evaluateSymbolic(right, state, ctx);
     }
     recordImplicitEffect(state, ctx);
-    bindPattern(pathValue(path, "left"), state, ctx);
+    bindIterationTarget(pathValue(path, "left"), state, ctx);
   }
+}
+
+function bindIterationTarget(
+  left: TracePath | null,
+  state: Map<string, SymbolicValue>,
+  ctx: SymbolicRunContext
+) {
+  if (left?.node && t.isVariableDeclaration(left.node)) {
+    // `for (const x of xs)` 每次迭代都重新绑定声明变量；共享稳定符号会让
+    // 后续迭代复用上一轮的路径约束并误剪可行分支。
+    for (const declarator of pathValues(left, "declarations")) {
+      bindPattern(pathValue(declarator, "id"), state, ctx, null);
+    }
+
+    return;
+  }
+
+  bindPattern(left, state, ctx);
 }
 
 function evaluateAt(

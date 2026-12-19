@@ -620,4 +620,63 @@ describe("executeSymbolically: budgets and determinism", () => {
     ).toBe(false);
     expect(result.paths).toHaveLength(2);
   });
+
+  it("rebinds declared for-of loop variables freshly on every iteration", () => {
+    const fixture = buildFixture(`
+      function f(arr) {
+        let y = 0;
+        for (const x of arr) {
+          if (x === 5) { y = 1; }
+        }
+        return y;
+      }
+    `);
+    const fn = defined(findFunction(fixture.functions, "f"));
+    const result = executeSymbolically(fn);
+    const test = defined(firstNodeOfKind(fn, "test"));
+    const mixed = result.paths.some((path) => {
+      const directions = new Set(
+        path.branches
+          .filter((branch) => branch.nodeId === test.id)
+          .map((branch) => branch.taken)
+      );
+
+      return directions.has("true") && directions.has("false");
+    });
+
+    expect(mixed).toBe(true);
+    expect(result.prunedBranches).toEqual([]);
+  });
+
+  it("still prunes a contradictory branch within one loop iteration", () => {
+    const fixture = buildFixture(`
+      function g(arr) {
+        for (const x of arr) {
+          if (x === 5) {
+            if (x !== 5) { return 1; }
+          }
+        }
+        return 2;
+      }
+    `);
+    const fn = defined(findFunction(fixture.functions, "g"));
+    const result = executeSymbolically(fn);
+    const inner = defined(
+      fn.nodes.find(
+        (node) =>
+          node.kind === "test" &&
+          node.node?.type === "BinaryExpression" &&
+          node.node.operator === "!=="
+      )
+    );
+
+    expect(
+      result.prunedBranches.some(
+        (entry) =>
+          entry.nodeId === inner.id &&
+          entry.taken === "true" &&
+          entry.reason === "infeasible-constraint"
+      )
+    ).toBe(true);
+  });
 });
