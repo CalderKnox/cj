@@ -479,10 +479,11 @@ function runQuickJSOutcome(
   const { vm, limits, state } = session;
   const carriedAsyncError = state.asyncError;
   const carriedAsyncTruncated = state.asyncTruncated;
-  const carriedSettleTruncated = state.settleTruncated;
   state.budget = createInterruptBudget(limits.timeoutMs);
   state.interrupted = false;
-  state.settleTruncated = carriedAsyncError ? carriedSettleTruncated : false;
+  // settleTruncated can also be set by multiple pending rejections consumed
+  // through takeAsyncError(); keep it so the next observation stays
+  // hard-truncated. asyncTruncated only describes a single carried error.
   state.asyncTruncated = carriedAsyncError ? carriedAsyncTruncated : false;
   state.settling = false;
   state.asyncError = carriedAsyncError;

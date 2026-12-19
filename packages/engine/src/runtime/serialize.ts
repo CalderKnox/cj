@@ -873,6 +873,22 @@ function decodeArray(
   return result;
 }
 
+/**
+ * Escape literal string keys that would otherwise collide with the reserved
+ * `@symbol:` namespaces. Any leading backslash run before `@symbol:` grows by
+ * one so that decoded symbol keys (which always start with `@symbol:`) stay
+ * distinguishable from every literal guest string key.
+ */
+function encodeDecodedStringKey(key: string) {
+  let index = 0;
+
+  while (key.charAt(index) === "\\") {
+    index += 1;
+  }
+
+  return key.slice(index).startsWith("@symbol:") ? `\\${key}` : key;
+}
+
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
 function objectEntry(entry: unknown, limits: DecodeLimits, state: DecodeState) {
   if (!Array.isArray(entry) || types.isProxy(entry)) {
@@ -904,7 +920,7 @@ function objectEntry(entry: unknown, limits: DecodeLimits, state: DecodeState) {
   }
 
   const label = boundString(rawKey.value, state, limits);
-  const key = isSymbolKey ? `@symbol:${label}` : label;
+  const key = isSymbolKey ? `@symbol:${label}` : encodeDecodedStringKey(label);
   const value = readField(entry, 1);
 
   if (!value.found) {

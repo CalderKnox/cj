@@ -304,7 +304,13 @@ export async function createClosedRuntime(options: ClosedRuntimeOptions = {}) {
       0
     );
     const logTruncated =
-      droppedLogs > 0 || logs.some((entry) => String(entry.text).endsWith("…"));
+      droppedLogs > 0 ||
+      logs.some(
+        (entry) =>
+          typeof entry.text === "string" &&
+          entry.text.length === sandbox.limits.maxStringLength &&
+          entry.text.endsWith("…")
+      );
 
     const hardTruncated =
       (Boolean(result.truncated) && result.asyncOnlyTruncated !== true) ||
@@ -333,9 +339,8 @@ export async function createClosedRuntime(options: ClosedRuntimeOptions = {}) {
         { ...result, logs, droppedLogs, asyncError },
         state
       ),
-      truncated:
-        hardTruncated || asyncOnlyTruncated || isInterruptedError(asyncError),
-      asyncOnlyTruncated: asyncOnlyTruncated && !isInterruptedError(asyncError),
+      truncated: hardTruncated || asyncOnlyTruncated,
+      asyncOnlyTruncated,
       result: { ...result, logs, droppedLogs, asyncError },
       state,
     } satisfies ClosedMeasurement;
@@ -409,17 +414,6 @@ export function fingerprintResult(
 /** 计算源码哈希，供审计绑定。 */
 export function sourceHash(code: string) {
   return sha256(code);
-}
-
-function isInterruptedError(error: ThrownDescription | null | undefined) {
-  if (!error) {
-    return false;
-  }
-
-  return (
-    /interrupt/i.test(String(error.name ?? "")) ||
-    /interrupt/i.test(String(error.message ?? ""))
-  );
 }
 
 function normalizeSeal(options: ClosedRuntimeOptions) {

@@ -415,7 +415,9 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
   const defaultFilename = browserScriptUrl(options.config);
   const context = createVmContext(options);
   const bridge = createBridgeHelpers(context, limits.timeoutMs);
-  const source = buildEnvironmentSource(options.config, limits, options);
+  const source =
+    options.environmentSource ??
+    buildEnvironmentSource(options.config, limits, options);
   runVmScript(context, source, "cj-engine-bootstrap.js", limits.timeoutMs);
   const captured = capture(context, bridge, limits.timeoutMs);
   runVmScript(
@@ -503,7 +505,15 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
         return null;
       }
       flushPendingAsyncEvents();
-      const error = takeAsyncErrors(asyncSink).errors[0] ?? null;
+      const taken = takeAsyncErrors(asyncSink);
+      // Keep the truncation signal for errors not returned to the caller:
+      // either previously dropped overflow or additional errors discarded by
+      // this single-error API. The next bounded observation reports it.
+      const discarded = taken.dropped + Math.max(0, taken.errors.length - 1);
+      if (discarded > 0) {
+        asyncSink.dropped = Math.min(MAX_ASYNC_ERRORS, discarded);
+      }
+      const error = taken.errors[0] ?? null;
       if (!error) {
         return null;
       }
@@ -946,6 +956,7 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
       [value],
       session.limits.timeoutMs
     );
+    const logResult = drainVmLogs(session);
     const asyncState = takeBoundedAsyncError(session);
     const { value: decoded, truncated } = normalizeResultPayload(
       payload,
@@ -958,8 +969,8 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
       asyncOnlyTruncated:
         asyncState.asyncOnly && !truncated && !asyncState.truncated,
       asyncError: asyncState.asyncError,
-      logs: [],
-      droppedLogs: 0,
+      logs: logResult.entries,
+      droppedLogs: logResult.dropped,
       error: null,
       timedOut: false,
       durationMs: Date.now() - started,
@@ -967,6 +978,7 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
     };
   } catch (error) {
     const info = describeThrown(error);
+    const logResult = drainVmLogs(session);
     const asyncState = takeBoundedAsyncError(session);
     const failure = buildFailure(info.name, info.message, {
       code: info.code ?? undefined,
@@ -980,7 +992,8 @@ function invokeCapturedVm(session: VmSession, handle: EngineHandle) {
         failure.truncated || asyncState.truncated || asyncState.asyncOnly,
       asyncOnlyTruncated: asyncState.asyncOnly && !failure.truncated,
       asyncError: asyncState.asyncError,
-      logs: [],
+      logs: logResult.entries,
+      droppedLogs: logResult.dropped,
     };
   }
 }
