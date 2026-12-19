@@ -5,16 +5,17 @@ import type { File } from "@babel/types";
 import { hashJson } from "@cj/engine/hash.js";
 
 import {
+  createExportCallClassifier,
   createReflectionReadClassifier,
   hasDanglingReference,
   isCjsExportTarget,
-  isGlobalMemberTarget,
   isGlobalObject,
   isGlobalReceiver,
   isGlobalTarget,
   staticMemberName,
   violationAssignmentForBinding,
 } from "./contract-targets.js";
+import type { ContractExportCallTarget } from "./contract-targets.js";
 import type {
   BuildContractOptions,
   Contract,
@@ -30,6 +31,13 @@ import type {
   InternalBindingsPlanLike,
   ModuleLinkageEntry,
 } from "./contract-types.js";
+import {
+  markAssignmentSafety,
+  markExportCallSides,
+  markResolvedExportCalls,
+  markWriteTargets,
+} from "./contract-writes.js";
+import type { ExportCallMarks } from "./contract-writes.js";
 
 export type {
   BuildContractOptions,
@@ -638,6 +646,7 @@ function collectAliasNames(
 function collectInternalBindingSafety(ast: File, names: readonly string[]) {
   const nameSet = new Set(names);
   const classifyReflection = createReflectionReadClassifier(ast);
+  const classifyExportCall = createExportCallClassifier(ast);
   const safety: Record<string, InternalBindingSafety> = Object.fromEntries(
     names.map((name) => [
       name,
@@ -783,7 +792,7 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
         markAll("dynamicRead");
       }
       handleReflectionRead(path);
-      markExportCallSafety(path, exportCallMarks);
+      markExportCallSafety(path, exportCallMarks, classifyExportCall);
     },
     OptionalCallExpression(path) {
       const { callee } = path.node;
@@ -794,7 +803,7 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
         markAll("dynamicRead");
       }
       handleReflectionRead(path);
-      markExportCallSafety(path, exportCallMarks);
+      markExportCallSafety(path, exportCallMarks, classifyExportCall);
     },
     NewExpression(path) {
       if (
@@ -826,11 +835,22 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
       markExportDefaultSafety(path, nameSet, mark, markReferencesExported);
     },
     AssignmentExpression(path) {
-      markAssignmentSafety(
+      markAssignmentSafety(path, exportCallMarks);
+    },
+    ForInStatement(path) {
+      markWriteTargets(
+        path.get("left"),
+        [path.get("right")],
         path,
-        markExportedExpression,
-        markReferencesExported,
-        markReferences
+        exportCallMarks
+      );
+    },
+    ForOfStatement(path) {
+      markWriteTargets(
+        path.get("left"),
+        [path.get("right")],
+        path,
+        exportCallMarks
       );
     },
   });
@@ -845,55 +865,36 @@ type SafetyMarkReferences = (
 ) => void;
 type SafetyMarkExported = (nodePath: NodePath | null | undefined) => void;
 
-interface ExportCallMarks {
-  markExportedExpression: SafetyMarkExported;
-  markReferencesExported: SafetyMarkExported;
-  markReferences: SafetyMarkReferences;
-}
-
-function markExportCallSides(
-  values: readonly (NodePath | null | undefined)[],
-  keys: readonly (NodePath | null | undefined)[],
-  exported: boolean,
-  hostObserved: boolean,
-  marks: ExportCallMarks
-) {
-  for (const valuePath of values) {
-    if (exported) {
-      marks.markExportedExpression(valuePath);
-    }
-    if (hostObserved) {
-      marks.markReferences(valuePath, "hostObserved");
-    }
-  }
-  for (const keyPath of keys) {
-    if (exported) {
-      marks.markReferencesExported(keyPath);
-    }
-    if (hostObserved) {
-      marks.markReferences(keyPath, "hostObserved");
-    }
-  }
-}
-
 function markExportCallSafety(
   path: NodePath<t.CallExpression | t.OptionalCallExpression>,
-  marks: ExportCallMarks
+  marks: ExportCallMarks,
+  classifyExportCall: (
+    path: NodePath<t.CallExpression | t.OptionalCallExpression>
+  ) => readonly ContractExportCallTarget[]
 ) {
   const { callee } = path.node;
   const calleePath = path.get("callee");
-  if (
-    !calleePath.isMemberExpression() &&
-    !calleePath.isOptionalMemberExpression()
-  ) {
-    return;
-  }
-  const receiver = calleePath.node.object;
-  const method = staticMemberName(callee);
   const args = path.get("arguments");
   const target = path.node.arguments[0];
   const cjsTarget = isCjsExportTarget(target, path.scope);
   const globalTarget = isGlobalTarget(target, path);
+  if (
+    !calleePath.isMemberExpression() &&
+    !calleePath.isOptionalMemberExpression()
+  ) {
+    if (cjsTarget || globalTarget) {
+      markResolvedExportCalls(
+        classifyExportCall(path),
+        args,
+        cjsTarget,
+        globalTarget,
+        marks
+      );
+    }
+    return;
+  }
+  const receiver = calleePath.node.object;
+  const method = staticMemberName(callee);
   if (!method) {
     const globalReceiver =
       isGlobalReceiver(receiver, path.scope, "Object") ||
@@ -1052,26 +1053,6 @@ function markExportDefaultSafety(
     }
   }
   markReferencesExported(path.get("declaration"));
-}
-
-function markAssignmentSafety(
-  path: NodePath<t.AssignmentExpression>,
-  markExportedExpression: SafetyMarkExported,
-  markReferencesExported: SafetyMarkExported,
-  markReferences: SafetyMarkReferences
-) {
-  if (isCjsExportTarget(path.node.left, path.scope)) {
-    markExportedExpression(path.get("right"));
-    const left = path.get("left");
-    // 把导出对象赋给本地别名并不导出该别名自身；只有通过成员写入
-    // （如 `e.x = secret`）才让别名引用的内部绑定变为宿主可观察。
-    if (!left.isIdentifier()) {
-      markReferencesExported(left);
-    }
-  }
-  if (isGlobalMemberTarget(path.node.left, path)) {
-    markReferences(path.get("right"), "hostObserved");
-  }
 }
 
 // SAFETY: VariableDeclarator.init is always a child NodePath.

@@ -6,7 +6,10 @@ import {
   deobfuscateAsyncWithEvidence,
 } from "@cj/restore/deobfuscate.js";
 import { buildContract, checkContract } from "@cj/restore/model/contract.js";
-import { rangeContainsUnobservableWrite } from "@cj/restore/reduction-observability.js";
+import {
+  collectUnobservableEffectStarts,
+  rangeContainsUnobservableWrite,
+} from "@cj/restore/reduction-observability.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 type FuzzResult = Awaited<
@@ -718,5 +721,254 @@ describe("clean sandbox · fuzz rejection evidence retention", () => {
             entry.check === "fuzz-differential"
         )
     ).toBe(true);
+  });
+});
+
+describe("contract safety · module aliases and destructuring writes", () => {
+  it("refuses removing a binding exported through an aliased module object", () => {
+    for (const [before, after] of [
+      [
+        `let hidden = 1; const m = module; m.exports = hidden;`,
+        `const m = module; m.exports = 1;`,
+      ],
+      [
+        `let hidden = 1; const m = module; const e = m.exports; e.x = hidden;`,
+        `const m = module; const e = m.exports; e.x = 1;`,
+      ],
+    ] as const) {
+      const result = checkRemoved(before, after, ["hidden"]);
+
+      expect(result.ok).toBe(false);
+      expect(result.failure).toMatchObject({
+        check: "internalBindings",
+        reason: "internal-binding-exported",
+      });
+    }
+  });
+
+  it("accepts removing a binding unrelated to an aliased module object", () => {
+    const result = checkRemoved(
+      `let hidden = 1; const m = module; m.exports = 1;`,
+      `const m = module; m.exports = 1;`,
+      ["hidden"]
+    );
+
+    expect(result.ok).toBe(true);
+  });
+
+  it("refuses removing a binding written through destructured global / export targets", () => {
+    for (const [before, after, reason] of [
+      [
+        `let hidden = 1; ({ a: globalThis.leak } = { a: hidden });`,
+        `({ a: globalThis.leak } = { a: 1 });`,
+        "internal-binding-host-observed",
+      ],
+      [
+        `let hidden = 1; ({ a: module.exports.leak } = { a: hidden });`,
+        `({ a: module.exports.leak } = { a: 1 });`,
+        "internal-binding-exported",
+      ],
+      [
+        `let hidden = 1; for (globalThis.leak of [hidden]) {}`,
+        `for (globalThis.leak of [1]) {}`,
+        "internal-binding-host-observed",
+      ],
+      [
+        `let hidden = 1; for (module.exports.leak of [hidden]) {}`,
+        `for (module.exports.leak of [1]) {}`,
+        "internal-binding-exported",
+      ],
+    ] as const) {
+      const result = checkRemoved(before, after, ["hidden"]);
+
+      expect(result.ok, before).toBe(false);
+      expect(result.failure, before).toMatchObject({
+        check: "internalBindings",
+        reason,
+      });
+    }
+  });
+
+  it("accepts removing a binding consumed by a local destructuring target", () => {
+    const result = checkRemoved(
+      `let hidden = 1; let local; ({ a: local } = { a: hidden });`,
+      `let local; ({ a: local } = { a: 1 });`,
+      ["hidden"]
+    );
+
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe("contract safety · aliased reflection export calls", () => {
+  it("refuses exporting through an aliased Object / Reflect method", () => {
+    for (const [before, after] of [
+      [
+        `let hidden = 1; const dp = Object.defineProperty; dp(module.exports, "leak", { value: hidden });`,
+        `const dp = Object.defineProperty; dp(module.exports, "leak", { value: 1 });`,
+      ],
+      [
+        `let hidden = 1; const { defineProperty: dp } = Reflect; dp(globalThis, "leak", { value: hidden });`,
+        `const { defineProperty: dp } = Reflect; dp(globalThis, "leak", { value: 1 });`,
+      ],
+    ] as const) {
+      const result = checkRemoved(before, after, ["hidden"]);
+
+      expect(result.ok, before).toBe(false);
+      expect(result.failure, before).toMatchObject({
+        check: "internalBindings",
+      });
+    }
+  });
+
+  it("accepts an aliased reflection call that does not expose the binding", () => {
+    const result = checkRemoved(
+      `let hidden = 1; const dp = Object.defineProperty; dp({}, "x", { value: hidden });`,
+      `const dp = Object.defineProperty; dp({}, "x", { value: 1 });`,
+      ["hidden"]
+    );
+
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe("reduction observability · hidden accessor closure", () => {
+  function startsFor(code: string) {
+    return collectUnobservableEffectStarts(contractAst(code)).starts;
+  }
+
+  it("tracks getter invocation through Reflect.get and setters through dynamic Reflect.set", () => {
+    const getterCode = [
+      "var sink = {};",
+      "var holder = {",
+      "  get trap() {",
+      '    Object.defineProperty(sink, "secret", { value: 1 });',
+      "    return 2;",
+      "  },",
+      "};",
+      'function trigger() { return Reflect.get(holder, "trap"); }',
+      "trigger();",
+      '"done";',
+    ].join("\n");
+    const setterCode = [
+      "var sink = {};",
+      "var holder = {",
+      "  set trap(v) {",
+      '    Object.defineProperty(sink, "secret", { value: v });',
+      "  },",
+      "};",
+      'var key = "trap";',
+      "function trigger() { Reflect.set(holder, key, 1); }",
+      "trigger();",
+      '"done";',
+    ].join("\n");
+
+    expect(startsFor(getterCode)).toContain(getterCode.indexOf("trigger();"));
+    expect(startsFor(getterCode)).toContain(getterCode.indexOf("Reflect.get"));
+    expect(startsFor(setterCode)).toContain(setterCode.indexOf("trigger();"));
+    expect(startsFor(setterCode)).toContain(setterCode.indexOf("Reflect.set"));
+  });
+
+  it("accepts unrelated keys through Reflect.get / Reflect.set", () => {
+    const holder = [
+      "var sink = {};",
+      "var holder = {",
+      "  get trap() {",
+      '    Object.defineProperty(sink, "secret", { value: 1 });',
+      "    return 2;",
+      "  },",
+      "  set trap(v) {",
+      '    Object.defineProperty(sink, "other", { value: v });',
+      "  },",
+      "};",
+    ].join("\n");
+    for (const trigger of [
+      'function trigger() { return Reflect.get(holder, "unrelated"); }',
+      'function trigger() { Reflect.set(holder, "unrelated", 1); }',
+    ]) {
+      const code = `${holder}\n${trigger}\ntrigger();\n"done";`;
+
+      expect(startsFor(code), trigger).not.toContain(
+        code.indexOf("trigger();")
+      );
+    }
+  });
+
+  it("tracks setters and getters across all Object.assign sources", () => {
+    const code = [
+      "var sink = {};",
+      "var holder = {",
+      "  set trap(v) {",
+      '    Object.defineProperty(sink, "secret", { value: v });',
+      "  },",
+      "};",
+      "function trigger() { Object.assign(holder, {}, { trap: 1 }); }",
+      "trigger();",
+      '"done";',
+    ].join("\n");
+    const acceptCode = [
+      "var sink = {};",
+      "var holder = {",
+      "  set trap(v) {",
+      '    Object.defineProperty(sink, "secret", { value: v });',
+      "  },",
+      "};",
+      "function trigger() { Object.assign(holder, {}, { other: 1 }); }",
+      "trigger();",
+      '"done";',
+    ].join("\n");
+
+    expect(startsFor(code)).toContain(code.indexOf("trigger();"));
+    expect(startsFor(acceptCode)).not.toContain(
+      acceptCode.indexOf("trigger();")
+    );
+  });
+
+  it("tracks dynamic computed class accessors and field initializers", () => {
+    const dynamicGetter = [
+      "var sink = {};",
+      'var key = "trap";',
+      "class C {",
+      "  get [key]() {",
+      '    Object.defineProperty(sink, "secret", { value: 1 });',
+      "    return 2;",
+      "  }",
+      "}",
+      "function trigger() { return new C().trap; }",
+      "trigger();",
+      '"done";',
+    ].join("\n");
+    const staticGetter = [
+      "var sink = {};",
+      "class C {",
+      "  get trap() {",
+      '    Object.defineProperty(sink, "secret", { value: 1 });',
+      "    return 2;",
+      "  }",
+      "}",
+      "function trigger() { return new C().other; }",
+      "trigger();",
+      '"done";',
+    ].join("\n");
+    const dynamicField = [
+      "var sink = {};",
+      'var key = "field";',
+      "class C {",
+      '  [key] = Object.defineProperty(sink, "secret", { value: 1 });',
+      "}",
+      "function trigger() { new C(); }",
+      "trigger();",
+      '"done";',
+    ].join("\n");
+
+    expect(startsFor(dynamicGetter)).toContain(
+      dynamicGetter.indexOf("trigger();")
+    );
+    expect(startsFor(staticGetter)).not.toContain(
+      staticGetter.indexOf("trigger();")
+    );
+    expect(startsFor(dynamicField)).toContain(
+      dynamicField.indexOf("trigger();")
+    );
   });
 });

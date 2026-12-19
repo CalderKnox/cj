@@ -4,6 +4,13 @@ import * as t from "@babel/types";
 import { staticDescriptorObject } from "@cj/core/utils/globals-dynamic-code.js";
 import { collectGlobalTaint } from "@cj/core/utils/globals.js";
 
+import {
+  objectAssignSourceProperties,
+  staticKeyValue,
+  staticPropertyKey,
+  staticPropertyName,
+} from "./reduction-observability-keys.js";
+
 const traverse = traverseModule;
 type ClassNode = t.ClassDeclaration | t.ClassExpression;
 type ClassSide = "static" | "instance";
@@ -139,11 +146,7 @@ function collectHiddenEffectStarts(
     },
     ClassProperty: {
       enter(path) {
-        if (
-          path.node.static ||
-          !path.node.value ||
-          staticClassKey(path.node) == null
-        ) {
+        if (path.node.static || !path.node.value) {
           return;
         }
         const classNode = enclosingClassNode(path);
@@ -513,28 +516,50 @@ function recordBuiltinAccessorCall(
   const start = path.node.start;
   if (method === "assign" && receiver === "Object") {
     const target = resolveAccessorTarget(args[0], path.scope);
-    if (target && t.isObjectExpression(args[1])) {
-      for (const property of args[1].properties) {
-        if (!t.isObjectProperty(property) && !t.isObjectMethod(property)) {
-          continue;
+    if (target) {
+      for (const property of objectAssignSourceProperties(args)) {
+        if (property === null) {
+          pushAllAccessorKeys(context, target, start, "set");
+          break;
         }
-        const key = staticPropertyKey(property);
-        if (key != null) {
-          context.accesses.push({ start, caller, target, key, kind: "set" });
-        }
+        context.accesses.push({
+          start,
+          caller,
+          target,
+          key: property,
+          kind: "set",
+        });
       }
     }
-    const source = resolveAccessorTarget(args[1], path.scope);
-    if (source) {
-      pushAllAccessorKeys(context, source, start, "get");
+    for (const source of args.slice(1)) {
+      const sourceTarget = resolveAccessorTarget(source, path.scope);
+      if (sourceTarget) {
+        pushAllAccessorKeys(context, sourceTarget, start, "get");
+      }
     }
     return;
   }
   if (method === "set" && receiver === "Reflect") {
     const target = resolveAccessorTarget(args[0], path.scope);
-    const key = staticKeyValue(args[1]);
-    if (target && key != null) {
-      context.accesses.push({ start, caller, target, key, kind: "set" });
+    if (target) {
+      const key = staticKeyValue(args[1]);
+      if (key == null) {
+        pushAllAccessorKeys(context, target, start, "set");
+      } else {
+        context.accesses.push({ start, caller, target, key, kind: "set" });
+      }
+    }
+    return;
+  }
+  if (method === "get" && receiver === "Reflect") {
+    const target = resolveAccessorTarget(args[0], path.scope);
+    if (target) {
+      const key = staticKeyValue(args[1]);
+      if (key == null) {
+        pushAllAccessorKeys(context, target, start, "get");
+      } else {
+        context.accesses.push({ start, caller, target, key, kind: "get" });
+      }
     }
     return;
   }
@@ -563,6 +588,7 @@ function pushAllAccessorKeys(
     context.accesses.push({ start, caller, target, key, kind });
   }
 }
+
 function accessorKeysFor(target: AccessorTarget, context: AccessorContext) {
   const keys = new Set<string>();
   const collect = (owner: AccessorOwner | null) => {
@@ -631,10 +657,10 @@ function accessorKindsFor(
     : undefined;
   if (entry) {
     if (target.classSide !== "instance") {
-      merge(entry.staticAccessors.get(key));
+      mergeMap(entry.staticAccessors, key);
     }
     if (target.classSide !== "static") {
-      merge(entry.instanceAccessors.get(key));
+      mergeMap(entry.instanceAccessors, key);
     }
   }
   return get.length === 0 && set.length === 0 ? null : { get, set };
@@ -681,39 +707,11 @@ function addAccessor(
   }
   kinds[kind].push(node);
 }
-/** 静态键值：字符串 / 数字 / 无插值模板字面量；未知键返回 null。 */
-function staticKeyName(node: t.Node | null | undefined = null) {
-  let current = node;
-  while (current && t.isParenthesizedExpression(current)) {
-    current = current.expression ?? null;
-  }
-  if (t.isStringLiteral(current)) {
-    return current.value;
-  }
-  if (t.isNumericLiteral(current)) {
-    return String(current.value);
-  }
-  if (t.isTemplateLiteral(current) && current.expressions.length === 0) {
-    const quasi = current.quasis[0];
-    return quasi?.value.cooked ?? quasi?.value.raw ?? null;
-  }
-  return null;
-}
-/** 成员 / 属性静态键名：非计算标识符或静态字面量（含计算键）。 */
-function staticPropertyName(key: t.Node | null | undefined, computed: boolean) {
-  if (!computed && t.isIdentifier(key)) {
-    return key.name;
-  }
-  return staticKeyName(key);
-}
 function staticCalleeName(callee: t.Node | null | undefined) {
   if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) {
     return null;
   }
   return staticPropertyName(callee.property, callee.computed);
-}
-function staticKeyValue(node: t.Node | null | undefined) {
-  return staticKeyName(node);
 }
 function recordClassMembers(path: NodePath<t.Class>, classes: ClassMap) {
   const members: ClassMembers = {
@@ -729,7 +727,7 @@ function recordClassMembers(path: NodePath<t.Class>, classes: ClassMap) {
         members.constructorNode = member;
         continue;
       }
-      const key = staticClassKey(member);
+      const key = classMemberKey(member, path.scope);
       if (key == null) {
         continue;
       }
@@ -748,7 +746,7 @@ function recordClassMembers(path: NodePath<t.Class>, classes: ClassMap) {
         );
       }
     } else if (t.isClassProperty(member)) {
-      const key = staticClassKey(member);
+      const key = classMemberKey(member, path.scope);
       if (key == null || !member.value) {
         continue;
       }
@@ -775,6 +773,20 @@ function pushClassMember(
 }
 function staticClassKey(member: t.ClassMethod | t.ClassProperty) {
   return staticPropertyName(member.key, member.computed);
+}
+function classMemberKey(member: t.ClassMethod | t.ClassProperty, scope: Scope) {
+  const direct = staticClassKey(member);
+  if (direct !== null) {
+    return direct;
+  }
+  if (!member.computed || !t.isIdentifier(member.key)) {
+    return null;
+  }
+  const binding = scope.getBinding(member.key.name);
+  if (!binding?.constant || !binding.path.isVariableDeclarator()) {
+    return null;
+  }
+  return staticKeyValue(binding.path.node.init);
 }
 function addKind(
   map: AccessorKindsMap,
@@ -1272,9 +1284,6 @@ function staticMemberKey(
   member: t.MemberExpression | t.OptionalMemberExpression
 ) {
   return staticPropertyName(member.property, member.computed);
-}
-function staticPropertyKey(property: t.ObjectMethod | t.ObjectProperty) {
-  return staticPropertyName(property.key, property.computed);
 }
 /** 候选的删除 / 改写范围是否覆盖不可观测写入。 */
 export { rangeContainsUnobservableWrite } from "./reduction-observability-range.js";

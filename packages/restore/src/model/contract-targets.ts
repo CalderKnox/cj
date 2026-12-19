@@ -4,7 +4,10 @@ import * as t from "@babel/types";
 
 import { collectGlobalObjectAliases } from "../transformer/async/global-aliases.js";
 import { classifyGlobalReflectionRead } from "../transformer/async/usage.js";
-import { collectReflectionAliases } from "../transformer/class/reflection-aliases.js";
+import {
+  collectReflectionAliases,
+  reflectionCallTargets,
+} from "../transformer/class/reflection-aliases.js";
 
 const traverse = traverseModule;
 const GLOBAL_OBJECT_NAMES = new Set(["globalThis", "window", "self", "global"]);
@@ -404,11 +407,61 @@ export function staticMemberName(node: t.Node | null | undefined) {
   return null;
 }
 
-function isModuleExports(node: t.Node | null | undefined) {
+function isModuleReference(
+  node: t.Node | null | undefined,
+  scope: Scope,
+  seen: Set<Binding>
+): boolean {
+  const value = unwrapExpression(node);
+  if (!value) {
+    return false;
+  }
+  if (t.isIdentifier(value)) {
+    if (value.name === "module") {
+      return true;
+    }
+    const binding = scope.getBinding(value.name);
+    if (!binding || seen.has(binding)) {
+      return false;
+    }
+    seen.add(binding);
+    return bindingAliasValues(binding).some((alias) => {
+      const target = alias.node ?? alias.wildcardRoot;
+      return Boolean(
+        target && isModuleReference(target, alias.path.scope, new Set(seen))
+      );
+    });
+  }
+  if (t.isLogicalExpression(value)) {
+    return (
+      isModuleReference(value.left, scope, new Set(seen)) ||
+      isModuleReference(value.right, scope, new Set(seen))
+    );
+  }
+  if (t.isConditionalExpression(value)) {
+    return (
+      isModuleReference(value.consequent, scope, new Set(seen)) ||
+      isModuleReference(value.alternate, scope, new Set(seen))
+    );
+  }
+  if (t.isSequenceExpression(value)) {
+    return isModuleReference(value.expressions.at(-1), scope, seen);
+  }
+  if (t.isAssignmentExpression(value)) {
+    return isModuleReference(value.right, scope, seen);
+  }
+  return false;
+}
+
+function isModuleExports(
+  node: t.Node | null | undefined,
+  scope: Scope,
+  seen: Set<Binding>
+) {
   return (
     (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) &&
     staticMemberName(node) === "exports" &&
-    t.isIdentifier(node.object, { name: "module" })
+    isModuleReference(node.object, scope, new Set(seen))
   );
 }
 
@@ -457,7 +510,7 @@ const isCjsExportExpression: (
     }
     return false;
   }
-  if (isModuleExports(node)) {
+  if (isModuleExports(node, scope, seen)) {
     return true;
   }
   if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
@@ -582,6 +635,30 @@ export interface ContractReflectionRead {
 export type ReflectionReadClassifier = (
   path: NodePath<t.CallExpression | t.OptionalCallExpression>
 ) => ContractReflectionRead | null;
+
+/** 解析调用可能命中的 Object / Reflect 方法（含别名与解构别名）。 */
+export interface ContractExportCallTarget {
+  readonly object: "Object" | "Reflect";
+  readonly property: string | null;
+}
+
+/** 为整棵 AST 收集反射方法别名并返回导出调用目标分类器。 */
+export function createExportCallClassifier(ast: t.File) {
+  let programPath: NodePath<t.Program> | null = null;
+  traverse(ast, {
+    Program(path) {
+      programPath = path;
+      path.stop();
+    },
+  });
+  const aliases = collectReflectionAliases(programPath);
+  const classify: (
+    path: NodePath<t.CallExpression | t.OptionalCallExpression>
+  ) => readonly ContractExportCallTarget[] = (path) =>
+    reflectionCallTargets(path.get("callee"), aliases);
+
+  return classify;
+}
 
 /** 为整棵 AST 收集别名表并返回反射读取分类器。 */
 export function createReflectionReadClassifier(ast: t.File) {
