@@ -6,6 +6,25 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const repo = path.resolve(process.argv[2]);
+const MINIMAL_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "TZ",
+];
+const minimalEnv = () =>
+  Object.fromEntries(
+    MINIMAL_ENV_KEYS.filter((key) => process.env[key] !== undefined).map(
+      (key) => [key, process.env[key]]
+    )
+  );
 const { parseArgs } = await import(
   pathToFileURL(path.join(repo, "packages", "cj", "dist", "cli.js")).href
 );
@@ -60,7 +79,13 @@ const probes = {
           "--",
           "--fixture=x.js",
         ],
-        { cwd, encoding: "utf8", timeout: 10000 }
+        {
+          cwd,
+          encoding: "utf8",
+          timeout: 10000,
+          maxBuffer: 4 * 1024 * 1024,
+          env: minimalEnv(),
+        }
       );
       assert.equal(run.status, 0, run.stderr);
       assert.match(run.stdout, /console\.log/);
@@ -85,7 +110,13 @@ if (process.argv.includes("--follow-up-refusal")) {
           "-input.js",
           "unexpected.js",
         ],
-        { cwd, encoding: "utf8", timeout: 10000 }
+        {
+          cwd,
+          encoding: "utf8",
+          timeout: 10000,
+          maxBuffer: 4 * 1024 * 1024,
+          env: minimalEnv(),
+        }
       );
       assert.equal(run.status, 1, run.stderr);
       assert.match(run.stderr, /Unexpected argument: unexpected[.]js/);

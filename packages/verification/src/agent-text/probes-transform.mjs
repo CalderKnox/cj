@@ -8,6 +8,25 @@ import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 const repo = path.resolve(process.argv[2]);
+const MINIMAL_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "TZ",
+];
+const minimalEnv = () =>
+  Object.fromEntries(
+    MINIMAL_ENV_KEYS.filter((key) => process.env[key] !== undefined).map(
+      (key) => [key, process.env[key]]
+    )
+  );
 const { rebuildBundle } = await import(
   pathToFileURL(path.join(repo, "packages", "cj", "dist", "index.js")).href
 );
@@ -100,7 +119,13 @@ const probes = {
     );
   },
   "keeps the workspace typechecking and its suites green": () => {
-    const options = { cwd: repo, encoding: "utf8", timeout: 600_000 };
+    const options = {
+      cwd: repo,
+      encoding: "utf8",
+      timeout: 600_000,
+      maxBuffer: 16 * 1024 * 1024,
+      env: minimalEnv(),
+    };
     const types = spawnSync(
       process.execPath,
       [path.join(repo, "node_modules", "typescript", "bin", "tsc"), "-b"],

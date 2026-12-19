@@ -13,13 +13,19 @@ from pathlib import Path
 import subprocess
 import sys
 
+import safety
+
 ROOT = Path(__file__).resolve().parents[4]
 
 
 def prompt(repo):
-    result = subprocess.run(
+    result = safety.run_command(
         ["codex", "debug", "prompt-input", "probe"],
-        cwd=repo, capture_output=True, text=True, timeout=180,
+        cwd=repo,
+        timeout=180,
+        max_output_bytes=4 * 1024 * 1024,
+        memory_limit_bytes=2 * 1024 * 1024 * 1024,
+        env=safety.minimal_env(),
     )
     if result.returncode:
         raise RuntimeError(result.stderr.strip()[-500:])
