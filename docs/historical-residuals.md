@@ -1,0 +1,34 @@
+# 历史残余与重新进入条件
+
+**结论：下列事项既包含历史验收记录中尚未闭合的残余，也包含当前计划 1（证据 runId `2026-12-18T20-00-06-498Z`）明确登记的残余限制，均不是当前支持声明。任何一项重新进入都必须补齐接受 / 拒绝证据、同步文档与本体，并在同一次连续六阶段运行中给出新的 runId。**
+
+本页汇总 [Phase 1 验收报告](acceptance-adjudication.md)、[Phase 3 验收报告](acceptance-phase3.md)、[重构封闭范围](reconstruction-closed-scope.md)、[观测盲区调研](observation-gaps.md) 与 [V&V 规范](verification-validation.md) 中已披露的边界；具体现状以源码、测试和当前运行的证据为准。计划状态见[状态登记表](status-registry.md)，运行方法见 [V&V 运行手册](vv-runbook.md)。
+
+| 残余项 | 当前边界（不是支持声明） | 重新进入条件 |
+| --- | --- | --- |
+| Span 对称 / 范围校验 | `docs/acceptance-adjudication.md` §8 记录 `isSpan()` 分别允许 `null` 或非负整数，未强制 `start` / `end` 同时为 `null` 或同时存在，也未检查 `end >= start`；生产侧 `normalizeSpan()` 当前拒绝非对称 span，但绕过该序列化路径时 V&V 断言本身不保证对称与范围。 | 在共享裁决断言中同时检查对称性与 `end >= start`，覆盖 `null/null`、非对称、负值、倒置范围等接受 / 拒绝样例；加入定向变异验证；更新规范与本体不变量，并在同一运行中重跑相关 lane 与完整六阶段，回填 runId。 |
+| `-1 → null` changelog | Phase 1 把 verified reduction `audit.reduction.attempts[].start/end` 的 `-1` 归一为 `null`；`docs/acceptance-adjudication.md` §8.4 指出该形状变化未在当时 `CHANGELOG.md` 单列，历史验收记录仍保留这一缺口。 | 下次版本化变更记录中显式写出字段形状变化与迁移含义（若仍相关），并在验收记录中标注已补记；在此之前不要把现有 `CHANGELOG.md` 当作该变化的独立说明。 |
+| Synthetic-only 行为比较 | `docs/acceptance-adjudication.md` §8.5 记录行为对比只覆盖 8 个合成 fixture；V&V 语料与单元测试提供额外覆盖，但不能推断真实 bundle 或任意输入的等价性。 | 为目标真实输入建立配对基线或独立 oracle，固定来源、许可、字节哈希、配置、seed 与环境标识；与合成语料分开报告，记录新的 runId；不得把有限样本结论外推为全称等价。 |
+| Real bundle 重放 | `docs/real-bundle-metrics.md` 与 `corpus/real/manifest.json` 提供真实 bundle 的静态 / 输出验证度量；真实语料未配对、无 canonical 真值，`--execute` 只在封闭运行时观测范围内验证，5 份 ESM 单列，不能替代完整行为重放或原文恢复证明。 | 在 manifest 校验字节与哈希后，使用声明的重放次数与环境身份执行封闭运行时重放；分别报告 verified / refused / truncated / incomplete，缺测记 `n/a` 或 `inconclusive`；若要作为验收证据，需增加配对 oracle 与真实 bundle 回归用例并在完整门禁中产生新 runId。 |
+| ESM 模块 | 引擎以 script 方式执行 QuickJS，module 输入被 `module-source-not-executable` 拒绝验证并在 strict 下回退；`moduleLinkage` 禁止改写 import / export；modern bundler 只接受 CJS / IIFE 子集。 | 新开模块执行证明边界（module flag / 链接、import 解析、异步模块求值与模块链接观测），补充规格、oracle 与接受 / 拒绝测试后再开放；不得简单放宽 `moduleLinkage` 或跳过等价验证。 |
+| JSX | JSX 只作为解析插件；它不是可执行 script，封闭运行时没有 React / `createElement` 宿主语义；最多允许 O6 非语义 AST 结构证据，不进入语义验收 lane。 | 定义宿主模型与独立 oracle、明确观测边界，并建立独立 lane 与接受 / 拒绝语料；在证明宿主语义前不得并入 `restore` / `clean` 的等价路径或语义指标。 |
+| Source maps | source map 是外部元数据，正确性是位置映射而非运行时行为；仓库没有 source-map 依赖，封闭运行时栈行列号不作为行为指纹；最多允许独立 O5 映射校验。 | 新增独立映射校验 lane、VLQ / consumer 依赖与来源 / 字节绑定，提供正反映射样本与独立判据；不得用映射验证替代运行时等价证明。 |
+| Class 恢复 | 只覆盖「构造函数 + 原型方法」窄子集并依赖强制静态守卫；原型身份、属性描述符、`name` / `length`、`new`、sloppy `this`、继承 / getter / static / 私有字段与 Program 顶层均受限；capability 指标仍为 open，不是通用 class 还原。 | 扩展描述符 / `name` / `length` 等观测到可证明闭包，补齐原型身份静态拒绝与顶层禁止规则；建立 canonical exact 或 gated 证据及新的 runId 后再申请放宽。 |
+| Global 与动态作用域 | 顶层全局属性、全局别名写入、`eval` / `Function` / `with` 等动态入口与任意深度内建 / accessor 观测不完整；`programBindings` 只比较名字集合而不比较声明种类；相关候选保持拒绝或保守降级。 | 提供声明种类契约、完整全局写入 / 别名事实与可观测描述符扩展，配合静态守卫与接受 / 拒绝测试；任何放宽都必须保持证据不足时保留原结构，不能以移除守卫提高命中率。 |
+| Async tick | async 恢复仅限原生 Promise、无自定义 thenable、无 Promise monkey-patch；`await` 与 `.then` 的微任务 tick 差异可能改变日志 / 异常顺序并被判 `different`；async capability 指标仍为 open。 | 建立可证明的微任务 tick 观测或确定性模型，证明 Promise / then / 微任务未被改写，并补齐 canonical exact / gated 证据与 runId；tick 敏感用例必须继续 fail-closed，不得放宽为 `unstable` / `inconclusive`。 |
+| 覆盖率依赖与 CI 接线 | `packages/verification/src/vv/test-lanes/coverage.ts` 与 `vitest.config.ts` 已定义按关键包 / 分支的 V8 覆盖率阈值、完整源码清单校验与结构化配置校验，但 `@vitest/coverage-v8` devDependency 仍缺失，`coverage.enabled` 默认关闭；覆盖率证据门禁对缺失证据失败关闭，`evaluateP1dReports()` 仅是本地入口，CI 分层 / 覆盖率接线尚未完成。 | 添加 `@vitest/coverage-v8` 依赖并运行 `--coverage` 生成证据，按分层计划接入 CI（并将 `evaluateP1dReports()` 接入门禁），保证缺失 / 低阈值证据失败关闭；在依赖与 CI 接线落地前不得声称覆盖率门禁已通过。 |
+| 托管 CI / CD 未在本地执行 | P0-B 的共享证据脚本（完整 manifest schema 校验与 `--expected-commit` 绑定）、CD provenance（repository / head_repository / workflow_run.id）、artifact manifest（repository / toolchain / open-ontologies 期望值）、release 证据工件上传与 publish 检出 commit / HEAD 校验、release-rebuild 策略与 Node 22.18.0 / 24.11.0 / 24 / 26 矩阵由离线 contract / 脚本测试覆盖；本次变更没有执行 hosted GitHub Actions、CD 或 release 工作流；`open-ontologies` v2.1.0 固定资产仅 Linux x86_64，其他平台须设置 `OPEN_ONTOLOGIES_BIN` 或 `check.ontology.binary`。 | 在真实 hosted runner 上分别运行 CI、CD 与 release 验收，记录 runId / artifact manifest / attestation 验证结果；平台不匹配时先提供经核验的平台资产或外部二进制路径。 |
+| 完整真实语料 heavy 基准 | P2-G 的性能报告 schema、环境身份、门禁、受控复用与 CLI 校验已实现，包括 validator 严格重算、重复运行确定性证据绑定、共享进程 RSS 归因不可判定（仅 isolated-child-process 可判定成本）、opt-in 拒绝传播到门禁 / 状态 / 退出码、超时 / 截断延迟 inconclusive、真实 LRU 与事后超时判定，但本次未执行完整真实语料 heavy 基准；真实语料仍无配对 canonical 真值，`opFacts` / Cut3 默认启用 / CFG frontier 保持 `not-measured` 且 `defaultEligible: false`。 | 在固定机器 / Node / heap 身份下执行 heavy synthetic + real 基准并保存报告；任何默认启用评审必须同时通过质量与成本门禁，不能以平均分掩盖超时 / RSS / 语义失败。 |
+| 外部进程 / 容器隔离 | `packages/engine/src/runtime/boundary.ts` 的 `RuntimeBoundaryContract` 与 `parseExternalIsolation()` 只是 contract / attestation 校验：`hostileCodeSafe: false`，`processIsolated: false`，`trust: "hostile"` 要求调用方声明经核验的 process / container 隔离，但引擎不会自行创建进程或容器沙箱。 | 若要把敌对输入纳入支持范围，需由宿主集成独立的进程 / 容器隔离运行器，验证文件 / 网络 / 权限边界并补充接受 / 拒绝证据；在此之前不得把该声明当作已执行沙箱。 |
+| 未签名证据真实性 | 本地 V&V / engine 证据链使用未签名 SHA-256，只能检测内部不一致与部分篡改；元数据与 summary 已显式披露 `signed: false` / `consistencyOnly: true`，不能抵御可重写全部文件并重算哈希的攻击者。 | 需要真实性时绑定签名或外部 provenance（如 CI artifact / attestation），并在证据链中验证；不得把一致性检查当作来源真实性证明。 |
+| Parse cache 默认关闭 | P1-E 的 `reduceVerified({ parseCache })` 仅显式 opt-in，默认关闭；共享 parse 结果前要求输出、hash 与审计完全一致，当前未作为默认性能开关。 | 建立带环境身份的性能与质量测量，证明字节级输出 / 审计一致后再考虑默认化；否则保持 opt-in 并在报告中单列。 |
+| 外部 trace / dynamic 证据绑定 | `packages/analysis/src/trace.ts` 与 `dynamic.ts` 对未绑定 / 不匹配 `sourceHash` 的证据失败关闭，伪造预归一化 trace 重新计算绑定，未绑定 dynamic 观察不产生矛盾 findings / 计数；AST / File / Program 输入必须显式提供匹配 `options.sourceHash`。仓库没有真实浏览器或配对 trace 语料，不能据此声称真实 bundle 的运行时行为等价。 | 为真实输入建立带来源、字节哈希、配置、seed 与环境身份的配对 trace / dynamic 证据并单独报告 runId；不得把有限或未绑定观察外推为全称等价。 |
+| agent-text 子进程限制 | `packages/verification/src/agent-text/safety.py` 与 `audit.py` 提供 canonical 路径、symlink 拒绝、最小环境、超时、输出预算、POSIX rlimit / 宿主 RSS 轮询内存上限、畸形记录逐 run 结构化失败、有界 git 子进程与 `O_NOFOLLOW` 独占写入；这些是进程内约束而非恶意代码安全沙箱，POSIX 不可用时内存限制退化为宿主轮询。 | 在目标平台验证 rlimit 支持与行为；若需要敌对模型代码隔离，使用独立容器 / 受限虚拟机并保存环境与限额证据。 |
+
+## 关联残余与边界
+
+- **隔离边界**：QuickJS / VM 是进程内弱隔离或受限运行时，不是防御恶意代码的安全沙箱；hostile 输入需要外部进程 / 容器隔离。`RuntimeBoundaryContract` / `externalIsolation` 只是 contract / attestation，不会创建外部沙箱。
+- **VM 句柄与异步队列**：VM 仍以捕获句柄归属校验补强弱隔离；QuickJS 待处理未处理拒绝队列有上限并保持硬截断，超限不伪装成正常结果。
+- **保守拒绝的改写损失**：方法简写、内联、scalar propagation、class / async / TS helper 等守卫在证据不足时拒绝；拒绝率上升本身不是放宽守卫的理由。`verified reduction` 的 `REDUCTION_EFFECT_MATRIX` 对未知 kind 按 `opaque` 失败关闭，降级 / 截断 / 带 limitation 的 reduction 状态为 `unverified` 且 `restoreProgram` 移除 `verified-reduction` 保证。
+- **Hosted CI 同 runner 边界**：候选业务源码与测试在 judge 进程同一 GitHub 托管 runner 上执行；base 覆盖、独立 clean runner 与 24 小时新鲜度核验降低误重定向风险，但不能防御同用户代码篡改系统环境。CD / release 的 provenance、artifact manifest 与 release-rebuild 策略同样不是恶意代码沙箱；敌对 PR 需要独立隔离 runner / container。
+- **历史证据可塑性**：旧的本地 `.vv/reports/` 只代表当时快照；当前结论必须来自新的完整六阶段运行，规则见 [V&V 运行手册](vv-runbook.md)。

@@ -1,0 +1,100 @@
+# V&V 运行手册
+
+**结论：本手册说明如何运行、保留与解释 V&V 证据。契约与字段定义以 [V&V 规范](verification-validation.md) 为准；本手册不改变阶段顺序、阈值或 fail-closed 规则。**
+
+## 最短运行路径（3 步）
+
+1. 固定输入：提交目标变更并确认工作树干净；确认 Node（声明支持范围 22.18.0 / 24.11.0 / 24 / 26）、pnpm 与 `open-ontologies` 可用（非 Linux x86_64 需设置 `OPEN_ONTOLOGIES_BIN` 或 `check.ontology.binary`）。
+2. 运行完整 `pnpm vv`（hosted CI 对应 Trusted / Candidate 路径），记录 runId；需要运行时证据时同时运行 `pnpm engine:verify`。
+3. 保留 `.vv/reports/<runId>/` 完整证据目录（成功或失败均保留，含 `aborted.json`），确认六阶段、lane 与 criteria / requirements 结果；引用同一 runId 更新验收记录、[状态登记表](status-registry.md)、文档与本体事实，不回填旧链。
+
+细节见 §1–§6；运行前后完整清单见 §8。
+
+## 1. 本地与 hosted CI 的差异
+
+| 维度 | 本地 | hosted CI（`.github/workflows/reusable-ci.yml`） |
+| --- | --- | --- |
+| 执行路径 | 在开发者克隆中直接运行 `pnpm vv`，生成一条本地证据链 | PR / merge_group 运行 Trusted V&V（`vv-trusted`）、Candidate V&V（`vv-candidate`）与独立 clean runner 的候选证据核验（`vv-candidate-verify`）；push main、workflow_dispatch 与未来定时调用只运行一次可信路径；Node 兼容矩阵另测 22.18.0 / 24.11.0 / 24 / 26 |
+| 裁判来源 | 当前工作树的验证器与配置 | PR / merge_group 的可信路径在任何安装或候选代码执行前检出 base，并按 `.github/actions/setup-environment/action.yml` 覆盖基准 setup、非测试验证模块、本体 SHACL / 不变量规则、CI 脚本与配置；候选路径原样构建并直接调用候选 `packages/verification/dist/vv/cli.js all` |
+| 工具版本 | 本地 `open-ontologies` 由 `PATH` / `OPEN_ONTOLOGIES_BIN` 提供；缺失即失败 | 固定安装 release 中 Linux x86_64 二进制并校验 SHA-256（`.github/scripts/install-open-ontologies.sh`；v2.1.0 仅发布该资产，其他平台显式失败或设置 `OPEN_ONTOLOGIES_BIN` / `check.ontology.binary`）；Node / pnpm 由工作流输入固定 |
+| 证据输出 | `.vv/reports/<runId>/`，本地磁盘 | 分别上传 `vv-evidence-trusted` 与 `vv-evidence-candidate`；可信 / 候选 / clean 核验使用共享 `.github/scripts/verify-evidence-run.mjs` 的 `invocation` / `clean` 模式，并以 `--expected-commit` 绑定本次提交，同时校验完整 manifest schema 与 24 小时新鲜度窗口 |
+| 工作树 | 允许 dirty，但绑定精确内容哈希；提交前应 clean | 可信路径要求 base 检出干净且 `.trusted` 完整性通过；候选路径绑定候选提交与工作树 |
+| 隔离边界 | 单机进程内执行；`RuntimeBoundaryContract` 仅声明外部隔离要求 | 同一 GitHub 托管 runner 进程内导入并执行候选业务源码，test 阶段执行候选测试；清理环境变量、重置 `PATH` 与独立 clean runner 只降低误重定向风险，**不是恶意代码安全沙箱** |
+
+本地通过只证明本地绑定快照；不能据此声称 hosted runner、Node 矩阵或 Linux 工具链已通过。反过来，hosted 证据也只对应其 runId 与工件，不能回填成本地旧目录的验收结果。
+
+### 1.1 CD / release provenance（P0-B）
+
+- **CD provenance**：`.github/workflows/cd.yml` 仅打包已成功 CI 的 main 提交；`workflow_dispatch` 必须显式提供 40 位 commit SHA 与 CI run id（不回退到 `github.sha`），并在安装 / 构建候选前通过 `.github/scripts/fetch-ci-provenance.mjs` 与 `.github/scripts/verify-ci-provenance.mjs` 校验 main tip、checkout HEAD、API `head_sha`、workflow / branch / event、期望的 `repository` 与 `head_repository`、artifact `workflow_run.id` 与未过期 `vv-evidence-trusted` artifact，且用共享脚本（完整 manifest schema + `--expected-commit`）核验证据运行。
+- **release-rebuild 策略**：`.github/workflows/release.yml` 从 tag 重新构建并重跑 V&V，不提升 CD 候选 artifact，并上传 `vv-evidence-release` 证据工件；publish job 检出已验证的 commit（不是可变 tag ref）并校验 HEAD 一致后才继续。
+- **artifact manifest**：`.github/scripts/write-artifact-manifest.mjs` / `.github/scripts/assert-artifact-manifest.mjs` 绑定并校验 `dist/artifact-manifest.json`（schemaVersion=1：commit / ref / tag / repository、包版本、lockfile、tarball / SBOM hash 与大小、toolchain、V&V runId、CI run id、精确文件集合），并按期望值核对 repository、Node / pnpm / platform / arch toolchain 与 open-ontologies version / SHA-256（CD candidate 不得声称 open-ontologies 绑定）；attestation 生成后独立 `gh attestation verify` 才发布。
+- **共享校验与覆盖范围**：`.github/scripts/assert-stage.mjs` 与共享脚本都执行完整 manifest schema 与阶段 evidence schema 校验。上述 workflow 与脚本由离线测试覆盖，本变更未在 hosted runner 执行。
+
+## 2. 干净与 dirty 工作树
+
+- 证据 manifest 同时绑定 `git` 提交与 worktree 内容哈希（tracked + 未跟踪但未被 `.gitignore` 忽略的文件）。`git-binding` 只能发现提交变化，`worktree-binding` 捕获同提交下的未提交改动。
+- dirty 工作树可用于本地迭代，但证据只对应当前内容哈希，不能宣称为某个提交的干净重建结果。准备写入验收记录、PR 或发布前，先提交目标变更并在干净 checkout 重新运行完整 `pnpm vv`。
+- `confirm` 与 `accept` 会重新采集当前 git / worktree 绑定；缺失、`available: false`、哈希不一致或读取失败均失败关闭。git 不可用时不会伪造提交绑定。
+- 工作树摘要版本为 `cj-worktree-v2`；条目显式区分 `file` / `symlink` / `issue`。历史失败、路径逃逸或只读取链接文本的规则以 [V&V 规范](verification-validation.md) 为准；旧摘要版本、问题条目或跨版本阶段产物必须重新生成完整证据链。
+- 运行期间不要修改仓库文件；实时写入的本地目录（如工具缓存）不属于被绑定内容，但仍不得用于绕过证据校验。
+
+## 3. 证据保留
+
+- `.vv/reports/<runId>/` 是运行产物，已被 `.gitignore` 忽略；不要提交报告目录，应提交 `packages/verification/src/vv/baselines/` 中有意变更的基线文件。
+- 引用某个 runId 的验收记录、PR 或问题单应保留完整运行目录（`run-manifest.json`、阶段 JSON、`summary.md`）直到被新运行明确取代；不要只保留 `summary.md`，JSON 才是权威证据。失败被中断的本地运行会留下 `aborted.json`，重跑失败时旧证据通过证据目录内部的 `.backup-*` 备份恢复；不要手工删除或编辑这些失败证据。
+- `--out` 必须位于当前工作目录 realpath 内；根路径或任何已存在祖先为符号链接、或目标逃逸 cwd 时失败关闭且不清理 / 写入外部路径。新运行在写出全部阶段与 summary 后执行严格且不降级的 `verifyEvidenceDir` 校验，失败按 aborted 保留旧证据。未签名 SHA-256 链只能检测内部不一致与部分篡改；真实性需要签名或外部 provenance。证据元数据与 summary 会写入该限制说明。
+- 失败、部分失败或被拒绝的运行同样保留，直到失败原因与重跑结果完成归因；不得删除失败样本、改写旧产物或用新结果覆盖旧目录来隐藏回归。
+- CI 工件保留天数由工作流输入 `evidence-retention-days` 控制（默认 14 天）；候选证据另受 24 小时新鲜度窗口约束，陈旧工件不能冒充本次运行。共享脚本 `.github/scripts/verify-evidence-run.mjs` 校验 runId / manifest 时间戳 / 哈希与 worktree 摘要版本，CD 证据窗口与 artifact manifest 由 `.github/scripts/assert-artifact-manifest.mjs` 另行绑定。
+- 只读归档旧证据不会使其变成当前证据；需要当前结论时运行新的完整链。
+
+## 4. 版本与绑定
+
+- 当前关键版本标识包括：manifest / 阶段证据 `schemaVersion: 1`、配置 `schemaVersion: 1`、工作树摘要 `cj-worktree-v2`、API 基线 `schemaVersion: 1`、artifact manifest `schemaVersion: 1`、CLI error envelope / event sink `schemaVersion: 1`，以及 `packages/verification/src/vv/stage-order.json` 的阶段顺序。
+- 所有持久化文档的版本标识集中登记在 `packages/core/src/schema-versions.ts` 的 `SCHEMA_VERSION_REGISTRY` 与兼容矩阵，覆盖 analysis / restore / engine 报告与失败证据、reconstruction benchmark / real-corpus、performance report、V&V config / manifest / stage / API / detection / test-files baseline / failure evidence / P1-D bundle / aborted status 等；只接受登记当前版本，未知 kind / 旧版本 / 未来版本失败关闭（`CJ_SCHEMA_*`），只有历史可选输入 `analysis.dynamic` / `analysis.trace` 缺失版本迁移为 1。`loadCorpusFloor()` 与 manifest 刷新路径同样通过注册表校验 `schemaVersion: 1`。
+- manifest 记录 Node / pnpm / 工具环境与 git / worktree / corpus / config 绑定；环境或版本变化后应重新运行，而不是复用旧产物。
+- 未知、缺失或与当前实现不匹配的版本按失败关闭处理；升级摘要或证据格式时重新生成完整链，不做静默迁移。
+- 有意变更基线或阈值时，按 [V&V 规范](verification-validation.md) 提供基线理由；CI 的 `.github/scripts/assert-baseline-rationale.mjs` 会检查受保护路径。
+- 文档 / 计划状态由 [状态登记表](status-registry.md) 登记；版本、事实、文档与测试应在同一个变更内同步。
+
+## 5. 失败归因
+
+退出码沿用 `0` 通过、`1` 阶段失败或验收 `REJECTED`、`2` 参数 / 配置 / 证据目录 / 持久化错误。归因时先固定 runId 与阶段产物，再按 finding code 分类：
+
+| 现象 | 首要检查 | 不要做的事 |
+| --- | --- | --- |
+| lane 失败或崩溃 | 阶段产物中的 lane 结果与 finding code | 不把失败改成 `skip`，不关闭或清空 lane 列表 |
+| `check/ontology` 失败 | `open-ontologies` 是否存在、规则 / 事实是否加载、SHACL 或 ASK 不变量结果 | 不删除不变量、不降低 `MIN_INVARIANTS` |
+| `test` 失败或数量不足 | 失败测试、实际 `executed` 与逐文件 / 总下限、测试清单一致性 | 不跳过 pending / todo，不降低 `minTests` |
+| 证据校验失败 | manifest、`payloadHash`、`chainHash`、`configHash` / `corpusHash`、阶段顺序；本批应使用 `verifyEvidenceDir` / `verifyEngineReport` 与共享 `.github/scripts/verify-evidence-run.mjs`，并查看 `aborted.json` 与备份状态 | 不手工改 JSON 或拼接其他运行产物；不把未签名哈希链当作真实性证明 |
+| 工作树 / git 绑定失败 | 是否 dirty、提交是否变化、`available`、读取问题条目 | 不要把旧证据重绑到新工作树 |
+| 工具或配置错误 | 退出码 `2`、参数、配置文件、二进制版本；非 Linux x86_64 的 `open-ontologies` 需设置 `OPEN_ONTOLOGIES_BIN` | 不猜测成功，不绕过必选阶段 |
+| 覆盖率 / 分层 / 遥测失败 | `coverage-evidence-missing`、`coverage-threshold`、`tier-*`、缺失 seed / RSS / coverage；确认 `@vitest/coverage-v8` 是否安装 | 不伪造覆盖率、不删除 seed matrix、不把失败重试改成通过 |
+| CD / release provenance 拒绝 | 请求 SHA / CI run id、main tip、checkout HEAD、`vv-evidence-trusted` 是否过期、artifact manifest 绑定 | 不回退 `github.sha`、不提升未绑定 manifest 的产物 |
+| 语义 / 评估 / 确认 / 验收拒绝 | `verify.semantic`（受保护不可 waiver）、阈值、criteria、requirements、waiver 边界 | 不放宽阈值、不扩大 waiver、不删除失败语料 |
+
+归因记录至少包含：runId、阶段与 finding code、期望与实际、源码 / 测试证据、是否已复现、残余限制。修复后从受影响的最早阶段重新运行完整六阶段链。
+
+## 6. 旧证据链不能跨运行复用
+
+- 每次 `pnpm vv`（即 `all`）在单次进程中按 detect → test → verify → evaluate → confirm → accept 生成一条累计哈希链，绑定唯一 `runId`、配置、语料、manifest 与工作树摘要。
+- 禁止把阶段产物复制、移动或改名到另一个运行目录或另一个 worktree；禁止把可信路径与候选路径、不同分支或不同工作树的阶段 JSON 拼接在一起。
+- 独立 `confirm` / `accept` 只读取同一运行目录中与 manifest 匹配的已有证据；配置 / 语料不一致、链哈希不匹配、摘要版本不匹配或缺失上游时失败关闭。重跑同一证据目录时必须由受支持的 CLI 清理下游阶段并重新绑定，而不是手工编辑。
+- 旧运行记录只能作为历史证据引用；代码、配置、语料、工具版本或工作树任一变化后，都必须生成新的完整链。CI 工件的新鲜度窗口与 clean runner 重算也遵守同一规则。
+- 需要快速反馈时可运行单个阶段或定向测试，但合并、验收与发布只接受同一次连续六阶段运行完整通过的结果。
+
+## 7. 分层测试、覆盖率与诊断证据（P1-D）
+
+- 测试分层定义在 `packages/verification/src/vv/test-lanes/tiers.ts`：`fast-smoke`、`changed-file`、`full-vv`、`nightly-real-corpus`；`validateTierRun()` 要求所选 lane 全部通过、有 case、有 seed / coverage / RSS 遥测且 coverage 证据通过，并拒绝 NaN / Infinity / 小数 / 负数遥测。`evaluateP1dReports()` 提供 tier / coverage / periodic 报告的统一本地校验入口，但当前这些是本地计划 / 校验能力，**尚未接入 CI 或 `vv`**。
+- 覆盖率策略在 `packages/verification/src/vv/test-lanes/coverage.ts`，要求完整逐包源码清单并结构化校验 `vitest.config.ts` 的 provider / include / glob 阈值；`vitest.config.ts` 默认 `coverage.enabled: false`。**`@vitest/coverage-v8` devDependency 仍缺失**，因此 `--coverage` 不会产生证据，coverage evidence gate 按 fail-closed 拒绝缺失证据；添加依赖并接入 CI 前不要把覆盖率当作已满足。
+- seed matrix 配置在 `packages/verification/src/vv/config.ts`（`test.fuzz.seedMatrix` / `test.property.seedMatrix`）；失败证据由 `packages/verification/src/vv/test-lanes/failure-evidence.ts` 以符号链接安全的原子写入确定性地写入 `.vv/diagnostics/`。
+- mutation kill-rate 与周期策略见 `packages/verification/src/vv/mutations/harness.ts` 与 `packages/verification/src/vv/mutations/periodic.ts`；只有有效运行中的预期断言失败计为 kill，原版运行出现 skipped / pending 断言时无效。
+- 临时目录 / 环境清理与并发诊断由 `packages/verification/src/vv/harness/cleanup.ts` 提供；并发度大于 1 时使用进程级 env override 或重叠 env override 作用域在修改环境前失败关闭；诊断重试不会把失败变成通过。
+- 真实子进程 smoke 位于 `packages/verification/src/vv/test-lanes/production-smoke.ts` 与 `packages/verification/src/vv/harness/process-smoke.ts`，需要先构建 `packages/cj/dist/cli.js`。
+
+## 8. 运行前后检查清单
+
+1. 确认目标提交与工作树状态；需要验收时先提交变更并确保工作树干净。
+2. 确认 Node / pnpm / `open-ontologies` 可用（非 Linux x86_64 需设置 `OPEN_ONTOLOGIES_BIN` 或 `check.ontology.binary`）；确认当前 Node 在声明支持范围（22.18.0 / 24.11.0 / 24 / 26）内；配置与语料未被无意修改。
+3. 运行完整 `pnpm vv`（或 CI 对应路径），记录 runId；需要运行时证据时同时运行 `pnpm engine:verify`。若使用 tier / coverage 检查，先确认 `@vitest/coverage-v8` 已安装，否则 coverage 证据按失败关闭。
+4. 检查六阶段状态、lane 结果、遥测、criteria / requirements 与失败归因；保留完整证据目录（含失败时的 `aborted.json`）。
+5. 更新验收记录、[状态登记表](status-registry.md)、文档与 [本体事实](../ontology/facts/cj-facts.ttl) 时引用同一 runId，不回填旧链。

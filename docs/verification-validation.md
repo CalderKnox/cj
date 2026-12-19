@@ -2,8 +2,23 @@
 
 **验收依据是同一次运行的完整证据链。检测和测试检查实现，验证和评估检查行为与质量，确认和验收核对证据与需求。单独通过测试不能代替最终裁决。**
 
+三条主结论：
+
+- **语义覆盖是硬条件**：`verify.semantic` 不可 waiver；semantic coverage 必须非空（`executed > 0` 且 `coverage.ok === true`）、`semantic.empty === 0`、semantic kind 的 declared differential skip 为零、`matched === executed`，且 `mismatched` / `inconclusive` 均为零；声明式分歧必须实际验证原始 / 变换指纹分歧并匹配 `expected`。
+- **证据 fail-closed**：缺语料、缺差分样本、缺测试、缺上游证据、证据被篡改、配置 / 语料 / 工作树绑定不一致，一律失败关闭；未签名 SHA-256 链只能检测内部不一致与部分篡改，真实性需要签名或外部 provenance。
+- **计划 1 工作包已逐节落地**：P0-A（严格验证器与原子写入）、P0-B（共享 provenance 与发布策略）、P1-D（测试资产）、P1-E（分析 / restore 语义）、P1-F（schema 注册表）与 P2-G（性能实验）的实现、证据与残余边界分布在 §4.2、§4.3、§9.2 与 §10。
+
 本文件定义 cj 去混淆器的 V&V 流程、阶段契约、证据格式与验收标准。
 实现位于 `packages/verification/src/vv/`；它不属于发布库 API，而是仓库级质量门禁。
+
+运行、证据保留、失败归因与旧链不复用规则见 [V&V 运行手册](vv-runbook.md)；历史残余与重新进入条件见[历史残余](historical-residuals.md)；计划状态见[状态登记表](status-registry.md)。
+
+按目的索引：
+
+- 运行、复现与失败归因：先看 [V&V 运行手册](vv-runbook.md)，命令与选项见 §3；
+- 阶段契约、判据与证据格式：§1–§8；
+- CI 集成、双验证器路径与 provenance：§9；
+- 计划 1 工作包与扩展规则：§4.2、§4.3、§9.2 与 §10。
 
 ## 1. 目标与原则
 
@@ -135,6 +150,13 @@ chainHash     = sha256(previousChain + ":" + payloadHash)
 
 新运行与重跑共用 `persistStage()`：阶段文件原子替换成功后才更新内存中的链与阶段记录。新运行的 manifest 写入失败时，不发布新摘要或写入时间。规范化数组按初始长度逐项读取，不调用输入数组上的 `map`。
 
+### 4.2 完整验证分离、语义门槛与写入原子性（P0-A）
+
+- **严格验证器**：`packages/verification/src/vv/evidence.ts` 提供独立的 `verifyEvidenceDir()` / `collectEvidenceVerification()`，校验 payload hash、链式 hash、manifest 绑定（含 `configHash` / `corpusHash`、git / worktree 绑定）、工作树摘要版本、声明阶段完整性、确认链记录与可选外部锚点；`loadUntrustedArtifacts()` 只做受限解析，不与验证混用；`loadArtifacts()` 在返回前执行完整验证并在任何不一致时抛错。`collectEvidenceVerification()` 对 `confirm.chain` 做全量交叉校验：genesis、每步 payloadHash / evidence.payloadHash / evidence.chainHash / 重算 chainHash、阶段顺序与唯一性、上游完整性以及最终 chainHash 必须与已验证上游链一致。`executeFreshRun` 在写出全部阶段与 summary 后调用严格 `verifyEvidenceDir`（不传任何放宽 / 跳过选项），失败按 aborted 处理。缺失 / 重复 stage、envelope 篡改、manifest mutation、合成旧链、跨 worktree、symlink、损坏 JSON 与并发读取变化均失败关闭。`packages/verification/src/engine/report.ts` 的 `verifyEngineReport()` / `assertValidEngineReport()` 对 engine 报告执行同等严格校验（probe digest 重算、重复 ID、SHA-256 格式、计数形状、完整 determinism 结果集合、`determinism: "pass"` 必需 matching repetition 报告、精确 differential 共享 probe 集合、缺失 / skipped runtime 拒绝、`groups` 计数与 `proofObligations` 失败状态 fail-closed、proof-obligation 元数据与未签名完整性元数据）。
+- **未签名链能力边界**：`EVIDENCE_INTEGRITY_NOTICE` 与 `EVIDENCE_INTEGRITY_METADATA` 写入报告与 summary，明确未签名 SHA-256 链只能检测内部不一致与部分篡改，不能抵御可重写全部文件并重算哈希的攻击者；真实性需要签名或外部 provenance。安全边界说明见 [V&V 运行手册](vv-runbook.md) 与[引擎验证](engine-verification.md)。
+- **语义硬条件**：验收的 `verify.semantic` 被列为受保护 criterion，不能 waiver；要求 `verify.coverage.ok === true`、语义计数为非负整数、`semantic.executed > 0`、`semantic.empty === 0`、`semantic.declaredSkips === 0`、`matched === executed`、`mismatched === 0`、`inconclusive === 0`。声明 semantic kind 的 differential skip 或空覆盖不再被视为完整通过；显式声明 `expectedDivergence` 的 case 必须实际验证原始 / 变换指纹分歧且满足 expected，`syntax` / `integration` 等非语义 case 的 skip 单独计入 `nonSemanticSkips`，不冒充语义跳过。证据：`packages/verification/src/vv/improvement-p0a-evidence.test.ts`（含主 / 拒绝与 waiver 绕过拒绝）。
+- **原子写入与失败保留**：`writeTextAtomic()` / `writeJsonAtomic()` 使用同目录随机 `O_EXCL` 临时文件（0600）、内容 fsync、同目录 rename 与尽力目录 fsync，失败清理临时文件且不删除旧目标，拒绝 symlink / 目录目标；重跑前在证据目录内部创建 `.backup-*` 备份，成功后才丢弃，失败时恢复旧产物并写入 `aborted.json` 与失败摘要；`packages/verification/src/vv/cli.ts` 也持久化部分运行的 `aborted.json`。`--out` 路径必须位于 cwd realpath 内，根路径与任何已存在祖先都拒绝符号链接，且不得逃逸 cwd。测试运行器对畸形 / 小数 / 负数计数、异常子进程退出与缺失报告给出结构化失败。
+
 `confirm` 会独立重算 payload / chain，并检查每份产物的 `meta.configHash`、`meta.corpusHash` 与 manifest 一致。 `accept` 再用 `confirm.evidence.chainHash` 独立校验一次。确认阶段自己的
 详细链信息（genesis、逐步 payload / chain、参与阶段）保存在 `05-confirm.json` 的 `chain` 字段；`evidence` 字段统一由证据写入器维护。
 
@@ -143,6 +165,10 @@ chainHash     = sha256(previousChain + ":" + payloadHash)
 git 元数据在 git 命令不可用（例如受限沙箱）或仓库无提交时可在采集阶段记录为 `available: false` 与原因，但不会伪造 commit 绑定；第八轮起，此类 manifest 在 `validateManifestDocument()` 与 `confirm` / `accept` 绑定的校验中失败关闭，并要求 `environment.git.available === true` 且 commit 非空、`environment.worktree.available === true` 且 hash 与 `contentHash` 一致。
 
 manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文件的路径与内容摘要哈希。`git-binding` 只能发现 commit 变化；同一 commit 下文件被改写（例如未提交的工作区改动）由 `worktree-binding` 捕获：`confirm` 与 `accept` 都会重新采集 git / worktree 绑定并重算内容哈希，缺失、不可用或不一致即失败。本地实时写入的 `${CLAUDE_PROJECT_DIR}/`、`.open-ontologies/` 不计入，避免证据在运行中自行漂移。排除基线文件后的工作树哈希由 `packages/verification/src/vv/harness/environment.ts` 的共享 `collectWorktree(cwd, excludedPath)` 计算，沿用与普通工作树相同的父目录 symlink 逃逸 / realpath / 读取错误检查；`packages/verification/src/vv/evidence.ts` 不再保留重复实现。工作树摘要使用版本标识 `cj-worktree-v2`，每个条目显式记录 `kind`（`file` / `symlink` / `issue`）：普通文件哈希原始字节，符号链接仅哈希链接文本且不跟随目标，读取失败、路径逃逸等问题以 `issue` 条目进入摘要并记录原因。旧版本摘要（缺少或不是 `cj-worktree-v2`）以及问题条目在 `confirm` / `accept` 当前环境重验时分别以 `worktree-digest-version-mismatch` / `worktree-entry-issue` 失败关闭；旧证据必须重新生成完整证据链，禁止拼接不同摘要版本的阶段产物。每个阶段产物的 `evidence.worktreeDigestVersion` 同样绑定 `cj-worktree-v2`，`confirm` / `accept` 会拒绝缺失或不匹配的旧版阶段产物；独立 `confirm` / `accept` 在改动或重绑任何证据前先校验 manifest、全部已加载阶段产物（包括 `confirm` 会清理的下游阶段）的摘要版本，并按未修改的 manifest 校验每个既有阶段产物的信封、`payloadHash` 与 `chainHash`（含最后一个产物，避免无下游步骤掩盖篡改），任一不匹配直接失败且不重写 manifest / 阶段文件；预检失败会同步重算摘要计数、需求 / 准则状态、`requirements-traceability` 检查并去重失败项。`rebaseExistingChain` 也拒绝跨摘要版本或链不匹配的产物，CI 的 `assert-stage.mjs` 同时要求 manifest 与阶段产物声明 `cj-worktree-v2`。
+
+### 4.3 schema 版本注册表（P1-F）
+
+- **schema 版本注册表**：分散的 `schemaVersion` / `version` 标识登记在 `packages/core/src/schema-versions.ts` 的 `SCHEMA_VERSION_REGISTRY` 与兼容矩阵（含 engine 报告 / 失败证据、reconstruction benchmark / real-corpus、performance report、V&V 失败证据 / P1-D bundle / aborted status 与 test-files baseline 等）；只接受登记当前版本，未知 kind / 旧版本 / 未来版本失败关闭，仅历史可选输入 `analysis.dynamic` / `analysis.trace` 缺失版本迁移为 1。CLI 公共错误码、JSON error envelope 与默认关闭的 event sink 见 [CLI 契约](cli.md) §7；`packages/cj` 是稳定 facade，`@cj/*` 为 private 0.0.0 内部 / experimental 包。证据：`packages/verification/src/improvement-p1f-contracts.test.ts`、`packages/verification/src/improvement-p1f-cli.test.ts` 与 `packages/verification/src/improvement-p1f-boundary.test.ts`。
 
 ## 5. 各阶段契约
 
@@ -309,6 +335,8 @@ capabilities: {
 
 第八轮起，被配置显式关闭或 configured lanes 为空的分类不再视为通过：`laneCriterion` 与 `clean.*` 失败，confirm 的 `VV-CHECK-1` / `VV-TEST-1` / `VV-VALIDATE-1` 及 `VV-CLEAN-*` 需求记为 `not-covered` 或失败；只有显式启用并全部通过的配置才能验收。
 
+P0-A 起，`verify.semantic` 成为不可 waiver 的受保护硬条件：semantic coverage 必须非空（`execute > 0` 且 `coverage.ok === true`），`semantic.empty` 与 semantic kind 的 declared differential skips 必须为零，matched 必须等于 executed，mismatched 与 inconclusive 必须为零；相关计数必须是非负整数且与 `verify.coverage.executed` 一致。声明 skip 或空覆盖会显式失败，不再伪装为完整通过；`expectedDivergence` case 通过原始 / 变换指纹必须分歧且匹配 expected 纳入已执行验证，`syntax` / `integration` 等非语义 skip 单独记录为 `nonSemanticSkips`。
+
 任一失败且没有有效豁免，输出 `REJECTED`，退出码 1。
 
 豁免格式（`packages/verification/src/vv/config.json`）：
@@ -462,6 +490,15 @@ node packages/verification/dist/vv/cli.js all --json > vv-summary.json
 - 阶段门禁 `gate` 始终运行（不因前置路径失败而 skipped），并在可信路径或 PR / merge_group 必需的候选路径、候选证据核验未成功时显式失败；门禁与 `baseline-rationale` 的脚本 checkout 均固定到 base commit（非 PR 事件门禁回退到本次 `github.sha`），且门禁只读取 `vv-evidence-trusted`。候选 CLI 入口退出 1、候选配置损坏、可信验证器缺失、伪造 / 错配 / 重复证据目录、证据不完整都会阻止验收。`vv-candidate` 与 `vv-candidate-verify` 仅在 PR / merge_group 运行。
 - **已知边界**：V&V 在 judge 进程内导入并执行候选业务源码（verify / evaluate 等阶段），test 阶段还执行候选测试代码；它们与裁判共享同一 GitHub 托管 runner。禁用 `GITHUB_ENV` / `GITHUB_PATH`、重置 `PATH`、使用 bash 内建与绝对 `node` 路径只能降低误重定向风险，不能阻止同用户代码通过发现 runner file-command 路径（如 `/proc` 环境）、篡改系统二进制或后台进程影响同一 job 后续步骤；因此这不是恶意代码安全沙箱。候选证据另由独立 clean job 重算，但可信证据上传仍发生在执行候选代码后的同一 job；PR 工作流 YAML 本身仍受 CODEOWNERS 与分支保护约束。
 
+### 9.2 共享 provenance、工具边界与发布策略（P0-B）
+
+- **共享证据新鲜度脚本**：`.github/scripts/verify-evidence-run.mjs` 用 Node 内建实现 `invocation` 与 `clean` 两种模式，校验恰好一个普通（非 symlink）运行目录、规范 runId 时间戳、`run-manifest.json` 的完整 schema（`schemaVersion` / `runId` / `command` / `cwd` / 时间戳 / hash / `strict` / 有序唯一 stages / options / environment / cases）与 `runId` / `startedAt` / `writtenAt` 绑定、`configHash` / `corpusHash` 64 位小写 SHA-256、`worktreeDigestVersion === "cj-worktree-v2"`、可选 `expected-commit` 与干净工作树；`.github/scripts/assert-stage.mjs` 同样执行完整 manifest schema 与阶段 evidence schema 校验。可信、候选、clean、CD 与 release 路径都传入 `--expected-commit` 绑定本次提交，并复用该脚本避免 workflow 内联逻辑漂移。
+- **CD provenance**：`.github/workflows/cd.yml` 仅接受成功且 push 到 main 的 CI run，或 `workflow_dispatch` 显式提供的 40 位 commit SHA 与 CI run id，禁止回退到 `github.sha`；`.github/scripts/fetch-ci-provenance.mjs` 拉取元数据，`.github/scripts/verify-ci-provenance.mjs` 校验 main tip、checkout HEAD、API `head_sha`、workflow / branch / event、`repository` 与 `head_repository` 均为期望仓库、artifact 的 `workflow_run.id` 绑定本次 CI run、未过期的 `vv-evidence-trusted` artifact；之后才安装 / 构建候选提交。
+- **artifact manifest 与 release-rebuild 策略**：`.github/scripts/write-artifact-manifest.mjs` 与 `.github/scripts/assert-artifact-manifest.mjs` 写出并验证 `dist/artifact-manifest.json`（commit / ref / tag、repository、包版本、lockfile hash、tarball / SBOM hash 与大小、toolchain、V&V runId、CI run id、精确文件集合）；校验器按期望值核对 repository、Node / pnpm / platform / arch toolchain 与 open-ontologies version / SHA-256，且 CD candidate 不得声称 open-ontologies 绑定；`cd-release-candidate` 明确不可发布。`.github/workflows/release.yml` 采用 `release-rebuild` 策略从 tag 重新构建并重跑 V&V，上传 `vv-evidence-release` 证据工件，publish job 检出已验证的 commit（而非可变 tag ref）并校验 HEAD 等于 verify job 输出的 commit，生成 attestation 后独立 `gh attestation verify` 才创建 Release。
+- **Node 兼容矩阵与工具限制**：`.github/workflows/reusable-ci.yml` 覆盖 `22.18.0`、`24.11.0`、`24` 与 `26`；`.github/scripts/install-open-ontologies.sh` 固定 `v2.1.0` Linux x86_64 资产并校验 SHA-256，其他平台 / 架构显式失败而不是跳过 `check/ontology`，替代方式是从同一 release 获取匹配资产或自行构建并设置 `OPEN_ONTOLOGIES_BIN` / `check.ontology.binary`，或在 `ubuntu-latest` 运行。
+- **威胁边界**：同 runner 的候选 V&V 不是恶意代码安全沙箱；禁用 `GITHUB_ENV` / `GITHUB_PATH`、重置 `PATH` 与绝对 `node` 路径只降低误重定向风险。敌对 PR 需要独立隔离 runner / container 与单独上传并校验可信证据的 job。
+- **测试**：`packages/verification/src/improvement-p0b-provenance.test.ts`、`packages/verification/src/ci-workflow-contract.test.ts`、`packages/verification/src/vv/assert-stage.test.ts`。本变更未在宿主机执行 hosted CI / CD / release 工作流；这些路径以离线 contract 与脚本测试覆盖。
+
 如果只需要快速反馈：
 
 ```bash
@@ -472,6 +509,30 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 但最终合并 / 发布应运行 `all`，因为 `accept` 需要完整证据链。
 
 ## 10. 扩展 V&V
+
+### 10.1 测试资产、分层与覆盖策略（P1-D）
+
+- **覆盖率证据门禁**：`packages/verification/src/vv/test-lanes/coverage.ts` 为 `core`、`engine`、`analysis`、`restore`、`cj` 分别定义行 / 分支 / 函数 / 语句阈值，解析 V8 `coverage-summary.json` 与 Istanbul `coverage-final.json`；要求完整的逐包源码清单（inventory），拒绝部分 / 伪造 / 重复文件、越界路径、空清单与篡改总数，缺失、不支持 provider、畸形 / 空报告、关键包缺失、计数矛盾（`covered > total`）或任一指标低于阈值都失败关闭，全局总覆盖率不能掩盖单包分支缺口。`vitest.config.ts` 镜像同一组 glob 阈值并默认关闭 coverage，其 provider / include / thresholds 对象由结构化配置校验拒绝重复、未知、缺失或与策略不一致的声明；**当前 `@vitest/coverage-v8` devDependency 仍缺失**，`--coverage` 配置在依赖添加前不产生证据，coverage evidence gate 保持失败关闭，CI 接入为后续项。
+- **分层与遥测**：`packages/verification/src/vv/test-lanes/tiers.ts` 定义 `fast-smoke`、`changed-file`、`full-vv` 与 `nightly-real-corpus`；`resolveTierPlan()` 拒绝未知 tier、空 lane / 空 changed file / 未映射变更，`selectChangedTestFiles()` 按路径 / 文件名主干 / 源码 token 确定性映射受影响测试；`runLaneSet()` 为每条 lane 输出 duration / seed / cases / skipped / coverage / RSS 遥测（缺失记 null）；`validateTierRun()` 拒绝缺失 / 失败 / skip lane、零 case、缺失 seed / coverage / RSS 遥测、NaN / Infinity / 小数 / 负数遥测与非通过 coverage 证据；`evaluateP1dReports()` 提供 tier / coverage / periodic 报告的统一本地校验入口，当前尚未接入 CI 或 `vv`。
+- **seed matrix 与失败证据**：配置的 `test.fuzz.seedMatrix` / `test.property.seedMatrix` 拒绝非法或重复 seed；`packages/verification/src/vv/test-lanes/failure-evidence.ts` 提供 seed matrix 解析、确定性行级 shrink（记录 shrink path / 最小 corpus）与无时间戳的确定性失败证据，原子写入 `cwd/.vv/diagnostics/<family>-failures/` 并限制路径在 cwd 内，拒绝符号链接目录 / 目标并在 rename 前复核。
+- **mutation kill-rate 与周期策略**：`packages/verification/src/vv/mutations/harness.ts` 的 `evaluateMutationKillRate()` 只把有效运行中的预期断言失败计为 kill，构建 / 转换 / 语法 / 导入失败、零测试执行、无效原版运行以及含 skipped / pending 断言的原版运行均不计 kill 或中止为无效；`packages/verification/src/vv/mutations/periodic.ts` 提供周期到期判断与 escaped-mutant 报告（默认 7 天、`minKillRate: 1`）。定向六条变异仍是每次变更的门禁。
+- **清理、并发与诊断重试**：`packages/verification/src/vv/harness/cleanup.ts` 捕获并恢复环境（含已删除键）、生成临时工作区清理证据、并发重复运行并比较结果哈希（保持输入顺序）；并发度大于 1 时使用进程级 env override 或重叠 env override 作用域在修改环境前失败关闭；诊断重试只为记录 slow / flaky，失败 attempt 永远让最终 status 保持 fail。
+- **生产表面 smoke**：`packages/verification/src/vv/test-lanes/production-smoke.ts` 固定 `engine` / `analysis` / `restore` / `cj` 包根导出（engine 根不暴露验证探针 / 证明义务），`runNodeScriptSmoke()` 以真实子进程执行构建产物的 `--help` / `--version` / deobfuscate 冒烟；缺失导出、缺失脚本、超时或非零退出失败关闭。测试：`packages/verification/src/vv/improvement-p1d-test-assets.test.ts`、`packages/verification/src/vv/improvement-p1d-production-smoke.test.ts`。
+- **残余**：以上计划 / 门禁 / 遥测实现均为本地代码与离线测试；`evaluateP1dReports` 未接入 CI / `vv`，CI 分层接线与覆盖率依赖尚未接入，完整 heavy real-corpus 运行未在本变更中执行。
+
+### 10.2 性能实验（P2-G）
+
+`packages/verification/src/optimization/perf-{metrics,workloads,experiments,capabilities,benchmark}.ts` 提供 `schemaVersion: 1` 的性能实验报告、环境 / 配置 / 载荷哈希、synthetic 与 real 语料分开记录、`n/a` / `inconclusive` 缺失值、最差项门禁与受控只读缓存 / 有界并发实验。校验器按记录、受控实验与显式 opt-in 能力重新计算门禁与 `pass` 严格性，拒绝伪造 `pass` / 资格 / 不一致确定性证据；重复运行确定性证据与首轮 hash 字段绑定；显式 opt-in 的拒绝 / 不确定传播到门禁、状态与 CLI 退出码。峰值 RSS 成本比较只有 baseline / candidate 分别在 `isolated-child-process` 归因时才可判定，当前共享进程实验记 `shared-process` 并使 `peak-rss` 为 `inconclusive`、永不进入 `eligible-for-default-review`。超时 / 截断时延迟为 `inconclusive`；只读缓存实现真实 LRU 与淘汰；真实语料 loader 记录实际 parse 计数；`--max-old-space-mb` 仅记录、不修改当前进程 heap，`--mode fast|heavy` 仅为标签，`--timeout-ms` 为事后判定。`opFacts`、Cut3 默认启用与 CFG frontier 默认状态为 `not-measured` 且 `defaultEligible: false`，只有显式 opt-in 且质量与成本门禁全过才进入 `eligible-for-default-review`，且不会自动改变默认语义。报告细节与运行方式见[真实语料指标](real-bundle-metrics.md) §8；接受 / 拒绝证据在 `packages/verification/src/optimization/perf-benchmark.test.ts`。本变更未执行完整真实语料 heavy 基准，性能结论必须绑定机器 / Node / heap 身份。
+
+### 10.3 分析 / restore 语义与证据绑定（P1-E）
+
+- **保守调用 / 跳转解析**：`packages/analysis/src/call-resolve.ts` 输出结构化 `CALL_REASON_CODES`（多定义、可变绑定、getter / Proxy、call / apply / bind、身份逃逸、动态键、递归、预算超限、动态作用域等）；`packages/analysis/src/reference-dynamic-scope.ts` 统一检测 direct eval / Function 构造器 / with；间接跳转使用 `JUMP_REASONS` / `JUMP_CODES` 与有界预算，未知 / 动态情形失败关闭，简单 transition table 仍可接受。
+- **约束收集与 provenance**：`packages/analysis/src/constraint-collection.ts` 收集抽象事实，未完成 / 未收敛 / 带 limitation 的抽象结果补记 unknown 而不是伪装 may-fact；`packages/analysis/src/provenance.ts` 统一 `complete / degraded / contradictory` 与 `bound / unbound / not-applicable`，任何 limitation、截断、unbound 或矛盾都不能报告 complete。`packages/analysis/src/symbolic-concolic-orchestration.ts` 只在显式提供具体输入时运行 concolic，缺失输入不产生证据。
+- **trace / dynamic 绑定**：`normalizeTrace` 只有在期望 `sourceHash` 与输入均为非空且相等时才绑定；对 AST / File / Program 输入 `investigate` 必须显式提供匹配的 `options.sourceHash`。`crossValidateTrace` 对预归一化 trace 重新计算绑定，拒绝伪造的 `bound: true` + 空 / 不匹配 `sourceHash`；`dynamic-taint` capability 依赖已绑定 trace。未绑定 dynamic 观察不产生矛盾 findings、计数或 verdict；分析库边界校验 dynamic / trace `schemaVersion`（仅历史可选业务输入缺失版本迁移为 1）。
+- **reduction 状态与回退**：`packages/restore/src/verified-reduction.ts` 的 audit 暴露顶层 `state` / `verified` / `complete` 与 provenance；degraded / truncated / 带 limitation 的 reduction 状态为 `unverified` 而不是 `verified`。`restoreProgram` 在 strict 模式回退（`reduction-incomplete` / `reduction-failed`），非 strict 降级 `unverified`，并移除 `verified-reduction` guarantee；只有 `state === "complete"`、`complete === true`、`verified === true` 且无降级条件时才保留该保证。顶层 audit 同样暴露 `state` / `complete` / `verified`。`parseCache` / `metrics` 仍为显式 opt-in，默认关闭。
+- **证据**：`packages/verification/src/analysis/improvement-p1e-analysis-semantics.test.ts`、`packages/verification/src/restore/improvement-p1e-restore-semantics.test.ts`、`packages/verification/src/analysis/trace.test.ts`、`packages/verification/src/analysis/dynamic.test.ts`。
+
+### 10.4 定向变异、lane 与检查项扩展
 
 定向变异验证位于 `packages/verification/src/vv/mutations/harness.ts`，首批六条非等价变异登记在 `packages/verification/src/vv/mutations/catalog.ts`。每条变异在隔离临时工作区中执行：只复制 tracked 仓库文件、仅链接 `node_modules` 条目（不修改验收 / 真实工作树，不产生 `.vv` 污染）；先确认原版目标测试完整通过且实际执行测试，再精确应用补丁，随后要求预期断言失败。构建 / 转换 / 语法 / 导入失败与零测试执行均不算识别，原版失败会中止为无效运行。分类逻辑单测见 `packages/verification/src/vv/mutations/harness.test.ts`，六条变异 6/6 检测见 `packages/verification/src/vv/mutations/mutations.test.ts`。验收记录可直接调用 harness 生成诊断：
 
