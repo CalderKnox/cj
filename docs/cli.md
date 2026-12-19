@@ -180,20 +180,127 @@ Node Writable 始终保留原生回调结算，不因 `completion` 声明改变�
 ```text
 schemaVersion, engine, sourceType, analyses, taxonomy, functions, effects,
 callgraph, dataflow, abstract, symbolic, taint, hybrid, dynamic,
-findings, limitations, complete, errors, budgets, summary
+findings, limitations, complete, state, provenance, errors, budgets, summary
 ```
 
 - `cpg` 只在请求 `--cpg` 时出现；`dynamic` / `hybrid` 键始终存在，未请求或不可用时为 `null`（默认分析层含 `abstract` + `symbolic`，所以 `hybrid` 默认非 `null`）；
+- `state` / `provenance` 汇总 `complete` / `degraded` / `contradictory` 状态及各层来源、截断、冲突与限制；上层的 `complete` 仍等价于 `state === "complete"`；
 - `summary` 汇总计数、`complete`、`limitations` 与预算；
 - `findings` 按 `cfgId`、`nodeId`、`layer`、`code` 稳定排序。
 
 报告字段的完整契约见 [程序分析契约](program-analysis.md)。
 
-## 7. 帮助文本
+## 7. 公共契约、错误模型与可观测性
+
+**结论：默认输出与退出码保持兼容（成功 0 / 失败 1）；新契约（`--error-format json`、`--event-log`）全部 opt-in；本批不改变持久化结构、不 bump schema、`api.json` 基线不变。**
+
+### 7.1 稳定错误码与 JSON error envelope
+
+**要点：退出码与默认 `cj: ...` 文本不变；`--error-format json` 只改变 stderr 形状；未知错误码或 schema 失败关闭。**
+
+所有失败继续使用既有数字退出码 **1**，成功仍为 **0**；`--error-format json` 只改变 stderr 的错误表示形式，不改变 stdout、审计文件或退出码。默认（`text`）输出保持原有的 `cj: ...` 文本。
+
+错误码定义在 `packages/core/src/errors.ts` 的 `CJ_ERROR_DEFINITIONS`。未知错误码在构造或规范化 envelope 时以 `CJ_ERROR_CODE_UNKNOWN` 失败关闭；未知 schema 以 `CJ_SCHEMA_*` 失败关闭。主要错误码：
+
+| 错误码 | 触发场景 |
+| --- | --- |
+| `CJ_CLI_USAGE` | 未知/冲突/非法选项组合 |
+| `CJ_CLI_MISSING_INPUT` | 缺少输入文件 |
+| `CJ_CLI_PATH_COLLISION` | 写入路径与输入、audit、trace、dynamic 或 event log 冲突 |
+| `CJ_CLI_INPUT_READ` / `CJ_CLI_INPUT_INVALID` | 输入不可读 / 非 UTF-8 |
+| `CJ_CLI_EVIDENCE_READ` / `CJ_CLI_EVIDENCE_INVALID` | 证据不可读 / 畸形 JSON |
+| `CJ_SCHEMA_VERSION_UNSUPPORTED` | 证据显式携带不支持/未知 schema 版本 |
+| `CJ_CLI_OUTPUT_WRITE` / `CJ_CLI_STDOUT_WRITE` | 写文件 / 写 stdout 失败 |
+| `CJ_CLI_EVENT_LOG_WRITE` | event/metrics sink 写入失败 |
+| `CJ_CLI_SERIALIZE` | 输出或审计序列化失败 |
+| `CJ_CLI_ANALYSIS_FAILED` / `CJ_CLI_DEOBFUSCATE_FAILED` / `CJ_CLI_VERIFICATION_FAILED` | 对应管道抛错 |
+| `CJ_CLI_VERIFICATION_REVERTED` / `CJ_CLI_UNVERIFIED_REFUSED` | verified 模式回退 / 拒绝 unverified |
+| `CJ_CLI_AUDIT_INVALID` / `CJ_CLI_RESULT_INVALID` | 审计或结果形状不合契约 |
+| `CJ_CLI_VERSION_READ` | 读取 `packages/cj/package.json` 版本失败 |
+| `CJ_CLI_ROLLBACK_FAILED` | 输出事务回滚失败（保留备份路径） |
+
+`--error-format json` 在 stderr 输出单行、键递归排序的 JSON envelope（`schemaVersion: 1`）：
+
+```json
+{
+  "error": {
+    "cause": {
+      "code": null,
+      "message": "Unknown option: --nope",
+      "name": "Error"
+    },
+    "code": "CJ_CLI_USAGE",
+    "details": {},
+    "exitCode": 1,
+    "message": "Unknown option: --nope"
+  },
+  "schemaVersion": 1
+}
+```
+
+字段固定为 `schemaVersion`、`error.code`、`error.message`、`error.exitCode`、`error.details` 与 `error.cause`（`name` / `message` / `code` / 可选嵌套 `cause`，最多三层，不含 stack）。消息与 details 经安全映射：控制字符替换为空格，Bearer token、`token=...` / `password=...` 与 URL 凭据脱敏为 `[REDACTED]`，长度受限。参数解析失败时也会根据原始 argv 尽量识别 `--error-format json`（但解析失败不会写 event log，以免无法验证路径冲突）。敌对 Proxy trap / 抛错 getter 在安全序列化中退化为确定性的 `"[Unsupported]"` 而不会抛出。
+
+`--audit` 的已知顶层字段包含 P1-E 引入的 `state` / `complete` / `verified`（与 `status` / `rejection` 一起通过状态白名单校验），旧审计字段保持兼容。
+
+```bash
+pnpm cj -- target.js --analyze --error-format json
+```
+
+### 7.2 可选事件 / 指标 sink
+
+**要点：默认关闭且不写任何文件；启用后输出确定性、脱敏的 JSONL；路径冲突 / 写入失败失败关闭；usage-only 路径不写日志。**
+
+`--event-log <file>` 默认关闭；未给出时 CLI 不创建文件、不收集事件。启用后：
+
+```bash
+pnpm cj -- target.js --deobfuscate --event-log events.jsonl
+```
+
+- 以原子方式写出 JSONL（复用 `packages/core/src/utils/fs.ts` 的 `writeTextFile`）；每条记录形状为 `{"event": "...", "fields": {...}, "schemaVersion": 1}`，对象键递归排序，记录按规范行排序；
+- 不包含时间戳、随机 ID、绝对路径或源码内容，同一输入/参数重复运行得到字节一致的输出；
+- 字段脱敏与错误映射共用规则：敏感 key（token/secret/password/credential/cookie/api_key/session 等）的值替换为 `[REDACTED]`，字符串中的凭据模式同样替换；
+- 事件包括 `cli.start`、`cli.verification`、`cli.warning`、`cli.error`、`cli.complete`；指标以 `event: "metric"` 记录 `{labels, name, value}`，CLI 写入 `cli.input_bytes` 与 `cli.output_bytes`；
+- event log 路径与输入、输出、audit、trace、dynamic 输入冲突时在写入前以 `CJ_CLI_PATH_COLLISION` 拒绝；sink 写入失败以 `CJ_CLI_EVENT_LOG_WRITE` 返回退出码 1；
+- `--help` / `--version` / 参数缺失等 usage-only 路径从不写 event log；`--help` 与 `--event-log` 组合在写入前拒绝（与输入冲突时为 `CJ_CLI_PATH_COLLISION`，否则为 `CJ_CLI_USAGE`），不会覆盖输入或已存在目标；未知选项即使与 `--help` 同时出现也按 `CJ_CLI_USAGE` 拒绝；
+- `--help` 返回前仍执行完整参数解析与选项校验，不因提前返回帮助而跳过未知选项或冲突检查；
+- 字段 / 错误 details 经安全序列化：敌对 Proxy trap（`ownKeys` / `getOwnPropertyDescriptor` / `get`）与抛错 getter 退化为确定性的 `"[Unsupported]"` 值而不是抛出，sink 的 `emit` / `emitMetric` 对这类字段同样不抛错（非法事件名 / 指标名 / 非有限数值仍以 `CJ_OBSERVABILITY_INVALID` 拒绝）；
+- 实现位于 `packages/core/src/observability.ts`，默认关闭的 sink 是 no-op。
+
+### 7.3 Schema 版本注册表与兼容矩阵
+
+**要点：注册表与兼容矩阵 fail-closed（只接受登记的当前版本）；本批不 bump 任何 schema 版本，也不修改 `api.json` 基线。**
+
+所有分散的 `schemaVersion` / 证据版本标识登记在 `packages/core/src/schema-versions.ts` 的 `SCHEMA_VERSION_REGISTRY`，并由 `SCHEMA_COMPATIBILITY_MATRIX` 给出兼容矩阵。兼容策略 fail-closed：只接受登记的当前版本；旧版本或未来版本一律拒绝，未知 kind 抛出 `CJ_SCHEMA_KIND_UNKNOWN`；缺失版本仅在历史可选输入（`analysis.dynamic` / `analysis.trace` 原始输入）迁移为当前版本 1，其余拒绝。
+
+| kind | 字段 / 当前版本 | 接受 | 缺失 / 其他版本 |
+| --- | --- | --- | --- |
+| `analysis.report`, `analysis.cfa`, `analysis.fuzz`, `analysis.constraints`, `analysis.types`, `analysis.insight`, `analysis.probe-plan`, `analysis.restore-evidence`, `analysis.cpg`, `analysis.cpg-query` | `schemaVersion: 1` | `1` | 拒绝 |
+| `analysis.dynamic`, `analysis.trace` | `schemaVersion: 1` | `1` | 缺失迁移为 `1`；显式其他版本拒绝（CLI 边界强制） |
+| `analysis.restore-evidence.version`, `analysis.cpg.version`, `analysis.cpg-mlir.version` | `version: 1` | `1` | 拒绝 |
+| `analysis.ir.version` | `version: 2` | `2` | 拒绝（v1 明确拒绝，不迁移） |
+| `restore.rebuild-audit`, `restore.restore-audit`, `restore.clean-audit`, `restore.prepare-evidence`, `restore.verified-reduction`, `restore.runtime-trace`, `restore.runtime-fuzz`, `restore.analysis-fact`, `restore.decision`, `restore.runtime-failure` | `schemaVersion: 1` | `1` | 拒绝 |
+| `engine.environment` | `version: 4` | `4` | 拒绝旧环境指纹；engine 没有 `schemaVersion` 文档，探针证据由 `PROBE_SET_HASH` 绑定 |
+| `vv.config`, `vv.evidence-manifest`, `vv.stage-evidence`, `vv.api-baseline`, `vv.detection-baseline`, `vv.test-files-baseline`, `vv.adjudication`, `vv.failure-evidence`, `vv.p1d-report-bundle`, `vv.aborted-status`, `verification.engine-report`, `verification.engine-failure-evidence`, `verification.reconstruction-benchmark`, `verification.real-corpus-manifest`, `verification.real-corpus-report`, `verification.performance-report`, `verification.certificate`, `verification.cfa-benchmark` | `schemaVersion: 1` | `1` | 拒绝 |
+| `vv.worktree-digest` | `digestVersion: "cj-worktree-v2"` | 同值 | 缺失或不匹配拒绝 |
+| `cli.error-envelope`, `cli.event-sink` | `schemaVersion: 1` | `1` | 拒绝 |
+
+说明：`packages/verification/src/vv/checks/api-compat.ts` 使用注册表拒绝非 `vv.api-baseline: 1` 的基线；CLI 读取 `--dynamic` / `--trace` 证据时强制校验 `analysis.dynamic` / `analysis.trace`。`vv.test-files-baseline` 由 `loadCorpusFloor()` 与 `refreshCorpusFloorManifest()` 通过注册表策略校验：只接受 `schemaVersion: 1`，缺失、未知或非 1 版本返回 `available: false`（reason `test-baseline-invalid`）并使 `checkCorpusFloor()` 失败关闭；刷新路径同样拒绝缺失 / 非 1 版本。
+
+**本批不改变任何持久化结构，因此不 bump 任何 schema 版本，也不修改 `packages/verification/src/vv/baselines/api.json`**（保持 `schemaVersion: 1`，公共导出列表未变；结论同 §7 开头）。后续如需 bump，必须同时更新注册表、兼容矩阵、对应reader测试和 baseline rationale（`.github/scripts/assert-baseline-rationale.mjs` 强制 PR 说明）。
+
+### 7.4 包边界与版本策略
+
+**要点：`cj` 是唯一稳定 facade（`2.0.1`）；内部 workspace 包保持 `0.0.0`，wildcard exports 属于 internal/experimental；`api.json` 基线无需刷新。**
+
+- `packages/cj` 是稳定 facade：版本 `2.0.1`（semver），`packages/cj/package.json` 的 exports 只暴露 `.`、`cli.js` 与 `package.json` 子路径，不暴露内部 CLI 模块（如 `cli/options`、`cli/adapters`、`cli/diagnostics`）。仓库内测试通过 vitest alias 与 ambient 声明访问内部模块，这些路径不是公共 API。
+- `@cj/core`、`@cj/engine`、`@cj/analysis`、`@cj/restore`、`@cj/verification` 均为 `private: true` 的内部 workspace 包，版本 `0.0.0`；它们的 wildcard `@cj/*` exports 是 internal/experimental，不承诺 semver、可在不通知外部消费者的情况下调整。建议后续将 wildcard 收紧为显式子路径映射（需要修改各 `package.json` 与 `tsconfig.json`，本工作包按所有权不直接编辑）。
+- 版本策略：发布只递增 `packages/cj/package.json` 与 `CHANGELOG.md`；内部包保持 `0.0.0`，不随 facade 版本漂移。公共错误/版本契约目前由内部 `@cj/core` 实现并通过 CLI 行为体现，`cj` 根导出表面保持不变，`api.json` 基线无需刷新。
+
+## 8. 帮助文本
 
 ```bash
 pnpm cj -- --help
 ```
 
 帮助按类别分组输出。新的选项只需在 `packages/cj/src/cli/options.ts` 登记一次，解析、
-校验与帮助文本会同步生成。
+校验与帮助文本会同步生成。`--help` 组合其他参数时仍先完成参数校验；与 `--event-log` 组合会被拒绝且不写日志，帮助路径不产生任何文件写入。

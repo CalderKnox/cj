@@ -23,6 +23,14 @@ export type CliMode =
 /** Parser source type forwarded to the Babel frontend. */
 export type SourceType = "script" | "module" | "unambiguous";
 
+/** Stderr error reporting format. */
+export type ErrorFormat = "text" | "json";
+
+interface DiagnosticsOptions {
+  errorFormat: ErrorFormat;
+  eventLogPath: string | null;
+}
+
 interface MetaOptions {
   help: boolean;
   version: boolean;
@@ -95,10 +103,11 @@ export interface CliModel {
   evidence: EvidenceOptions;
   reduction: ReductionOptions;
   transform: TransformOptions;
+  diagnostics: DiagnosticsOptions;
 }
 
 /** Result of argument parsing: either a help request or the normalized model. */
-export type ParsedCliArgs = { help: true } | CliModel;
+export type ParsedCliArgs = { help: true; model?: CliModel } | CliModel;
 
 /** Minimal writable stream contract used by the CLI runner. */
 export interface CliOutput {

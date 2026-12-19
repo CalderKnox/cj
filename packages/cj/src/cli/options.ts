@@ -34,6 +34,7 @@ export const CATEGORIES = Object.freeze([
   { id: "evidence", title: "Runtime Evidence" },
   { id: "reduction", title: "Verified Reduction" },
   { id: "transform", title: "Semantic Transforms" },
+  { id: "diagnostics", title: "Diagnostics" },
   { id: "meta", title: "Meta" },
 ] as const);
 
@@ -437,6 +438,33 @@ export const OPTION_SPECS: readonly OptionSpec[] = Object.freeze([
       "Enable heuristic Base64/URL/HTML decoding (implies --deobfuscate)",
   },
 
+  // Diagnostics
+  {
+    id: "error-format",
+    flags: ["--error-format"],
+    category: "diagnostics",
+    type: "enum",
+    choices: ["text", "json"],
+    valueName: "format",
+    valueHint: "text or json",
+    target: ["diagnostics", "errorFormat"],
+    modes: null,
+    description:
+      "Error output format on stderr: text (default) or a sorted JSON error envelope",
+  },
+  {
+    id: "event-log",
+    flags: ["--event-log"],
+    category: "diagnostics",
+    type: "path",
+    valueName: "file",
+    valueHint: "a file path",
+    target: ["diagnostics", "eventLogPath"],
+    modes: null,
+    description:
+      "Write redacted, deterministically sorted event/metrics JSONL to <file> (default: off)",
+  },
+
   // Meta
   {
     id: "help",
@@ -502,6 +530,7 @@ function createDefaultState() {
       maxRounds: undefined,
     },
     transform: { decodeStrings: false },
+    diagnostics: { errorFormat: "text", eventLogPath: null },
   };
 
   return state;
@@ -511,13 +540,15 @@ function createDefaultState() {
  * 解析 CLI 参数。纯函数：不产生 IO / 进程退出副作用。
  *
  * 返回值是归一化模型：`input` / `output` / `mode` 加按用途分组的选项。
- * `--help` 仍然返回 `{ help: true }`，方便入口直接打印帮助。
+ * `--help` 仍先完成参数解析与选项校验；仅含 `--help` 时返回 `{ help: true }`，
+ * 与其他参数组合时附带归一化 `model` 供入口做冲突检查且不写任何产物。
  */
 export function parseArgs(argv: readonly string[]) {
   const state = createDefaultState();
   const seen = new Set<string>();
   const explicitModes: CliMode[] = [];
   const tokens = splitTokens(argv);
+  let helpRequested = false;
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
@@ -534,7 +565,8 @@ export function parseArgs(argv: readonly string[]) {
     }
 
     if (HELP_FLAGS.has(arg)) {
-      return { help: true } satisfies ParsedCliArgs;
+      helpRequested = true;
+      continue;
     }
 
     const spec = FLAG_INDEX.get(arg);
@@ -591,6 +623,19 @@ export function parseArgs(argv: readonly string[]) {
   }
 
   state.parser.plugins = [...new Set(state.parser.plugins)];
+
+  if (helpRequested) {
+    state.mode = resolveMode(explicitModes, state);
+    validateOptions(state, seen);
+
+    if (state.meta.version) {
+      validateVersionCombination(state, explicitModes, seen);
+    }
+
+    return state.input !== null || seen.size > 0
+      ? ({ help: true, model: state } satisfies ParsedCliArgs)
+      : ({ help: true } satisfies ParsedCliArgs);
+  }
 
   if (state.meta.version) {
     validateVersionCombination(state, explicitModes, seen);
