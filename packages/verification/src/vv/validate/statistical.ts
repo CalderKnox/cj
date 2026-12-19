@@ -100,6 +100,14 @@ export const statisticalLane = {
 
     const unstable = [];
 
+    if (repeatCases.length === 0) {
+      findings.push({
+        severity: "error",
+        code: "statistical-no-repeat-cases",
+        message: "统计验证没有可用于重复稳定性校验的用例",
+      });
+    }
+
     for (const testCase of repeatCases) {
       const hashes = new Set<string>();
       let repeatFailed = false;
@@ -141,6 +149,7 @@ export const statisticalLane = {
         !intervalOk ||
         !coverageOk ||
         !repetitionsOk ||
+        repeatCases.length === 0 ||
         unstable.length > 0
           ? "fail"
           : "pass",

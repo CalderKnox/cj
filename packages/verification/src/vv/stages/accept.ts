@@ -221,7 +221,12 @@ export async function runAccept(ctx: StageContext) {
     verify?.coverage?.ok === true &&
     isNonNegativeInteger(verify.coverage.executed) &&
     verify.coverage.executed === semanticExecuted &&
-    isNonNegativeInteger(verify.coverage.required);
+    isNonNegativeInteger(verify.coverage.required) &&
+    Number.isInteger(minDifferentialCases) &&
+    minDifferentialCases > 0 &&
+    verify.coverage.required === minDifferentialCases &&
+    semanticCountsValid &&
+    (semanticExecuted ?? 0) >= minDifferentialCases;
 
   const verifyOk =
     verify?.status === "pass" &&

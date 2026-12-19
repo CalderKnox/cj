@@ -1,6 +1,7 @@
 import { runNodeBin } from "../harness/commands.js";
-import { rel } from "../harness/files.js";
+import { findMissingRoots, rel } from "../harness/files.js";
 import { truncate } from "../harness/stable.js";
+import { missingRootFindings } from "./shared.js";
 import type { CheckContext, CheckLane } from "./shared.js";
 
 interface LintLabel {
@@ -31,6 +32,21 @@ export const lintLane = {
   category: "check",
   async run(ctx: CheckContext) {
     const config = ctx.config.check.lint;
+    const missingRoots = findMissingRoots(ctx.cwd, config.roots);
+
+    if (missingRoots.length > 0) {
+      return {
+        status: "fail",
+        summary: {
+          tool: "oxlint",
+          exitCode: null,
+          missingRoots: missingRoots.length,
+          durationMs: 0,
+          error: null,
+        },
+        findings: missingRootFindings(missingRoots),
+      };
+    }
 
     const result = runNodeBin(ctx, "oxlint", ["-f", "json", ...config.roots], {
       timeoutMs: config.timeoutMs,
@@ -114,6 +130,7 @@ export const lintLane = {
         maxErrors: config.maxErrors,
         maxWarnings: config.maxWarnings,
         exitAccounted,
+        missingRoots: 0,
         durationMs: result.durationMs,
       },
       findings,

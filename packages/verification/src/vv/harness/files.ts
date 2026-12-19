@@ -33,6 +33,11 @@ export interface FileScanResult {
   missingRoots: string[];
 }
 
+/** 返回不存在于 `cwd` 下的配置扫描根，保持输入顺序与重复项。 */
+export function findMissingRoots(cwd: string, roots: readonly string[]) {
+  return roots.filter((root) => !fs.existsSync(path.resolve(cwd, root)));
+}
+
 /** 配置的扫描根路径不存在时抛出的结构化错误。 */
 export class MissingRootsError extends Error {
   readonly roots: readonly string[];

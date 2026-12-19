@@ -1,4 +1,5 @@
 import {
+  artifactFileName,
   artifactWorktreeDigestIssues,
   collectBindingEnvironment,
   computeChain,
@@ -8,6 +9,7 @@ import {
   genesisHash,
   manifestBaselinePath,
   manifestConfigBindingIssues,
+  validateStageEvidence,
 } from "../evidence.js";
 import type {
   EnvironmentGit,
@@ -86,6 +88,19 @@ export async function runConfirm(ctx: StageContext) {
 
     if (!artifact.evidence) {
       payloadFailures.push({ stage, code: "missing-evidence" });
+      continue;
+    }
+
+    try {
+      validateStageEvidence(artifact, stage, artifactFileName(stage), {
+        checkPayload: false,
+      });
+    } catch (error) {
+      payloadFailures.push({
+        stage,
+        code: "invalid-stage-evidence",
+        message: error instanceof Error ? error.message : String(error),
+      });
       continue;
     }
 

@@ -1,5 +1,7 @@
 import { runNodeBin } from "../harness/commands.js";
+import { findMissingRoots } from "../harness/files.js";
 import { truncate } from "../harness/stable.js";
+import { missingRootFindings } from "./shared.js";
 import type { CheckContext, CheckLane } from "./shared.js";
 
 /** 格式检查：oxfmt --check，覆盖源码、测试、文档与配置。 */
@@ -9,6 +11,22 @@ export const formatLane = {
   category: "check",
   async run(ctx: CheckContext) {
     const config = ctx.config.check.format;
+    const missingRoots = findMissingRoots(ctx.cwd, config.roots);
+
+    if (missingRoots.length > 0) {
+      return {
+        status: "fail",
+        summary: {
+          tool: "oxfmt",
+          exitCode: null,
+          files: 0,
+          missingRoots: missingRoots.length,
+          durationMs: 0,
+          error: null,
+        },
+        findings: missingRootFindings(missingRoots),
+      };
+    }
 
     const result = runNodeBin(ctx, "oxfmt", ["--check", ...config.roots], {
       timeoutMs: config.timeoutMs,
@@ -24,6 +42,7 @@ export const formatLane = {
         tool: "oxfmt",
         exitCode: result.status,
         files,
+        missingRoots: 0,
         durationMs: result.durationMs,
         error: result.error,
       },

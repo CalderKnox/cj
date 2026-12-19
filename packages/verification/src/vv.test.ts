@@ -1371,6 +1371,38 @@ describe("lane integration", () => {
     expect(results.verify.status).toBe("fail");
     expect(results.verify.summary.validations.missing).toBe(1);
   });
+
+  it("fails statistical validation when no corpus case is eligible for repeat checks", async () => {
+    const sandboxCase: CorpusCase = {
+      id: "sandbox/repeat",
+      kind: "semantic",
+      code: '(function () { return "ok"; })();',
+      options: { sandbox: true, sandboxOptions: { timeoutMs: 500 } },
+      expected: { value: '"ok"' },
+      capabilities: {},
+    };
+    const { results } = await runWorkflow({
+      config: makeConfig({
+        validate: {
+          enabled: true,
+          lanes: ["validate/statistical"],
+          statistical: { samples: 2, minPassRate: 0.3, repetitions: 2 },
+        },
+      }),
+      cases: [sandboxCase],
+      stages: ["verify"],
+    });
+
+    expect(results.verify.status).toBe("fail");
+    expect(results.verify.validations).toContainEqual(
+      expect.objectContaining({
+        id: "validate/statistical",
+        findings: expect.arrayContaining([
+          expect.objectContaining({ code: "statistical-no-repeat-cases" }),
+        ]),
+      })
+    );
+  });
 });
 
 describe("evidence chain", () => {
@@ -1462,6 +1494,46 @@ describe("confirmation stage", () => {
     const result = await runStage("confirm", ctx);
 
     const check = findCheck(result.checks, "evidence-complete");
+
+    expect(result.status).toBe("fail");
+    expect(check?.status).toBe("fail");
+  });
+
+  it("rejects an invalid stage envelope even when later chain hashes were rebound", async () => {
+    const { ctx } = await runWorkflow({
+      config: makeFullConfig(),
+      stages: ["detect", "test", "verify", "evaluate"],
+    });
+
+    ctx.writer = null;
+    const detect = ctx.artifacts.detect;
+
+    if (!detect?.evidence) {
+      throw new Error("missing detect evidence");
+    }
+
+    Reflect.set(detect.evidence, "unexpected", true);
+
+    const genesis = genesisHash({
+      configHash: ctx.configHash,
+      corpusHash: ctx.corpusHash,
+      manifest: ctx.manifest ?? null,
+    });
+    const chain = computeChain(ctx.artifacts, {
+      genesis,
+      order: ["detect", "test", "verify", "evaluate"],
+    });
+
+    for (const step of chain.steps) {
+      const artifact = ctx.artifacts[step.stage];
+
+      if (artifact?.evidence) {
+        artifact.evidence = { ...artifact.evidence, chainHash: step.chainHash };
+      }
+    }
+
+    const result = await runStage("confirm", ctx);
+    const check = findCheck(result.checks, "payload-integrity");
 
     expect(result.status).toBe("fail");
     expect(check?.status).toBe("fail");
@@ -1808,6 +1880,28 @@ describe("acceptance stage", () => {
           expect.objectContaining({ code: "invalid-stage-evidence" }),
         ])
       );
+    }
+  });
+
+  it("rejects verify coverage below or mismatched with minDifferentialCases", async () => {
+    for (const required of [0, 2]) {
+      const ctx = craftedContext();
+      const verify = ctx.artifacts.verify;
+
+      if (!verify?.coverage) {
+        throw new Error("crafted verify coverage missing");
+      }
+
+      verify.coverage.required = required;
+      resignEvidence(ctx);
+
+      const result = await runAccept(ctx);
+      const semantic = result.criteria.find(
+        (entry) => entry.id === "verify.semantic"
+      );
+
+      expect(result.verdict, `required=${required}`).toBe("REJECTED");
+      expect(semantic?.status, `required=${required}`).toBe("fail");
     }
   });
 

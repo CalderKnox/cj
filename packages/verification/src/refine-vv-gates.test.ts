@@ -11,6 +11,8 @@ import {
 import { isValidLintReport } from "@cj/restore/output-lint.js";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
+import { formatLane } from "./vv/checks/format.js";
+import { lintLane } from "./vv/checks/lint.js";
 import { ontologyLane } from "./vv/checks/ontology.js";
 import { outputLintLane } from "./vv/checks/output-lint.js";
 import { DEFAULT_CONFIG, mergeConfig } from "./vv/config.js";
@@ -1021,5 +1023,52 @@ describe("output-lint report validation and exit accounting", () => {
         code: "output-lint-report-missing",
       })
     );
+  });
+});
+
+describe("format and lint scan root validation", () => {
+  function scanConfig(roots: string[]) {
+    return mergeConfig(DEFAULT_CONFIG, {
+      check: {
+        format: { roots, timeoutMs: 1000 },
+        lint: { roots, maxErrors: 0, maxWarnings: 0, timeoutMs: 1000 },
+      },
+    });
+  }
+
+  it("fails format and lint lanes when a configured root is missing", async () => {
+    const cwd = makeTempDir();
+    const config = scanConfig(["missing-root"]);
+
+    for (const lane of [formatLane, lintLane]) {
+      const result = await lane.run({ cwd, config });
+
+      expect(result.status, lane.id).toBe("fail");
+      expect(result.findings, lane.id).toContainEqual(
+        expect.objectContaining({
+          severity: "error",
+          code: "check-root-missing",
+          file: "missing-root",
+        })
+      );
+    }
+  });
+
+  it("passes format and lint lanes when configured roots exist", async () => {
+    const cwd = makeTempDir();
+
+    fs.mkdirSync(path.join(cwd, "src"));
+    setCommandResult({
+      status: 0,
+      stdout: JSON.stringify({ diagnostics: [] }),
+    });
+    const config = scanConfig(["src"]);
+
+    for (const lane of [formatLane, lintLane]) {
+      const result = await lane.run({ cwd, config });
+
+      expect(result.status, lane.id).toBe("pass");
+      expect(result.summary.missingRoots, lane.id).toBe(0);
+    }
   });
 });
