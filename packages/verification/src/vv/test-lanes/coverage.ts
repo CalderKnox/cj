@@ -226,12 +226,22 @@ function isRecord(value: JsonSerializable | undefined): value is JsonObject {
 function isNonNegativeInteger(
   value: JsonSerializable | undefined
 ): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isFinite(value) &&
-    Number.isInteger(value) &&
-    value >= 0
-  );
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function readHitCount(
+  name: string,
+  id: string,
+  value: JsonSerializable | undefined,
+  kind: string
+) {
+  if (!isNonNegativeInteger(value)) {
+    throw new Error(
+      `coverage entry ${name} has invalid ${kind} count for ${id}`
+    );
+  }
+
+  return value;
 }
 
 function readMetricPair(
@@ -323,63 +333,98 @@ function readFinalFile(name: string, value: JsonObject): CoverageCounts {
     throw new Error(`coverage entry ${name} is missing istanbul maps`);
   }
 
-  const statementEntries = Object.values(statements);
-  const statementTotal = statementEntries.length;
-  const statementCovered = statementEntries.filter(
-    (hit) => typeof hit === "number" && hit > 0
+  const statementHits = new Map<string, number>();
+
+  for (const [id, hit] of Object.entries(statements)) {
+    statementHits.set(id, readHitCount(name, id, hit, "statement"));
+  }
+
+  const statementTotal = statementHits.size;
+  const statementCovered = [...statementHits.values()].filter(
+    (hit) => hit > 0
   ).length;
 
-  const branchEntries = Object.values(branches);
+  const branchEntries = Object.entries(branches);
   let branchTotal = 0;
   let branchCovered = 0;
 
-  for (const entry of branchEntries) {
+  for (const [id, entry] of branchEntries) {
     if (!Array.isArray(entry)) {
       throw new Error(`coverage entry ${name} has invalid branch counts`);
     }
 
     branchTotal += entry.length;
-    branchCovered += entry.filter(
-      (hit) => typeof hit === "number" && hit > 0
-    ).length;
+
+    for (const [index, hit] of entry.entries()) {
+      const count = readHitCount(name, `${id}[${index}]`, hit, "branch");
+
+      if (count > 0) {
+        branchCovered++;
+      }
+    }
   }
 
-  const functionEntries = Object.values(functions);
+  const functionEntries = Object.entries(functions);
   const functionTotal = functionEntries.length;
-  const functionCovered = functionEntries.filter(
-    (hit) => typeof hit === "number" && hit > 0
-  ).length;
+  let functionCovered = 0;
 
-  const lineHits = new Map<number, boolean>();
+  for (const [id, hit] of functionEntries) {
+    if (readHitCount(name, id, hit, "function") > 0) {
+      functionCovered++;
+    }
+  }
+
+  const allLineIntervals: [number, number][] = [];
+  const coveredLineIntervals: [number, number][] = [];
+
+  for (const id of statementHits.keys()) {
+    if (!Object.hasOwn(statementMap, id)) {
+      throw new Error(
+        `coverage entry ${name} is missing statementMap location for statement ${id}`
+      );
+    }
+  }
 
   for (const [id, location] of Object.entries(statementMap)) {
-    if (!isRecord(location) || !isRecord(location.start)) {
-      continue;
+    if (!statementHits.has(id)) {
+      throw new Error(
+        `coverage entry ${name} statementMap references unknown statement ${id}`
+      );
     }
 
-    const startLine = location.start.line;
-    const end = isRecord(location.end) ? location.end : location.start;
-    const endLine = end.line;
+    const start = isRecord(location) ? location.start : undefined;
+
+    if (!isRecord(start)) {
+      throw new Error(
+        `coverage entry ${name} has invalid statement location for ${id}`
+      );
+    }
+
+    const end = isRecord(location) ? location.end : undefined;
+    const endLocation = isRecord(end) ? end : start;
+    const startLine = start.line;
+    const endLine = endLocation.line;
 
     if (
       !isNonNegativeInteger(startLine) ||
       !isNonNegativeInteger(endLine) ||
       endLine < startLine
     ) {
-      continue;
+      throw new Error(
+        `coverage entry ${name} has invalid statement line range for ${id}`
+      );
     }
 
-    const hitValue = statements[id];
-    const hit = isNonNegativeInteger(hitValue) && hitValue > 0;
-    const cappedEnd = Math.min(endLine, startLine + 500);
+    const interval: [number, number] = [startLine, endLine];
+    allLineIntervals.push(interval);
 
-    for (let line = startLine; line <= cappedEnd; line++) {
-      lineHits.set(line, (lineHits.get(line) ?? false) || hit);
+    if ((statementHits.get(id) ?? 0) > 0) {
+      coveredLineIntervals.push(interval);
     }
   }
 
-  const lineTotal = lineHits.size;
-  const lineCovered = [...lineHits.values()].filter(Boolean).length;
+  const lineTotal = unionLineCount(allLineIntervals);
+  const lineCovered = unionLineCount(coveredLineIntervals);
 
   return {
     lines: { covered: lineCovered, total: lineTotal },
@@ -387,6 +432,37 @@ function readFinalFile(name: string, value: JsonObject): CoverageCounts {
     functions: { covered: functionCovered, total: functionTotal },
     statements: { covered: statementCovered, total: statementTotal },
   };
+}
+
+function unionLineCount(intervals: readonly [number, number][]) {
+  if (intervals.length === 0) {
+    return 0;
+  }
+
+  const sorted = [...intervals].sort(
+    (left, right) => left[0] - right[0] || left[1] - right[1]
+  );
+  const first = sorted[0];
+
+  if (!first) {
+    return 0;
+  }
+
+  let total = 0;
+  let [start, end] = first;
+
+  for (const [nextStart, nextEnd] of sorted.slice(1)) {
+    if (nextStart <= end + 1) {
+      end = Math.max(end, nextEnd);
+      continue;
+    }
+
+    total += end - start + 1;
+    start = nextStart;
+    end = nextEnd;
+  }
+
+  return total + (end - start + 1);
 }
 
 function readFinalFiles(raw: JsonObject) {

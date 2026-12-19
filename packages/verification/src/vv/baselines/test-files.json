@@ -149,6 +149,7 @@
     "packages/verification/src/refine-restore-bundler-inline.test.ts": 11,
     "packages/verification/src/refine-restore-expr-stmt.test.ts": 12,
     "packages/verification/src/refine-restore-model.test.ts": 11,
+    "packages/verification/src/refine-vv-gates.test.ts": 11,
     "packages/verification/src/restore-expression-hardening.test.ts": 6,
     "packages/verification/src/restore-transform-class-async.test.ts": 6,
     "packages/verification/src/restore/adjudication-clean.test.ts": 3,

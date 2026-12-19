@@ -28,6 +28,42 @@ import {
  */
 type RebuildOutcome = ReturnType<typeof rebuildBundle>;
 type RebuildOptions = NonNullable<Parameters<typeof rebuildBundle>[1]>;
+const REQUIRED_CONTRACT_CHECKS = [
+  "directives",
+  "moduleLinkage",
+  "programBindings",
+] as const;
+
+/**
+ * 判定 rebuild 静态契约是否完整且全部通过：必需检查项必须存在，空契约
+ * 或带非 pass 值的契约都按失败处理，避免 `every()` 对空对象真空通过。
+ *
+ * @param contract rebuild 产物中的 `audit.contract`
+ * @returns 契约是否完整且全部为 pass
+ */
+export function rebuildContractPassed<T>(contract: T) {
+  if (
+    typeof contract !== "object" ||
+    contract === null ||
+    Array.isArray(contract)
+  ) {
+    return false;
+  }
+
+  const keys = Object.keys(contract);
+
+  if (keys.length === 0) {
+    return false;
+  }
+
+  return (
+    REQUIRED_CONTRACT_CHECKS.every(
+      (key) =>
+        Object.hasOwn(contract, key) && Reflect.get(contract, key) === "pass"
+    ) && keys.every((key) => Reflect.get(contract, key) === "pass")
+  );
+}
+
 /** rebuild lane 的逐检查结果。 */
 export interface RebuildCheck {
   id: string;
@@ -119,9 +155,7 @@ export const rebuildLane = {
         return;
       }
 
-      const contractOk = Object.values(result.audit.contract).every(
-        (value) => value === "pass"
-      );
+      const contractOk = rebuildContractPassed(result.audit.contract);
 
       evidence.checkCase(id, result, options.adjudication);
 

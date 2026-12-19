@@ -6,7 +6,7 @@ import {
   runProbes,
 } from "@cj/engine/verify/index.js";
 
-import { truncate } from "../harness/stable.js";
+import { stableStringify, truncate } from "../harness/stable.js";
 import { messageOf } from "../lanes.js";
 import type { LaneFinding } from "../lanes.js";
 import type { StageContext } from "../stages/helpers.js";
@@ -169,6 +169,10 @@ export function checkEngineProofObligations(
       problems.push(
         `proofObligations.obligations has ${String(count)} entries (expected ${PROOF_OBLIGATIONS.length})`
       );
+    } else if (!proofObligationMetadataMatches(proof.obligations)) {
+      problems.push(
+        "proofObligations.obligations metadata does not match PROOF_OBLIGATIONS"
+      );
     }
   }
 
@@ -234,6 +238,10 @@ async function checkDeterminism(
         repeat.probeSetHash === baseline.probeSetHash &&
         repeat.probeSetHash === PINNED_PROBE_SET_HASH &&
         repeat.proofObligations?.status === "pass" &&
+        Array.isArray(repeat.proofObligations.issues) &&
+        repeat.proofObligations.issues.length === 0 &&
+        Array.isArray(repeat.proofObligations.obligations) &&
+        proofObligationMetadataMatches(repeat.proofObligations.obligations) &&
         repeat.environmentHash === baseline.environmentHash;
       checks.push({
         id:
@@ -410,4 +418,38 @@ function sharedDigest(report: EngineProbeReport) {
         .map(({ id, status, actual }) => ({ id, status, actual }))
     ),
   };
+}
+
+type ProofObligationMetadata = NonNullable<
+  EngineProbeReport["proofObligations"]
+>["obligations"];
+
+/**
+ * 校验证明义务元数据与引擎内置 `PROOF_OBLIGATIONS` 的精确映射一致，
+ * 防止伪造数量相同但内容漂移的义务清单通过 V&V 门禁。
+ *
+ * @param obligations 待校验的义务元数据
+ * @returns 是否与内置映射逐字段一致
+ */
+export function proofObligationMetadataMatches(
+  obligations: ProofObligationMetadata
+) {
+  const expected = PROOF_OBLIGATIONS.map(
+    ({ id, title, probes, testFiles, lanes }) => ({
+      id,
+      title,
+      probes: probes.map(({ id: probeId, category }) => ({
+        id: probeId,
+        category,
+      })),
+      testFiles: [...testFiles],
+      lanes: [...lanes],
+    })
+  );
+
+  try {
+    return stableStringify(obligations) === stableStringify(expected);
+  } catch {
+    return false;
+  }
 }

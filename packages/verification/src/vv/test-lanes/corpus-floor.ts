@@ -86,6 +86,23 @@ export function normalizeTestFile(value: string) {
   return normalized;
 }
 
+/** 测试清单中的路径必须是发现根目录下的普通 `.test.ts` 相对路径。 */
+function isDiscoveredTestPath(normalized: string) {
+  if (
+    !normalized.startsWith(`${TEST_DISCOVERY_ROOT}/`) ||
+    !normalized.endsWith(".test.ts") ||
+    normalized.includes("\0") ||
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:\//.test(normalized)
+  ) {
+    return false;
+  }
+
+  return normalized
+    .split("/")
+    .every((part) => part !== "" && part !== "." && part !== "..");
+}
+
 /** 根据显式环境变量解析清单模式；默认严格候选 / 精确模式。 */
 export function resolveCorpusFloorMode(
   env: Readonly<Record<string, string | undefined>> = process.env
@@ -182,6 +199,7 @@ export function loadCorpusFloor(cwd: string) {
   }
 
   const entries: [string, number][] = [];
+  const seen = new Set<string>();
 
   for (const [name, count] of Object.entries(files)) {
     if (
@@ -193,7 +211,14 @@ export function loadCorpusFloor(cwd: string) {
       return { available: false, files: {}, reason: "test-baseline-invalid" };
     }
 
-    entries.push([name, count]);
+    const normalized = normalizeTestFile(name);
+
+    if (seen.has(normalized)) {
+      return { available: false, files: {}, reason: "test-baseline-invalid" };
+    }
+
+    seen.add(normalized);
+    entries.push([normalized, count]);
   }
 
   if (entries.length === 0) {
@@ -287,9 +312,25 @@ export function checkCorpusFloor(
     }
   }
 
-  const floorNames = new Set(
-    floorEntries.map(([name]) => normalizeTestFile(name))
-  );
+  const floorNames = new Set<string>();
+
+  for (const [name] of floorEntries) {
+    const normalized = normalizeTestFile(name);
+
+    if (floorNames.has(normalized)) {
+      return [
+        {
+          severity: "error" as const,
+          code: "test-baseline-invalid",
+          file: name,
+          message: `duplicate baseline entry after normalization: ${normalized}`,
+        },
+      ] satisfies LaneFinding[];
+    }
+
+    floorNames.add(normalized);
+  }
+
   const findings: LaneFinding[] = [];
   const missingNames = new Set<string>();
 
@@ -372,6 +413,7 @@ export function parseVitestFileCounts(report: JsonSerializable, cwd: string) {
   }
 
   const entries: [string, number][] = [];
+  const seen = new Set<string>();
 
   for (const result of testResults) {
     if (!isJsonObject(result)) {
@@ -388,16 +430,35 @@ export function parseVitestFileCounts(report: JsonSerializable, cwd: string) {
       ? rawName
       : path.resolve(cwd, rawName);
     const name = normalizeTestFile(path.relative(cwd, absolute));
-    const assertions = Array.isArray(result.assertionResults)
-      ? result.assertionResults
-      : [];
+
+    if (!isDiscoveredTestPath(name)) {
+      throw new Error(
+        `vitest testResults entry is outside ${TEST_DISCOVERY_ROOT}: ${rawName}`
+      );
+    }
+
+    if (seen.has(name)) {
+      throw new Error(`duplicate vitest testResults entry: ${name}`);
+    }
+
+    seen.add(name);
+
+    if (!Array.isArray(result.assertionResults)) {
+      throw new Error(
+        `vitest testResults entry ${name} is missing assertionResults`
+      );
+    }
+
     let executed = 0;
 
-    for (const assertion of assertions) {
-      if (
-        isJsonObject(assertion) &&
-        (assertion.status === "passed" || assertion.status === "failed")
-      ) {
+    for (const assertion of result.assertionResults) {
+      if (!isJsonObject(assertion) || typeof assertion.status !== "string") {
+        throw new Error(
+          `vitest testResults entry ${name} has a malformed assertionResults item`
+        );
+      }
+
+      if (assertion.status === "passed" || assertion.status === "failed") {
         executed++;
       }
     }
@@ -417,7 +478,22 @@ export function refreshCorpusFloorManifest(input: CorpusFloorRefreshInput) {
   const discovered = (input.discovered ?? discoverTestFiles(cwd)).map(
     normalizeTestFile
   );
-  const discoveredSet = new Set(discovered);
+  const discoveredSet = new Set<string>();
+
+  for (const name of discovered) {
+    if (!isDiscoveredTestPath(name)) {
+      throw new Error(
+        `discovered test file is outside ${TEST_DISCOVERY_ROOT} or not a test file: ${name}`
+      );
+    }
+
+    if (discoveredSet.has(name)) {
+      throw new Error(`duplicate discovered test file: ${name}`);
+    }
+
+    discoveredSet.add(name);
+  }
+
   const counts = new Map<string, number>();
 
   for (const [name, count] of Object.entries(input.counts)) {

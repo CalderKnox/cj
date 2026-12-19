@@ -178,8 +178,22 @@ function isCount<T>(value: T) {
   return Number.isInteger(value) && Number(value) >= 0;
 }
 
-function isSpan<T>(value: T) {
-  return value === null || (Number.isInteger(value) && Number(value) >= 0);
+function isSpan<S, E>(start: S, end: E) {
+  if (start === null && end === null) {
+    return true;
+  }
+
+  if (typeof start !== "number" || typeof end !== "number") {
+    return false;
+  }
+
+  return (
+    Number.isInteger(start) &&
+    Number.isInteger(end) &&
+    start >= 0 &&
+    end >= 0 &&
+    end >= start
+  );
 }
 
 function asNumber<T>(value: T) {
@@ -607,9 +621,16 @@ function checkFullDecisions<T>(adjudication: T, id: string) {
       );
     }
 
-    if (!isSpan(entry.start) || !isSpan(entry.end)) {
+    const spanValid = isSpan(entry.start, entry.end);
+
+    if (!spanValid) {
       findings.push(
-        finding(id, "adjudication-span", `decisions[${index}] span 非法`)
+        finding(
+          id,
+          "adjudication-span",
+          `decisions[${index}] span 非法（start / end 必须同时为 null 或非负整数且 end >= start）`,
+          { start: entry.start ?? null, end: entry.end ?? null }
+        )
       );
     }
 
@@ -644,8 +665,7 @@ function checkFullDecisions<T>(adjudication: T, id: string) {
       entry.kind.length > 0 &&
       typeof entry.nodeType === "string" &&
       entry.nodeType.length > 0 &&
-      isSpan(entry.start) &&
-      isSpan(entry.end) &&
+      spanValid &&
       Number.isInteger(entry.ordinal) &&
       (entry.path === undefined ||
         entry.path === null ||
