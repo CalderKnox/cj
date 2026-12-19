@@ -1,8 +1,33 @@
 name: CD
 
-# Continuous delivery of a release-candidate artifact from every green CI run
-# on `main`. This workflow never publishes: publishing happens in release.yml,
+# Continuous delivery of a release-candidate artifact from a verified CI run on
+# `main`. This workflow never publishes: publishing happens in release.yml,
 # and only for an explicit `vX.Y.Z` tag.
+#
+# Provenance contract:
+# - workflow_run accepts only a completed, successful `CI` run triggered by a
+#   `push` to `main`. The packaged commit is the run's `head_sha`, which must
+#   equal the CI run's API `head_sha`, the checked-out HEAD, the current `main`
+#   tip (trusted checkout), and the downloaded trusted V&V evidence manifest's
+#   git commit.
+# - workflow_dispatch requires explicit `sha` (40-hex) and `ci_run_id` inputs
+#   identifying a successful CI run for that exact commit on main. It never
+#   falls back to `github.sha` or to a branch name.
+# - The CI run must have an unexpired `vv-evidence-trusted` artifact. CD
+#   downloads it and validates the single run manifest/freshness with the
+#   base-controlled script copied from a trusted `main` checkout before any
+#   candidate build command or dependency install runs.
+#
+# Artifact policy ("release rebuild"): CD produces a non-publishable release
+# candidate. release.yml never downloads or promotes this artifact; it rebuilds
+# from the tagged commit and re-runs V&V. The CD artifact manifest records the
+# commit, package version, lockfile hash, tarball/SBOM hashes, toolchain, CI run
+# id and V&V runId. No build-provenance attestation is generated here.
+#
+# Threat boundary: CD only packages commits that already have a successful CI
+# run on main and runs trusted validation scripts from a separate `main`
+# checkout before installing/building the candidate commit. It is not a
+# general sandbox for untrusted commits.
 
 on:
   workflow_run:
@@ -10,6 +35,15 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA on main with a successful CI run.
+        required: true
+        type: string
+      ci_run_id:
+        description: Numeric ID of the successful CI workflow run for that SHA.
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -24,23 +58,159 @@ jobs:
     name: Package release candidate
     if: >-
       ${{
-        github.event_name == 'workflow_dispatch' ||
-        (github.event.workflow_run.conclusion == 'success' &&
-         github.event.workflow_run.event == 'push')
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_branch == 'main') ||
+        github.event_name == 'workflow_dispatch'
       }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Remove candidate-controlled trusted paths
+        run: |
+          set -euo pipefail
+          for path in .trusted-cd .trusted .trusted-verifier; do
+            if [ -L "$path" ] || [ -e "$path" ]; then
+              rm -rf -- "$path"
+            fi
+          done
+
+      # Resolve the explicit commit/CI run before any checkout build/install.
+      # Empty or malformed workflow_dispatch inputs fail closed; there is no
+      # `github.sha` fallback.
+      - name: Resolve requested commit
+        id: request
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT_RUN_ID: ${{ github.event.workflow_run.id }}
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_RUN_ID: ${{ inputs.ci_run_id }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "workflow_run" ]; then
+            sha="${EVENT_SHA}"
+            run_id="${EVENT_RUN_ID}"
+          elif [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            sha="${INPUT_SHA}"
+            run_id="${INPUT_RUN_ID}"
+          else
+            echo "::error::CD only accepts workflow_run or workflow_dispatch events, got ${EVENT_NAME}." >&2
+            exit 1
+          fi
+          if ! [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::An explicit 40-character lowercase commit SHA is required; refusing to fall back to the workflow commit SHA." >&2
+            exit 1
+          fi
+          if ! [[ "${run_id}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::A successful CI run id (positive integer) is required." >&2
+            exit 1
+          fi
+          {
+            echo "sha=${sha}"
+            echo "ci_run_id=${run_id}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout trusted CD scripts from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: .trusted-cd
+          persist-credentials: false
+
+      # Capture the trusted main commit and copy the trusted scripts before
+      # checking out the candidate commit, so the candidate checkout cannot
+      # clean or shadow them.
+      - name: Prepare trusted scripts and remove trusted checkout
+        id: trusted_cd
+        run: |
+          set -euo pipefail
+          main_sha="$(git -C .trusted-cd rev-parse HEAD)"
+          if [ -z "${main_sha}" ]; then
+            echo "::error::Cannot resolve the trusted main commit." >&2
+            exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/cd-scripts"
+          cp -a .trusted-cd/.github/scripts/. "${RUNNER_TEMP}/cd-scripts/"
+          rm -rf -- .trusted-cd
+          echo "main_sha=${main_sha}" >> "${GITHUB_OUTPUT}"
+
       - name: Checkout the verified commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ steps.request.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
 
+      # Fetch the CI run and artifact metadata and validate it against the
+      # requested SHA, main tip, checked-out HEAD and repository. This runs
+      # before Setup environment / pnpm install / any candidate build step.
+      - name: Verify CI provenance
+        id: provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REQUESTED_SHA: ${{ steps.request.outputs.sha }}
+          CI_RUN_ID: ${{ steps.request.outputs.ci_run_id }}
+          REPOSITORY: ${{ github.repository }}
+          MAIN_SHA: ${{ steps.trusted_cd.outputs.main_sha }}
+        run: |
+          set -euo pipefail
+          node_bin="$(command -v node)"
+          if [ -z "${node_bin}" ] || [ "${node_bin#/}" = "${node_bin}" ]; then
+            echo "::error::Cannot resolve an absolute node executable path." >&2
+            exit 1
+          fi
+          checkout_sha="$(git rev-parse HEAD)"
+          metadata="${RUNNER_TEMP}/ci-run.json"
+          "${node_bin}" "${RUNNER_TEMP}/cd-scripts/fetch-ci-provenance.mjs" \
+            --run-id "${CI_RUN_ID}" \
+            --out "${metadata}"
+          "${node_bin}" "${RUNNER_TEMP}/cd-scripts/verify-ci-provenance.mjs" \
+            --event "${EVENT_NAME}" \
+            --requested-sha "${REQUESTED_SHA}" \
+            --run-id "${CI_RUN_ID}" \
+            --main-sha "${MAIN_SHA}" \
+            --checkout-sha "${checkout_sha}" \
+            --repository "${REPOSITORY}" \
+            --metadata "${metadata}"
+          {
+            echo "node_bin=${node_bin}"
+            echo "commit=${REQUESTED_SHA}"
+            echo "ci_run_id=${CI_RUN_ID}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Download verified CI evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ steps.request.outputs.ci_run_id }}
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/ci-evidence"
+          rm -rf -- "${evidence_dir}"
+          mkdir -p -- "${evidence_dir}"
+          gh run download "${CI_RUN_ID}" --name vv-evidence-trusted --dir "${evidence_dir}"
+
+      - name: Verify CI evidence run
+        id: ci_evidence
+        env:
+          NODE_BIN: ${{ steps.provenance.outputs.node_bin }}
+          EXPECTED_COMMIT: ${{ steps.provenance.outputs.commit }}
+        run: |
+          set -euo pipefail
+          # Evidence artifact retention is 14 days; still reject future or older runs.
+          run_id="$("${NODE_BIN}" "${RUNNER_TEMP}/cd-scripts/verify-evidence-run.mjs" --reports-dir "${RUNNER_TEMP}/ci-evidence" --mode clean --max-age-seconds 1209600 --expected-commit "${EXPECTED_COMMIT}")"
+          echo "run_id=${run_id}" >> "${GITHUB_OUTPUT}"
+          echo "Verified CI V&V evidence run: ${run_id}"
+
       - name: Setup environment
+        id: setup
         uses: ./.github/actions/setup-environment
         with:
+          node-version: "26"
+          pnpm-version: "12.26.0"
           install-open-ontologies: false
 
       - name: Build and pack the CLI
@@ -58,12 +228,60 @@ jobs:
             --sbom-type application \
             --out "${GITHUB_WORKSPACE}/dist/sbom.cdx.json"
 
+      - name: Write artifact manifest
+        env:
+          NODE_BIN: ${{ steps.provenance.outputs.node_bin }}
+          COMMIT: ${{ steps.provenance.outputs.commit }}
+          CI_RUN_ID: ${{ steps.provenance.outputs.ci_run_id }}
+          VV_RUN_ID: ${{ steps.ci_evidence.outputs.run_id }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          "${NODE_BIN}" "${RUNNER_TEMP}/cd-scripts/write-artifact-manifest.mjs" \
+            --dist dist \
+            --commit "${COMMIT}" \
+            --ref refs/heads/main \
+            --tag "" \
+            --package-json packages/cj/package.json \
+            --lockfile pnpm-lock.yaml \
+            --vv-run-id "${VV_RUN_ID}" \
+            --ci-run-id "${CI_RUN_ID}" \
+            --artifact-mode cd-release-candidate \
+            --root-package-json package.json \
+            --install-open-ontologies false \
+            --repository "${REPOSITORY}"
+
       - name: Write checksums
         run: |
           set -euo pipefail
           cd dist
-          sha256sum ./* > SHA256SUMS
+          sha256sum -- ./* > SHA256SUMS
           cat SHA256SUMS
+
+      - name: Verify artifact manifest
+        env:
+          NODE_BIN: ${{ steps.provenance.outputs.node_bin }}
+          COMMIT: ${{ steps.provenance.outputs.commit }}
+          CI_RUN_ID: ${{ steps.provenance.outputs.ci_run_id }}
+          VV_RUN_ID: ${{ steps.ci_evidence.outputs.run_id }}
+          NODE_VERSION: ${{ steps.setup.outputs.node-version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          "${NODE_BIN}" "${RUNNER_TEMP}/cd-scripts/assert-artifact-manifest.mjs" \
+            --dist dist \
+            --artifact-mode cd-release-candidate \
+            --expected-commit "${COMMIT}" \
+            --expected-ref refs/heads/main \
+            --expected-vv-run-id "${VV_RUN_ID}" \
+            --expected-ci-run-id "${CI_RUN_ID}" \
+            --expected-repository "${REPOSITORY}" \
+            --expected-node-version "${NODE_VERSION}" \
+            --expected-pnpm-version "12.26.0" \
+            --expected-open-ontologies-version "v2.1.0" \
+            --expected-open-ontologies-sha256 "ead03c7148a66ea0fe01cbdaa289d47361c2a4d54619a60f805a72a2c57e81bb" \
+            --package-json packages/cj/package.json \
+            --lockfile pnpm-lock.yaml
 
       - name: Smoke-test the packed artifact
         run: |
@@ -78,18 +296,24 @@ jobs:
       - name: Upload release candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cj-release-candidate-${{ github.event.workflow_run.head_sha || github.sha }}
+          name: cj-release-candidate-${{ steps.request.outputs.sha }}
           path: dist
           if-no-files-found: error
           retention-days: 30
 
       - name: Job summary
+        env:
+          COMMIT: ${{ steps.provenance.outputs.commit }}
+          CI_RUN_ID: ${{ steps.provenance.outputs.ci_run_id }}
+          VV_RUN_ID: ${{ steps.ci_evidence.outputs.run_id }}
         run: |
           {
             echo "### Release candidate"
             echo
-            echo "- Commit: \`${{ github.event.workflow_run.head_sha || github.sha }}\`"
-            echo "- Artifact: \`cj-release-candidate-${{ github.event.workflow_run.head_sha || github.sha }}\`"
+            echo "- Commit: \`${COMMIT}\`"
+            echo "- CI run: \`${CI_RUN_ID}\`"
+            echo "- Verified CI V&V runId: \`${VV_RUN_ID}\`"
+            echo "- Artifact: \`cj-release-candidate-${COMMIT}\`"
             echo
-            echo "Promote with a \`vX.Y.Z\` tag; the Release workflow re-runs V&V and publishes."
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo "This candidate is non-publishable. Promotion policy is **release rebuild**: tag \`vX.Y.Z\` and release.yml rebuilds from the tagged commit and re-runs V&V; it never promotes this artifact."
+          } >> "${GITHUB_STEP_SUMMARY}"

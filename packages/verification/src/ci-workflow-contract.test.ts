@@ -24,7 +24,9 @@ const BASE_REF =
 const BASE_FILES = {
   ".github/actions/setup-environment/action.yml": "name: trusted-action\n",
   ".github/scripts/assert-stage.mjs": "// trusted script\n",
+  ".github/scripts/install-open-ontologies.sh": "#!/usr/bin/env bash\n",
   ".github/scripts/trusted-only.mjs": "// trusted only\n",
+  ".github/scripts/verify-evidence-run.mjs": "// trusted freshness script\n",
   "oxfmt.config.ts": "// trusted oxfmt\n",
   "oxlint.config.ts": "// trusted oxlint\n",
   "ontology/schema/cj-ontology.ttl": "# trusted ontology schema\n",
@@ -179,9 +181,17 @@ function runBash(
     env: {
       ...process.env,
       PATH: `${nodeDirectory}:${process.env.PATH ?? ""}`,
+      EXPECTED_COMMIT: "d".repeat(40),
       ...options.env,
     },
   });
+}
+
+function installSharedScript(cwd: string, name: string) {
+  writeFile(
+    path.join(cwd, ".github", "scripts", name),
+    fs.readFileSync(path.join(root, ".github", "scripts", name), "utf-8")
+  );
 }
 
 function git(cwd: string, args: string[]) {
@@ -232,8 +242,21 @@ function writeEvidenceRun(
   };
   const manifest: EvidenceManifest = {
     ...binding,
+    schemaVersion: 1,
     runId,
+    command: "all",
     stages: [...stages],
+    startedAt: runIdToIso(runId),
+    writtenAt: runIdToIso(runId),
+    cwd,
+    contentHash: "c".repeat(64),
+    strict: true,
+    options: {
+      updateBaseline: false,
+      baseline: null,
+      approver: null,
+      note: null,
+    },
     environment: {
       node: "v-test",
       platform: "test",
@@ -249,6 +272,7 @@ function writeEvidenceRun(
       },
       worktree,
     },
+    cases: [],
   };
 
   writer.writeManifest(manifest);
@@ -301,6 +325,41 @@ function writeRunManifest(
   writeFile(
     path.join(runDir, "run-manifest.json"),
     `${JSON.stringify({
+      schemaVersion: 1,
+      command: "all",
+      stages: [...STAGE_ORDER],
+      cwd: "/repo",
+      configHash: "a".repeat(64),
+      corpusHash: "b".repeat(64),
+      contentHash: "c".repeat(64),
+      strict: true,
+      options: {
+        updateBaseline: false,
+        baseline: null,
+        approver: null,
+        note: null,
+      },
+      environment: {
+        node: "v-test",
+        platform: "test",
+        arch: "test",
+        timezone: "UTC",
+        package: { name: "cj", version: "test" },
+        toolVersions: {},
+        git: {
+          available: true,
+          branch: "main",
+          commit: "d".repeat(40),
+          dirty: false,
+        },
+        worktree: {
+          available: true,
+          digestVersion: "cj-worktree-v2",
+          files: 1,
+          hash: "c".repeat(64),
+        },
+      },
+      cases: [],
       runId,
       startedAt: iso,
       writtenAt: iso,
@@ -997,10 +1056,13 @@ describe("CI dual-validator V&V workflow contract", () => {
     );
 
     expect(checkScript).not.toMatch(/\b(?:find|wc|tr|grep)\b/u);
-    expect(checkScript).toContain("shopt -s nullglob dotglob");
-    expect(checkScript).toContain('"$NODE_BIN" -e');
+    expect(checkScript).toContain(".github/scripts/verify-evidence-run.mjs");
+    expect(checkScript).toContain("--mode invocation");
+    expect(checkScript).not.toContain('"$NODE_BIN" -e');
 
     const directory = temporaryDirectory("cj-stale-evidence-");
+
+    installSharedScript(directory, "verify-evidence-run.mjs");
     const reports = path.join(directory, ".vv", "reports");
     const futureRun = path.join(reports, "2099-01-01T00-00-00-000Z");
     const oldRun = path.join(reports, "2020-01-01T00-00-00-000Z");
@@ -1095,6 +1157,12 @@ describe("CI dual-validator V&V workflow contract", () => {
     const directory = temporaryDirectory("cj-candidate-freshness-");
     const reports = path.join(directory, ".vv", "reports");
 
+    installSharedScript(directory, "verify-evidence-run.mjs");
+
+    expect(script).toContain(".github/scripts/verify-evidence-run.mjs");
+    expect(script).toContain("--mode clean");
+    expect(script).not.toContain('"$NODE_BIN" -e');
+
     const futureId = "2099-01-01T00-00-00-000Z";
     const futureRun = path.join(reports, futureId);
 
@@ -1186,7 +1254,12 @@ describe("CI dual-validator V&V workflow contract", () => {
 
     const compatibility = jobBlock("compatibility");
 
-    expect(compatibility).toContain("node-version: 22.18.0");
+    expect(compatibility).toContain("strategy:");
+    expect(compatibility).toContain('node-version: "22.18.0"');
+    expect(compatibility).toContain('node-version: "24.11.0"');
+    expect(compatibility).toContain('node-version: "24"');
+    expect(compatibility).toContain('node-version: "26"');
+    expect(compatibility).toContain("node-version: ${{ matrix.node-version }}");
     expect(compatibility).toContain("run: pnpm test");
 
     const rationale = jobBlock("baseline-rationale");
@@ -1312,5 +1385,38 @@ describe("CI dual-validator V&V workflow contract", () => {
 
     expect(incomplete.status).toBe(1);
     expect(incomplete.stderr).toContain("03-verify.json");
+  });
+
+  it("binds invocation and clean evidence checks to the event head commit", () => {
+    const trusted = jobBlock("vv-trusted");
+    const candidate = jobBlock("vv-candidate");
+    const verify = jobBlock("vv-candidate-verify");
+    const headRef =
+      "${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}";
+    const steps: [string, string, string][] = [
+      [trusted, "Verify single V&V evidence run", "trusted"],
+      [candidate, "Verify single V&V evidence run", "candidate"],
+      [verify, "Verify candidate evidence run freshness", "candidate-verify"],
+    ];
+
+    for (const [job, stepName, label] of steps) {
+      const block = stepBlock(job, stepName);
+      const script = stepRun(job, stepName);
+
+      expect(block, `${label} EXPECTED_COMMIT source`).toContain(
+        `EXPECTED_COMMIT: ${headRef}`
+      );
+      expect(script, `${label} --expected-commit`).toContain(
+        '--expected-commit "$EXPECTED_COMMIT"'
+      );
+      expect(block, `${label} must not use only github.sha`).not.toContain(
+        "EXPECTED_COMMIT: ${{ github.sha }}"
+      );
+    }
+
+    expect(stepBlock(trusted, "Checkout")).toContain(`ref: ${headRef}`);
+    expect(stepBlock(candidate, "Checkout candidate")).toContain(
+      `ref: ${headRef}`
+    );
   });
 });

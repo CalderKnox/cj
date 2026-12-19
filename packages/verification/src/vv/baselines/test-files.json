@@ -247,6 +247,7 @@
     "packages/verification/src/engine/improvement-p0c-hash.test.ts": 7,
     "packages/verification/src/improvement-p0c-agent-text.test.ts": 2,
     "packages/verification/src/engine/improvement-p0a-report.test.ts": 18,
-    "packages/verification/src/vv/improvement-p0a-evidence.test.ts": 20
+    "packages/verification/src/vv/improvement-p0a-evidence.test.ts": 20,
+    "packages/verification/src/improvement-p0b-provenance.test.ts": 22
   }
 }

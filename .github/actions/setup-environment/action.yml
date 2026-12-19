@@ -57,23 +57,20 @@ runs:
     # `check/ontology` fails closed when the tool is missing, so CI must provide
     # the exact binary the ontology gate was verified against. The checksum is
     # part of the V&V contract: change it only together with the version.
+    #
+    # Tool platform limitation: the pinned v2.1.0 release only ships the
+    # Linux x86_64 asset `open-ontologies-x86_64-unknown-linux-gnu`. Other
+    # platforms/architectures (for example macOS or Linux arm64) are rejected
+    # explicitly by the install script; the ontology lane is never silently
+    # skipped. Alternative install strategy: download the platform-matching
+    # asset from the same release (or build the tool), then point
+    # `OPEN_ONTOLOGIES_BIN` or `check.ontology.binary` at it; otherwise run V&V
+    # on ubuntu-latest (Linux x86_64).
     - name: Install open-ontologies
       if: ${{ inputs.install-open-ontologies == 'true' }}
       shell: bash
       env:
-        VERSION: v2.1.0
-        ASSET: open-ontologies-x86_64-unknown-linux-gnu
-        SHA256: ead03c7148a66ea0fe01cbdaa289d47361c2a4d54619a60f805a72a2c57e81bb
-      run: |
-        set -euo pipefail
-        if [ "$(uname -s)" != "Linux" ]; then
-          echo "::error::open-ontologies ${VERSION} is pinned for Linux x86_64; run V&V on ubuntu-latest."
-          exit 1
-        fi
-        curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 \
-          "https://github.com/fabio-rovai/open-ontologies/releases/download/${VERSION}/${ASSET}" \
-          -o "${RUNNER_TEMP}/open-ontologies"
-        echo "${SHA256}  ${RUNNER_TEMP}/open-ontologies" | sha256sum -c -
-        chmod +x "${RUNNER_TEMP}/open-ontologies"
-        sudo mv "${RUNNER_TEMP}/open-ontologies" /usr/local/bin/open-ontologies
-        open-ontologies --help >/dev/null
+        OPEN_ONTOLOGIES_VERSION: v2.1.0
+        OPEN_ONTOLOGIES_ASSET: open-ontologies-x86_64-unknown-linux-gnu
+        OPEN_ONTOLOGIES_SHA256: ead03c7148a66ea0fe01cbdaa289d47361c2a4d54619a60f805a72a2c57e81bb
+      run: bash .github/scripts/install-open-ontologies.sh

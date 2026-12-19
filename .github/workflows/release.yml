@@ -3,8 +3,26 @@ name: Release
 # Publishing is deliberate: a `vX.Y.Z` tag must match packages/cj/package.json, V&V must
 # pass again on the tagged commit, the packed artifact must install and run,
 # and the artifact is attested before the GitHub Release is created. There is
-# no npm publish step; the tarball, SBOM and checksums are the release
-# artifacts.
+# no npm publish step; the tarball, SBOM, artifact manifest and checksums are
+# the release artifacts.
+#
+# Publication policy ("release rebuild"): release always rebuilds the artifact
+# from the tagged commit and re-runs six-stage V&V. It never downloads or
+# promotes the CD `cj-release-candidate-*` artifact; CD candidates are
+# explicitly non-publishable. The artifact manifest binds commit/tag/package
+# version/lockfile, tarball/SBOM hashes, toolchain and the V&V runId. The
+# verified V&V evidence directory is uploaded as the `vv-evidence-release`
+# workflow artifact alongside `cj-dist` so the release retains its evidence.
+#
+# Attestation policy: `actions/attest-build-provenance` generates a provenance
+# attestation; generation alone is not independent authenticity verification.
+# The publish job runs `gh attestation verify` and fails if verification does
+# not succeed before creating the GitHub Release. The publish job checks out
+# the verified commit (not the mutable tag ref) and fails closed if HEAD does
+# not equal the commit produced by the verify job.
+#
+# Threat boundary: release jobs checkout a tag that must be reachable from
+# main; they do not execute unreviewed pull-request code.
 #
 # Permissions are split: `verify` only reads the repository and produces the
 # candidate; `publish` is the only job with contents:write / id-token:write /
@@ -35,6 +53,9 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
+      vv_run_id: ${{ steps.vv_run.outputs.run_id }}
+      node_version: ${{ steps.setup.outputs.node-version }}
     steps:
       - name: Checkout the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,7 +65,11 @@ jobs:
           persist-credentials: false
 
       - name: Setup environment
+        id: setup
         uses: ./.github/actions/setup-environment
+        with:
+          node-version: "26"
+          pnpm-version: "12.26.0"
 
       - name: Resolve and validate the tag
         id: tag
@@ -59,6 +84,11 @@ jobs:
             exit 1
           fi
           commit="$(git rev-parse "${tag}^{commit}")"
+          head="$(git rev-parse HEAD)"
+          if [ "${commit}" != "${head}" ]; then
+            echo "::error::tag ${tag} points to ${commit}, but the checked-out HEAD is ${head}."
+            exit 1
+          fi
           if [ "${commit}" != "${GITHUB_SHA}" ]; then
             echo "::error::tag ${tag} points to ${commit}, not the workflow commit ${GITHUB_SHA}; push the tag or dispatch from ${commit}."
             exit 1
@@ -68,11 +98,62 @@ jobs:
             echo "::error::tag ${tag} points to ${commit}, which is not reachable from origin/main."
             exit 1
           fi
-          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "tag=${tag}"
+            echo "version=${version}"
+            echo "commit=${commit}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Verify action pins
+        run: |
+          set -euo pipefail
+          node .github/scripts/check-action-pins.mjs
+
+      - name: Record V&V invocation
+        id: vv_invocation
+        run: |
+          set -euo pipefail
+          node_bin="$(command -v node)"
+          node_dir="${node_bin%/*}"
+          start_epoch="$(date -u +%s)"
+          if [ -z "${node_bin}" ] || [ "${node_dir}" = "${node_bin}" ]; then
+            echo "::error::Cannot resolve node executable directory." >&2
+            exit 1
+          fi
+          {
+            echo "node_bin=${node_bin}"
+            echo "node_dir=${node_dir}"
+            echo "start_epoch=${start_epoch}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Clear stale V&V evidence
+        run: |
+          set -euo pipefail
+          rm -rf -- .vv
 
       - name: Run six-stage V&V
         run: pnpm run vv
+
+      - name: Verify V&V evidence run
+        id: vv_run
+        env:
+          NODE_BIN: ${{ steps.vv_invocation.outputs.node_bin }}
+          PATH: ${{ steps.vv_invocation.outputs.node_dir }}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          START_EPOCH: ${{ steps.vv_invocation.outputs.start_epoch }}
+          EXPECTED_COMMIT: ${{ steps.tag.outputs.commit }}
+        run: |
+          set -euo pipefail
+          run_id="$("${NODE_BIN}" .github/scripts/verify-evidence-run.mjs --reports-dir .vv/reports --mode invocation --start-epoch "${START_EPOCH}" --expected-commit "${EXPECTED_COMMIT}")"
+          echo "run_id=${run_id}" >> "${GITHUB_OUTPUT}"
+          echo "Verified V&V evidence run: ${run_id}"
+
+      - name: Upload V&V evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vv-evidence-release
+          path: .vv/reports
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Pack the CLI
         run: |
@@ -80,16 +161,68 @@ jobs:
           mkdir -p dist
           pnpm --dir packages/cj pack --pack-destination "${GITHUB_WORKSPACE}/dist"
 
-      - name: Generate SBOM and checksums
+      - name: Generate SBOM
         run: |
           set -euo pipefail
           pnpm --dir packages/cj sbom \
             --sbom-format cyclonedx \
             --sbom-type application \
             --out "${GITHUB_WORKSPACE}/dist/sbom.cdx.json"
+
+      - name: Write artifact manifest
+        env:
+          NODE_BIN: ${{ steps.vv_invocation.outputs.node_bin }}
+          COMMIT: ${{ steps.tag.outputs.commit }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VV_RUN_ID: ${{ steps.vv_run.outputs.run_id }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          "${NODE_BIN}" .github/scripts/write-artifact-manifest.mjs \
+            --dist dist \
+            --commit "${COMMIT}" \
+            --tag "${TAG}" \
+            --ref "refs/tags/${TAG}" \
+            --package-json packages/cj/package.json \
+            --lockfile pnpm-lock.yaml \
+            --vv-run-id "${VV_RUN_ID}" \
+            --artifact-mode release-rebuild \
+            --root-package-json package.json \
+            --install-open-ontologies true \
+            --setup-action .github/actions/setup-environment/action.yml \
+            --repository "${REPOSITORY}"
+
+      - name: Write checksums
+        run: |
+          set -euo pipefail
           cd dist
-          sha256sum ./* > SHA256SUMS
+          sha256sum -- ./* > SHA256SUMS
           cat SHA256SUMS
+
+      - name: Verify artifact manifest
+        env:
+          NODE_BIN: ${{ steps.vv_invocation.outputs.node_bin }}
+          COMMIT: ${{ steps.tag.outputs.commit }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VV_RUN_ID: ${{ steps.vv_run.outputs.run_id }}
+          NODE_VERSION: ${{ steps.setup.outputs.node-version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          "${NODE_BIN}" .github/scripts/assert-artifact-manifest.mjs \
+            --dist dist \
+            --artifact-mode release-rebuild \
+            --expected-commit "${COMMIT}" \
+            --expected-tag "${TAG}" \
+            --expected-ref "refs/tags/${TAG}" \
+            --expected-vv-run-id "${VV_RUN_ID}" \
+            --expected-repository "${REPOSITORY}" \
+            --expected-node-version "${NODE_VERSION}" \
+            --expected-pnpm-version "12.26.0" \
+            --expected-open-ontologies-version "v2.1.0" \
+            --expected-open-ontologies-sha256 "ead03c7148a66ea0fe01cbdaa289d47361c2a4d54619a60f805a72a2c57e81bb" \
+            --package-json packages/cj/package.json \
+            --lockfile pnpm-lock.yaml
 
       # 发布产物的真实冒烟：从 tarball 安装（只带 dependencies），确认 CLI
       # 与库入口都能加载。打包/依赖分类回归在这里失败，而不是等用户安装。
@@ -124,12 +257,28 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - name: Checkout the tagged commit
+      - name: Checkout the verified commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.verify.outputs.tag }}
+          ref: ${{ needs.verify.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify checked-out commit
+        env:
+          EXPECTED_COMMIT: ${{ needs.verify.outputs.commit }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${EXPECTED_COMMIT}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Publish job requires the verified 40-character commit SHA from the verify job." >&2
+            exit 1
+          fi
+          head="$(git rev-parse HEAD)"
+          if [ "${head}" != "${EXPECTED_COMMIT}" ]; then
+            echo "::error::Checked-out HEAD ${head} does not match verified commit ${EXPECTED_COMMIT}." >&2
+            exit 1
+          fi
+          echo "Verified checked-out commit: ${head}"
 
       - name: Download release candidate
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -137,10 +286,57 @@ jobs:
           name: cj-dist
           path: dist
 
+      - name: Setup Node.js for artifact verification
+        id: setup_node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.verify.outputs.node_version }}
+
+      # Re-verify the promoted artifact manifest against the tag/commit/version
+      # and V&V runId before any attestation or publication step.
+      - name: Verify released artifact manifest
+        env:
+          COMMIT: ${{ needs.verify.outputs.commit }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          VV_RUN_ID: ${{ needs.verify.outputs.vv_run_id }}
+          NODE_VERSION: ${{ steps.setup_node.outputs.node-version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          node .github/scripts/assert-artifact-manifest.mjs \
+            --dist dist \
+            --artifact-mode release-rebuild \
+            --expected-commit "${COMMIT}" \
+            --expected-tag "${TAG}" \
+            --expected-ref "refs/tags/${TAG}" \
+            --expected-vv-run-id "${VV_RUN_ID}" \
+            --expected-repository "${REPOSITORY}" \
+            --expected-node-version "${NODE_VERSION}" \
+            --expected-pnpm-version "12.26.0" \
+            --expected-open-ontologies-version "v2.1.0" \
+            --expected-open-ontologies-sha256 "ead03c7148a66ea0fe01cbdaa289d47361c2a4d54619a60f805a72a2c57e81bb" \
+            --package-json packages/cj/package.json \
+            --lockfile pnpm-lock.yaml
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
+
+      # Generating an attestation is not the same as verifying authenticity;
+      # verify the attestation independently before creating the release.
+      - name: Verify build provenance attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          subjects=(dist/*)
+          if [ "${#subjects[@]}" -eq 0 ]; then
+            echo "::error::No release artifacts found to verify." >&2
+            exit 1
+          fi
+          gh attestation verify "${subjects[@]}" --repo "${GITHUB_REPOSITORY}"
 
       - name: Create GitHub Release
         env:

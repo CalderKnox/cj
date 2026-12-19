@@ -22,16 +22,31 @@ name: Reusable CI
 # Each path runs the six stages in one process to produce one cumulative
 # SHA-256 evidence chain. Stale `.vv` output is removed before each invocation;
 # post-run checks require exactly one run directory whose timestamp and manifest
-# runId/startedAt are bound to this invocation, using bash builtins plus an
-# absolute node path and a reset PATH. Candidate business source is imported and
-# executed in-process by the V&V judge (and candidate tests run in the test
-# stage) on the same GitHub-hosted runner; these controls reduce accidental or
-# PATH-based redirection but are not a malicious-code security sandbox. The
-# jobs use separate runner work directories and upload separate artifacts
-# (`vv-evidence-trusted` / `vv-evidence-candidate`). PR and merge_group require
-# both paths plus candidate evidence verification to succeed; the per-stage
-# gates always run and fail explicitly when a required path failed, and always
-# read trusted-path evidence.
+# runId/startedAt are bound to this invocation, using the shared trusted script
+# `.github/scripts/verify-evidence-run.mjs` plus an absolute node path and a
+# reset PATH. Candidate business source is imported and executed in-process by
+# the V&V judge (and candidate tests run in the test stage) on the same
+# GitHub-hosted runner. The jobs use separate runner work directories and
+# upload separate artifacts (`vv-evidence-trusted` / `vv-evidence-candidate`).
+# PR and merge_group require both paths plus candidate evidence verification to
+# succeed; the per-stage gates always run and fail explicitly when a required
+# path failed, and always read trusted-path evidence.
+#
+# Threat model boundary (explicit, verified by contract tests):
+# - Same-runner candidate V&V is not a hostile-code sandbox. Candidate
+#   business source and tests execute in the V&V judge process on the same
+#   runner as the trusted judge. PATH resets, disabled GITHUB_ENV/GITHUB_PATH,
+#   absolute node paths and separate work directories reduce accidental or
+#   PATH-based redirection; they do not stop malicious code from finding
+#   runner file-command paths, modifying system binaries or leaving background
+#   processes that influence later steps of the same job (including trusted
+#   evidence upload).
+# - Hostile PRs are out of scope for the current same-runner design. Review,
+#   CODEOWNERS and branch protection are the boundary before code reaches main.
+# - If hostile PRs become in scope, run untrusted jobs on a dedicated isolated
+#   runner or container with no shared workspace/credentials, and upload and
+#   verify trusted evidence from a separate runner/job that never executes
+#   candidate code. Do not present the current same-runner jobs as a sandbox.
 #
 # Callers: ci.yml (push / pull_request / merge_group / workflow_dispatch), and
 # any future scheduled or manual run. Do not duplicate this logic in another
@@ -74,6 +89,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
 
       # Candidate-controlled `.trusted` / `.trusted-verifier` entries must be
@@ -108,7 +124,7 @@ jobs:
               exit 1
             fi
           done
-          for file in .trusted/.github/actions/setup-environment/action.yml .trusted/package.json .trusted/pnpm-lock.yaml .trusted/packages/verification/src/rebuild/fixtures.ts .trusted/packages/verification/src/reconstruction/benchmark.ts .trusted/packages/verification/src/reconstruction/certificate.ts .trusted/ontology/schema/cj-ontology.ttl .trusted/ontology/shapes/cj-shapes.ttl .trusted/ontology/shapes/cj-invariants.sparql; do
+          for file in .trusted/.github/actions/setup-environment/action.yml .trusted/.github/scripts/assert-stage.mjs .trusted/.github/scripts/verify-evidence-run.mjs .trusted/.github/scripts/install-open-ontologies.sh .trusted/package.json .trusted/pnpm-lock.yaml .trusted/packages/verification/src/rebuild/fixtures.ts .trusted/packages/verification/src/reconstruction/benchmark.ts .trusted/packages/verification/src/reconstruction/certificate.ts .trusted/ontology/schema/cj-ontology.ttl .trusted/ontology/shapes/cj-shapes.ttl .trusted/ontology/shapes/cj-invariants.sparql; do
             if [ ! -f "$file" ]; then
               echo "::error::Trusted harness file is missing at the base commit: $file" >&2
               exit 1
@@ -267,47 +283,11 @@ jobs:
           NODE_BIN: ${{ steps.vv_invocation.outputs.node_bin }}
           PATH: ${{ steps.vv_invocation.outputs.node_dir }}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
           START_EPOCH: ${{ steps.vv_invocation.outputs.start_epoch }}
+          EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
           set -euo pipefail
-          shopt -s nullglob dotglob
-          entries=(.vv/reports/*)
-          if [ "${#entries[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one V&V evidence run under .vv/reports, found ${#entries[@]}." >&2
-            exit 1
-          fi
-          run_dir="${entries[0]}"
-          if [ -L "$run_dir" ] || [ ! -d "$run_dir" ]; then
-            echo "::error::V&V evidence entry is not a regular run directory: $run_dir" >&2
-            exit 1
-          fi
-          run_id="${run_dir##*/}"
-          "$NODE_BIN" -e '
-            const fs = require("node:fs");
-            const [runId, startRaw, dir] = process.argv.slice(1);
-            const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(runId);
-            if (!match) { console.error(`Invalid V&V run id: ${runId}`); process.exit(1); }
-            const timestamp = Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}.${match[7]}Z`);
-            const start = Number(startRaw) * 1000;
-            const now = Date.now();
-            const skewMs = 60_000;
-            if (!Number.isFinite(timestamp) || !Number.isFinite(start)) { console.error("Invalid V&V invocation timestamps"); process.exit(1); }
-            if (timestamp < start - skewMs || timestamp > now + skewMs) {
-              console.error(`V&V run id ${runId} is not bound to this invocation (start=${start}, now=${Math.floor(now / 1000)})`);
-              process.exit(1);
-            }
-            const manifestPath = `${dir}/run-manifest.json`;
-            if (!fs.existsSync(manifestPath)) { console.error(`Missing V&V manifest in ${dir}`); process.exit(1); }
-            let manifest;
-            try { manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")); } catch (error) { console.error(`Cannot parse V&V manifest in ${dir}: ${error.message}`); process.exit(1); }
-            if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) { console.error(`Malformed V&V manifest in ${dir}`); process.exit(1); }
-            if (manifest.runId !== runId) { console.error(`V&V manifest runId ${String(manifest.runId)} does not match directory ${runId}`); process.exit(1); }
-            const startedAt = Date.parse(manifest.startedAt);
-            const writtenAt = Date.parse(manifest.writtenAt);
-            if (!Number.isFinite(startedAt) || !Number.isFinite(writtenAt)) { console.error("Invalid V&V manifest timestamps"); process.exit(1); }
-            if (Math.abs(startedAt - timestamp) > 1000) { console.error(`V&V manifest startedAt does not match run id ${runId}`); process.exit(1); }
-            if (startedAt < start - skewMs || startedAt > now + skewMs) { console.error(`V&V manifest startedAt is not bound to this invocation (start=${start}, now=${Math.floor(now / 1000)})`); process.exit(1); }
-            if (writtenAt < startedAt - skewMs || writtenAt > now + skewMs) { console.error("V&V manifest writtenAt is not bound to this invocation"); process.exit(1); }
-          ' "$run_id" "$START_EPOCH" "$run_dir"
+          run_id="$("$NODE_BIN" .github/scripts/verify-evidence-run.mjs --reports-dir .vv/reports --mode invocation --start-epoch "$START_EPOCH" --expected-commit "$EXPECTED_COMMIT")"
+          echo "V&V evidence run: ${run_id}"
 
       - name: Upload V&V evidence
         env:
@@ -331,6 +311,7 @@ jobs:
       - name: Checkout candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
 
       - name: Setup environment
@@ -384,47 +365,11 @@ jobs:
           NODE_BIN: ${{ steps.vv_invocation.outputs.node_bin }}
           PATH: ${{ steps.vv_invocation.outputs.node_dir }}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
           START_EPOCH: ${{ steps.vv_invocation.outputs.start_epoch }}
+          EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
           set -euo pipefail
-          shopt -s nullglob dotglob
-          entries=(.vv/reports/*)
-          if [ "${#entries[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one V&V evidence run under .vv/reports, found ${#entries[@]}." >&2
-            exit 1
-          fi
-          run_dir="${entries[0]}"
-          if [ -L "$run_dir" ] || [ ! -d "$run_dir" ]; then
-            echo "::error::V&V evidence entry is not a regular run directory: $run_dir" >&2
-            exit 1
-          fi
-          run_id="${run_dir##*/}"
-          "$NODE_BIN" -e '
-            const fs = require("node:fs");
-            const [runId, startRaw, dir] = process.argv.slice(1);
-            const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(runId);
-            if (!match) { console.error(`Invalid V&V run id: ${runId}`); process.exit(1); }
-            const timestamp = Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}.${match[7]}Z`);
-            const start = Number(startRaw) * 1000;
-            const now = Date.now();
-            const skewMs = 60_000;
-            if (!Number.isFinite(timestamp) || !Number.isFinite(start)) { console.error("Invalid V&V invocation timestamps"); process.exit(1); }
-            if (timestamp < start - skewMs || timestamp > now + skewMs) {
-              console.error(`V&V run id ${runId} is not bound to this invocation (start=${start}, now=${Math.floor(now / 1000)})`);
-              process.exit(1);
-            }
-            const manifestPath = `${dir}/run-manifest.json`;
-            if (!fs.existsSync(manifestPath)) { console.error(`Missing V&V manifest in ${dir}`); process.exit(1); }
-            let manifest;
-            try { manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")); } catch (error) { console.error(`Cannot parse V&V manifest in ${dir}: ${error.message}`); process.exit(1); }
-            if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) { console.error(`Malformed V&V manifest in ${dir}`); process.exit(1); }
-            if (manifest.runId !== runId) { console.error(`V&V manifest runId ${String(manifest.runId)} does not match directory ${runId}`); process.exit(1); }
-            const startedAt = Date.parse(manifest.startedAt);
-            const writtenAt = Date.parse(manifest.writtenAt);
-            if (!Number.isFinite(startedAt) || !Number.isFinite(writtenAt)) { console.error("Invalid V&V manifest timestamps"); process.exit(1); }
-            if (Math.abs(startedAt - timestamp) > 1000) { console.error(`V&V manifest startedAt does not match run id ${runId}`); process.exit(1); }
-            if (startedAt < start - skewMs || startedAt > now + skewMs) { console.error(`V&V manifest startedAt is not bound to this invocation (start=${start}, now=${Math.floor(now / 1000)})`); process.exit(1); }
-            if (writtenAt < startedAt - skewMs || writtenAt > now + skewMs) { console.error("V&V manifest writtenAt is not bound to this invocation"); process.exit(1); }
-          ' "$run_id" "$START_EPOCH" "$run_dir"
+          run_id="$("$NODE_BIN" .github/scripts/verify-evidence-run.mjs --reports-dir .vv/reports --mode invocation --start-epoch "$START_EPOCH" --expected-commit "$EXPECTED_COMMIT")"
+          echo "V&V evidence run: ${run_id}"
 
       - name: Upload candidate V&V evidence
         env:
@@ -477,47 +422,11 @@ jobs:
       - name: Verify candidate evidence run freshness
         env:
           NODE_BIN: node
+          EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
           set -euo pipefail
-          shopt -s nullglob dotglob
-          entries=(.vv/reports/*)
-          if [ "${#entries[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one V&V evidence run under .vv/reports, found ${#entries[@]}." >&2
-            exit 1
-          fi
-          run_dir="${entries[0]}"
-          if [ -L "$run_dir" ] || [ ! -d "$run_dir" ]; then
-            echo "::error::V&V evidence entry is not a regular run directory: $run_dir" >&2
-            exit 1
-          fi
-          run_id="${run_dir##*/}"
-          "$NODE_BIN" -e '
-            const fs = require("node:fs");
-            const [runId, dir] = process.argv.slice(1);
-            const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(runId);
-            if (!match) { console.error(`Invalid V&V run id: ${runId}`); process.exit(1); }
-            const timestamp = Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}.${match[7]}Z`);
-            const now = Date.now();
-            const skewMs = 60_000;
-            const maxAgeMs = 24 * 60 * 60 * 1000;
-            if (!Number.isFinite(timestamp)) { console.error("Invalid V&V freshness timestamp"); process.exit(1); }
-            if (timestamp < now - maxAgeMs || timestamp > now + skewMs) {
-              console.error(`V&V run id ${runId} is not fresh for this workflow run (now=${Math.floor(now / 1000)})`);
-              process.exit(1);
-            }
-            const manifestPath = `${dir}/run-manifest.json`;
-            if (!fs.existsSync(manifestPath)) { console.error(`Missing V&V manifest in ${dir}`); process.exit(1); }
-            let manifest;
-            try { manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")); } catch (error) { console.error(`Cannot parse V&V manifest in ${dir}: ${error.message}`); process.exit(1); }
-            if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) { console.error(`Malformed V&V manifest in ${dir}`); process.exit(1); }
-            if (manifest.runId !== runId) { console.error(`V&V manifest runId ${String(manifest.runId)} does not match directory ${runId}`); process.exit(1); }
-            const startedAt = Date.parse(manifest.startedAt);
-            const writtenAt = Date.parse(manifest.writtenAt);
-            if (!Number.isFinite(startedAt) || !Number.isFinite(writtenAt)) { console.error("Invalid V&V manifest timestamps"); process.exit(1); }
-            if (Math.abs(startedAt - timestamp) > 1000) { console.error(`V&V manifest startedAt does not match run id ${runId}`); process.exit(1); }
-            if (startedAt < now - maxAgeMs || startedAt > now + skewMs) { console.error("V&V manifest startedAt is not fresh for this workflow run"); process.exit(1); }
-            if (writtenAt < startedAt - skewMs || writtenAt > now + skewMs) { console.error("V&V manifest writtenAt is not plausible"); process.exit(1); }
-          ' "$run_id" "$run_dir"
+          run_id="$("$NODE_BIN" .github/scripts/verify-evidence-run.mjs --reports-dir .vv/reports --mode clean --expected-commit "$EXPECTED_COMMIT")"
+          echo "V&V evidence run: ${run_id}"
 
       - name: Verify candidate evidence chain
         run: |
@@ -641,13 +550,25 @@ jobs:
           node .trusted/.github/scripts/assert-baseline-rationale.mjs \
             "$RUNNER_TEMP/changed-files.txt" "$RUNNER_TEMP/pr-body.md"
 
-  # The public cj package declares `^22.18.0 || >=24.11.0`; the main V&V job runs the
-  # CI default (currently 26). Exercise the declared floor so the engines
-  # range is a tested promise instead of a claim.
+  # The public cj package declares `^22.18.0 || >=24.11.0`; the main V&V jobs
+  # run the CI default (26). Exercise the declared compatible Node lines so the
+  # engines range is a tested promise instead of a claim:
+  #   - 22.18.0: lower bound of the declared range
+  #   - 24.11.0: lower bound of the Node 24 LTS range
+  #   - 24: latest Node 24.x
+  #   - 26: CI default used by the V&V jobs
   compatibility:
-    name: Node floor compatibility (22.18.0)
+    name: Node compatibility (${{ matrix.node-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node-version: "22.18.0"
+          - node-version: "24.11.0"
+          - node-version: "24"
+          - node-version: "26"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -657,11 +578,11 @@ jobs:
       - name: Setup environment
         uses: ./.github/actions/setup-environment
         with:
-          node-version: 22.18.0
+          node-version: ${{ matrix.node-version }}
           install-open-ontologies: false
 
-      - name: Build and typecheck on the declared floor
+      - name: Build and typecheck on the declared engines range
         run: pnpm build
 
-      - name: Run unit tests on the declared floor
+      - name: Run unit tests on the declared engines range
         run: pnpm test

@@ -37,8 +37,21 @@ function startRun(cwd: string, runId: string, options: StartRunOptions = {}) {
 
   const manifest: EvidenceManifest = {
     ...binding,
+    schemaVersion: 1,
     runId,
+    command: "all",
     stages: ["detect", "test"],
+    startedAt: "2026-01-01T00:00:00.000Z",
+    writtenAt: "2026-01-01T00:00:00.000Z",
+    cwd,
+    contentHash: "c".repeat(64),
+    strict: true,
+    options: {
+      updateBaseline: false,
+      baseline: null,
+      approver: null,
+      note: null,
+    },
     environment: {
       node: "v-test",
       platform: "test",
@@ -54,6 +67,7 @@ function startRun(cwd: string, runId: string, options: StartRunOptions = {}) {
       },
       worktree,
     },
+    cases: [],
   };
 
   if (options.omitEnvironment) {
