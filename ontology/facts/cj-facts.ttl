@@ -323,11 +323,11 @@ cj:analysisIrLiftComponent a cj:AnalysisInfrastructure ;
 
 cj:analysisIrCfgComponent a cj:AnalysisInfrastructure ;
     rdfs:label "analysis/ir-cfg.ts"@en ;
-    rdfs:comment "从 Region 派生 op 级程序点与控制流边：短路表达式使用 true / false 边种类；switch 的所有 case / default 直接可达并保留串行失败与 fallthrough；try / catch / finally 按完成语义连接，显式 throw 与成员读写 / 强制转换 / 解构 / 调用类 / await 等隐式抛出点（含可选成员访问）经 finally 路由到外层 handler，return / throw / break / continue 进入内层 finally 并由正常完成恢复待完成目标；嵌套标签递归解包，do-while 与带标签块的 break/continue 参与可正常完成判定；类声明 / 表达式先求值计算键（源序）再执行静态初始化 / 静态块（源序），跳过方法体 / 实例字段 / 非计算键；catch_clause / with / labeled body 作为运行时 Region；边按 (from, to, kind) 去重。"@zh ;
+    rdfs:comment "从 Region 派生 op 级程序点与控制流边：短路表达式使用 true / false 边种类；switch 的所有 case / default 直接可达并保留串行失败与 fallthrough；try / catch / finally 按完成语义连接，显式 throw 与成员读写 / 强制转换 / 解构 / 调用类 / await 等隐式抛出点（含可选成员访问）经 finally 路由到外层 handler，return / throw / break / continue 进入内层 finally 并由正常完成恢复待完成目标；嵌套标签递归解包，do-while 与带标签块的 break/continue 参与可正常完成判定；类声明 / 表达式先求值计算键（源序）再执行静态初始化 / 静态块（源序），跳过方法体 / 实例字段 / 非计算键；catch_clause / with / labeled body 作为运行时 Region；无 test 的 for 循环不重跑 init、只经 body/update 回边且不产生无条件出口边（仅 break 退出）；边按 (from, to, kind) 去重。"@zh ;
     cj:sourceFile "packages/analysis/src/ir-cfg.ts" ;
-    cj:evidence "packages/analysis/src/ir-cfg.ts builds continuation-aware op edges, routes abrupt and conservative implicit-throw completions through finally barriers, derives logical-expression true/false edges, makes every switch case reachable, models class computed-key/static evaluation order and deduplicates edges by (from, to, kind)" ;
+    cj:evidence "packages/analysis/src/ir-cfg.ts builds continuation-aware op edges, routes abrupt and conservative implicit-throw completions through finally barriers, derives logical-expression true/false edges, makes every switch case reachable, models class computed-key/static evaluation order, routes test-less for loops without re-running init and deduplicates edges by (from, to, kind)" ;
     cj:evidence "packages/verification/src/analysis/ir-dataflow.test.ts and ir-completion.test.ts cover short-circuit pruning, try/catch/finally completion routing, class static evaluation order, nested labels, optional member throws and value propagation" ;
-    cj:evidence "packages/verification/src/refine-analysis-ir.test.ts covers break / continue routing past empty finally regions" ;
+    cj:evidence "packages/verification/src/refine-analysis-ir.test.ts covers break / continue routing past empty finally regions and test-less for-loop CFG/dataflow invariants" ;
     cj:isInfrastructure true .
 
 cj:analysisIrDataflowComponent a cj:AnalysisInfrastructure ;
@@ -494,7 +494,7 @@ cj:insightEngineComponent a cj:AnalysisInfrastructure ;
     cj:sourceFile "packages/analysis/src/insight.ts" ;
     cj:evidence "packages/verification/src/analysis/constraints-completeness.test.ts covers public investigate() deductions empty on collection truncation and upstream incompleteness, reliable const value/type deductions, output-cap-only subset disclosure and schemaVersion compatibility" ;
     cj:evidence "packages/verification/src/analysis/improvement-p1e-analysis-semantics.test.ts covers insight provenance merge, capability state propagation, unbound trace / dynamic downgrade and contradictory state" ;
-    cj:evidence "packages/analysis/src/insight-branches.ts synthesizeBranches joins scheduled probes to bounded static and source-bound dynamic evidence; packages/verification/src/analysis/insight.test.ts covers support, conflicts, ambiguous locations and probe truncation; packages/analysis/src/insight-understanding.ts buildUnderstanding links reaching definitions, probe predictions and observational falsifiers; packages/verification/src/analysis/insight-understanding.test.ts checks scope and truncation; analysis/loc-budget.test.ts records 47,573 lines" ;
+    cj:evidence "packages/analysis/src/insight-branches.ts synthesizeBranches joins scheduled probes to bounded static and source-bound dynamic evidence; packages/verification/src/analysis/insight.test.ts covers support, conflicts, ambiguous locations and probe truncation; packages/analysis/src/insight-understanding.ts buildUnderstanding links reaching definitions, probe predictions and observational falsifiers; packages/verification/src/analysis/insight-understanding.test.ts checks scope and truncation; packages/verification/src/analysis/loc-budget.test.ts records the approved analysis LOC baseline" ;
     cj:isInfrastructure true .
 
 cj:insightCpgMlirComponent a cj:AnalysisInfrastructure ;
@@ -665,6 +665,51 @@ cj:reasonComputedProperty a cj:ResolutionReason ;
     cj:reasonCode "computed-property" ;
     cj:sourceFile "packages/analysis/src/call-resolve.ts" .
 
+cj:reasonResolutionBudget a cj:ResolutionReason ;
+    rdfs:label "resolution-budget"@en ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "resolution-budget" ;
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
+
+cj:reasonCallApplyBind a cj:ResolutionReason ;
+    rdfs:label "call-apply-bind"@en ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "call-apply-bind" ;
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
+
+cj:reasonProxyObject a cj:ResolutionReason ;
+    rdfs:label "proxy-object"@en ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "proxy-object" ;
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" .
+
+cj:reasonDirectEval a cj:ResolutionReason ;
+    rdfs:label "direct-eval"@en ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因；字符串由 reference-dynamic-scope.ts 的 dynamicScopeReason 产生。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "direct-eval" ;
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" ;
+    cj:evidence "packages/analysis/src/reference-dynamic-scope.ts dynamicScopeReason returns direct-eval for programs with direct eval; call-resolve.ts emits it as unresolved with call/dynamic-scope" .
+
+cj:reasonFunctionConstructor a cj:ResolutionReason ;
+    rdfs:label "function-constructor"@en ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因；字符串由 reference-dynamic-scope.ts 的 dynamicScopeReason 产生。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "function-constructor" ;
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" ;
+    cj:evidence "packages/analysis/src/reference-dynamic-scope.ts dynamicScopeReason returns function-constructor for programs with dynamic code; call-resolve.ts emits it as unresolved with call/dynamic-scope" .
+
+cj:reasonWithStatement a cj:ResolutionReason ;
+    rdfs:label "with-statement"@en ;
+    rdfs:comment "call-resolve.ts 在该 reasonCode 下返回此原因；字符串由 reference-dynamic-scope.ts 的 dynamicScopeReason 产生。"@zh ;
+    cj:resolutionKind "unresolved" ;
+    cj:reasonCode "with-statement" ;
+    cj:sourceFile "packages/analysis/src/call-resolve.ts" ;
+    cj:evidence "packages/analysis/src/reference-dynamic-scope.ts dynamicScopeReason returns with-statement for programs with with statements; call-resolve.ts emits it as unresolved with call/dynamic-scope" .
+
 cj:modelModule a cj:ModelModule ;
     rdfs:label "packages/restore/src/model"@en ;
     rdfs:comment "结构契约（directives / moduleLinkage / programBindings）、变换统计与精细化裁决日志。"@zh ;
@@ -724,9 +769,9 @@ cj:vvSuiteModule a cj:VvSuiteModule ;
 
 cj:typescriptBuildComponent a cj:Component ;
     rdfs:label "TypeScript monorepo build"@en ;
-    rdfs:comment "根构建先由 clean-cj-dist 清理 dist，再以 tsc -b --clean 清除陈旧产物、tsc -b --force 按 project references 生成各包 JavaScript 与声明，最后由 Rolldown 将私有 @cj 包折叠进发布包 cj；bundle 拒绝复制树中的任何 symlink、过滤全部 .bundle-cli* 临时条目、校验遗留 .cj-dist-swap-* 为真实目录、断言 CLI shebang 且不泄漏 @cj 导入，并只外部化仍被发布包使用的依赖（移除未使用的 z3-solver）。"@zh ;
+    rdfs:comment "根构建先由 clean-cj-dist 清理 dist，再以 tsc -b --clean 清除陈旧产物、tsc -b --force 按 project references 生成各包 JavaScript 与声明，最后由 Rolldown 将私有 @cj 包折叠进发布包 cj；bundle 拒绝复制树中的任何 symlink、过滤全部 .bundle-cli* 临时条目、校验遗留 .cj-dist-swap-* 为真实目录、断言 CLI shebang 且不泄漏 @cj 导入，并只外部化仍被发布包使用的依赖（移除未使用的 z3-solver）；bundle-cj 与 clean-cj-dist 的陈旧锁回收改用 hardlink 快照 + 独占 reclaim claim，避免 rename 覆盖新锁造成并发构建。"@zh ;
     cj:sourceFile "scripts/bundle-cj.mjs" ;
-    cj:evidence "packages/verification/src/wave7-scripts.test.ts and wave8-scripts-cli.test.ts cover staged build copy, stale dist removal, symlink refusal, swap-directory validation and private workspace import leaks" ;
+    cj:evidence "packages/verification/src/wave7-scripts.test.ts and wave8-scripts-cli.test.ts cover staged build copy, stale dist removal, symlink refusal, swap-directory validation, stale-lock hardlink reclaim safety and private workspace import leaks" ;
     cj:dependsOn cj:libraryModule .
 
 cj:browserifyFactoryGuards a cj:Component ;
@@ -793,10 +838,10 @@ cj:globalsGetterPatternsComponent a cj:Component ;
 
 cj:globalsAliasValuesComponent a cj:Component ;
     rdfs:label "core/utils/globals-alias-values.ts"@en ;
-    rdfs:comment "全局别名值源辅助：双向本地别名链、解构 / 默认值 / rest 写目标与 for-of 目标提取、成员读写与条件 / 逻辑 / 序列包装值、函数别名与 call/apply/new/可选调用/数组 spread 的调用点实参映射；FunctionCallSite.applyUnknown 显式表示未知实参数组（.call/.apply 的未知数组不再静默跳过），并导出解构模式元素 / 属性提取与 patternContainsIdentifier / arrayIndexFromKey / staticMemberKey 共享辅助。"@zh ;
+    rdfs:comment "全局别名值源辅助：双向本地别名链、解构 / 默认值 / rest 写目标与 for-of 目标提取、成员读写与条件 / 逻辑 / 序列包装值、函数别名与 call/apply/new/可选调用/数组 spread 的调用点实参映射；FunctionCallSite.applyUnknown 显式表示未知实参数组（.call/.apply 的未知数组不再静默跳过），并导出解构模式元素 / 属性提取与 patternContainsIdentifier / arrayIndexFromKey / staticMemberKey 共享辅助。数组解构解析在目标位置之前或当前位置存在 spread 时、或 RHS 不是静态可解析数组字面量时返回 UNKNOWN_VALUE_NODE 失败关闭，避免把未知别名误判为普通值。"@zh ;
     cj:sourceFile "packages/core/src/utils/globals-alias-values.ts" ;
     cj:evidence "packages/verification/src/core-audit.test.ts, core-hardening.test.ts and wave7-core-globals.test.ts cover alias chains, destructuring write targets, apply unknown arguments, spread slots and member-key helpers" ;
-    cj:evidence "packages/verification/src/refine-core-utils.test.ts covers shared read-stability checks for spread / .apply array aliases, assignment-expression callable unwrapping and named function expression self call sites" .
+    cj:evidence "packages/verification/src/refine-core-utils.test.ts covers shared read-stability checks for spread / .apply array aliases, assignment-expression callable unwrapping, named function expression self call sites and array pattern spread / non-literal RHS refusal" .
 
 cj:globalsCallablesComponent a cj:Component ;
     rdfs:label "core/utils/globals-callables.ts"@en ;
@@ -837,8 +882,9 @@ cj:constantEvalComponent a cj:Component ;
 
 cj:outputLintComponent a cj:Component ;
     rdfs:label "restore/output-lint.ts"@en ;
-    rdfs:comment "clean 输出的差分 oxlint 门禁：correctness + --deny-warnings，只读。"@zh ;
-    cj:sourceFile "packages/restore/src/output-lint.ts" .
+    rdfs:comment "clean 输出的差分 oxlint 门禁：correctness + --deny-warnings，只读。报告校验要求每条诊断具备合法 severity / 字符串字段 / 非空 code 或 message 与 well-formed labels，畸形诊断失败关闭。"@zh ;
+    cj:sourceFile "packages/restore/src/output-lint.ts" ;
+    cj:evidence "packages/verification/src/refine-vv-gates.test.ts covers malformed diagnostic and label refusal plus valid report acceptance" .
 
 cj:engineRuntimeContractComponent a cj:Component ;
     rdfs:label "engine/runtime/contracts.ts"@en ;
@@ -889,9 +935,10 @@ cj:iifeReductionComponent a cj:Component ;
 
 cj:reductionObservabilityComponent a cj:Component ;
     rdfs:label "restore/reduction-observability.ts"@en ;
-    rdfs:comment "验证驱动删除 / 桩化的静态可观测性判定：消费 collectGlobalTaint 的不可观测写入位置（原型、非枚举 / accessor 描述符、__proto__ 与原型链替换），并沿静态可解析调用边、调用别名与 accessor 属性访问（含可选调用 / 可选成员、解构目标写入、展开 / 更新 / 复合赋值 / Object.assign / Reflect.set、类 getter / setter / 静态与实例方法 / 字段 / this / new，以及对象字面量 __proto__、原型 delete 与模式成员目标）做传递闭包。"@zh ;
+    rdfs:comment "验证驱动删除 / 桩化的静态可观测性判定：消费 collectGlobalTaint 的不可观测写入位置（原型、非枚举 / accessor 描述符、__proto__ 与原型链替换），并沿静态可解析调用边、调用别名与 accessor 属性访问（含可选调用 / 可选成员、解构目标写入、展开 / 更新 / 复合赋值 / Object.assign / Reflect.set、类 getter / setter / 静态与实例方法 / 字段 / this / new，以及对象字面量 __proto__、原型 delete 与模式成员目标）做传递闭包；静态键辅助统一接受非计算标识符、字符串 / 数字 / 无插值模板字面量与计算静态属性名，覆盖 Object['defineProperty'] 等计算内建调用与 obj[0] / obj[`x`] 成员读取。"@zh ;
     cj:sourceFile "packages/restore/src/reduction-observability.ts" ;
     cj:evidence "packages/verification/src/refine-restore-model.test.ts covers unknown / invalid candidate spans and write positions failing closed in rangeContainsUnobservableWrite" ;
+    cj:evidence "packages/verification/src/refine-restore-expr-stmt.test.ts covers statically-keyed computed builtin callees, template / numeric member keys and hidden accessor closure" ;
     cj:dependsOn cj:coreModule ;
     cj:documentedIn cj:restoreSpecDoc .
 
@@ -957,9 +1004,9 @@ cj:adjudicationComponent a cj:Component ;
 
 cj:cleanComponent a cj:CleanComponent ;
     rdfs:label "restore/clean.ts"@en ;
-    rdfs:comment "一站式清洁：强制 strict、verify、replays >= 2，两条路径共用 checkCleanOutput()，以原始输入为 lint 基线；lint 失败与沙箱 revert / failure 路径由 rebindAdjudication() 保留 decisions，并把 adjudication.hash 重新绑定到最终 inputHash / outputHash。"@zh ;
+    rdfs:comment "一站式清洁：强制 strict、verify、replays >= 2，两条路径共用 checkCleanOutput()，以原始输入为 lint 基线；lint 失败与沙箱 revert / failure 路径由 rebindAdjudication() 保留 decisions，并把 adjudication.hash 重新绑定到最终 inputHash / outputHash；请求 dynamicConstants 时在 audit.clean.overrides 显式记录非沙箱 applied:false 与沙箱预处理 applied:true，不再静默丢弃。"@zh ;
     cj:sourceFile "packages/restore/src/clean.ts" ;
-    cj:evidence "packages/verification/src/refine-restore-model.test.ts covers sandbox fuzz rejection retaining runtimeTrace / fuzz evidence and recording the fuzz reject decision" ;
+    cj:evidence "packages/verification/src/refine-restore-model.test.ts covers sandbox fuzz rejection retaining runtimeTrace / fuzz evidence, recording the fuzz reject decision and dynamicConstants override audit" ;
     cj:dependsOn cj:restoreComponent , cj:outputLintComponent ;
     cj:documentedIn cj:cleanSpecDoc .
 
@@ -973,9 +1020,10 @@ cj:contractComponent a cj:Component ;
 
 cj:contractTargetsComponent a cj:Component ;
     rdfs:label "model/contract-targets.ts"@en ;
-    rdfs:comment "CJS 导出 / 全局对象目标判定辅助：violationAssignmentForBinding、isGlobalObject、isGlobalTarget、isGlobalMemberTarget、staticMemberName、isCjsExportTarget（沿初始化器与重赋值跟踪 exports/module.exports/条件 / 逻辑 / 序列 / 赋值别名）与 isGlobalReceiver；支持可选成员链和 this 顶层全局接收者。"@zh ;
+    rdfs:comment "CJS 导出 / 全局对象目标判定辅助：violationAssignmentForBinding、isGlobalObject、isGlobalTarget、isGlobalMemberTarget、staticMemberName、isCjsExportTarget（沿初始化器与重赋值跟踪 exports/module.exports/条件 / 逻辑 / 序列 / 赋值别名）与 isGlobalReceiver；支持可选成员链和 this 顶层全局接收者，并沿绑定初始化器 / 赋值跟踪 globalThis / window / self / global 及 globalThis.Object / Reflect 等成员链别名。"@zh ;
     cj:sourceFile "packages/restore/src/model/contract-targets.ts" ;
-    cj:evidence "packages/verification/src/wave8-restore-decoder-model.test.ts and restore/webpack-unpack.test.ts cover CJS export aliases, global host writes, optional member targets and internal binding policy" .
+    cj:evidence "packages/verification/src/wave8-restore-decoder-model.test.ts and restore/webpack-unpack.test.ts cover CJS export aliases, global host writes, optional member targets and internal binding policy" ;
+    cj:evidence "packages/verification/src/refine-restore-model.test.ts covers aliased indirect eval, aliased Object.defineProperty export and aliased global-member write refusal with unrelated alias acceptance" .
 
 cj:statsComponent a cj:Component ;
     rdfs:label "model/stats.ts"@en ;
@@ -992,9 +1040,10 @@ cj:decisionSchemaComponent a cj:Component ;
 
 cj:quickjsRuntimeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/quickjs.ts"@en ;
-    rdfs:comment "quickjs-wasi（QuickJS-NG）驱动；独立 WASM 堆，强宿主隔离。超时只来自真实中断状态，异步错误描述按 maxStringLength 有界化，dispose 幂等且失败关闭；宿主侧 describeHandle / describeThrownObject 只沿自有 / 原型数据描述符读取 name / message / code（Proxy 拒绝、限定 32 跳并释放句柄、不触发 guest getter）；结果/日志/定时器排空改用 runtime/dump.ts 的 descriptor-safe dump（协议深度/条目计入 descriptor 包装层），解码沙箱只接受原始值且失败消息按 maxStringLength 有界化；prepareReplays 不复用单次 prepare 缓存并始终执行双 VM 重放检查；captureGlobal 使用 descriptor-safe getFunction、中断预算、严格删除验证，并在捕获与删除成功后把句柄登记到会话私有 WeakSet；invokeCaptured 在调用目标前校验 VM 身份、释放状态与归属，外来 / 伪造 / 跨实例 / 跨后端 / 已销毁来源或调用方的句柄返回 ok:false 且 truncated:true 而不执行目标。第九轮将 async 错误状态记录 / 清理 / 取出拆至 quickjs-async.ts：跨求值携带 advance / drain 异步错误，已挂接 handler（isHandled=true）时清除先前记录的异步错误与截断标志，单一有界异步错误标记 asyncOnlyTruncated，多个不同异步错误与新增定时器排空错误强制硬截断。F03 起 onUnhandledRejection 按 Promise 句柄 identity 关联通知，每个待处理拒绝持有 dup() 租约（身份读取与租约创建位于 quickjs-async.ts）（队列按到达顺序、上限 MAX_PENDING_ASYNC_ERRORS=100，超限硬截断并保留首个可见错误），描述仅用于诊断，初始化失败 / 实例销毁 / 结果消费 / 状态重置释放全部租约。"@zh ;
+    rdfs:comment "quickjs-wasi（QuickJS-NG）驱动；独立 WASM 堆，强宿主隔离。超时只来自真实中断状态，异步错误描述按 maxStringLength 有界化，dispose 幂等且失败关闭；宿主侧 describeHandle / describeThrownObject 只沿自有 / 原型数据描述符读取 name / message / code（Proxy 拒绝、限定 32 跳并释放句柄、不触发 guest getter）；结果/日志/定时器排空改用 runtime/dump.ts 的 descriptor-safe dump（协议深度/条目计入 descriptor 包装层），解码沙箱只接受原始值且失败消息按 maxStringLength 有界化；prepareReplays 不复用单次 prepare 缓存并始终执行双 VM 重放检查；captureGlobal 使用 descriptor-safe getFunction、中断预算、严格删除验证，并在捕获与删除成功后把句柄登记到会话私有 WeakSet；invokeCaptured 在调用目标前校验 VM 身份、释放状态与归属，外来 / 伪造 / 跨实例 / 跨后端 / 已销毁来源或调用方的句柄返回 ok:false 且 truncated:true 而不执行目标。第九轮将 async 错误状态记录 / 清理 / 取出拆至 quickjs-async.ts：跨求值携带 advance / drain 异步错误，已挂接 handler（isHandled=true）时清除先前记录的异步错误与截断标志，单一有界异步错误标记 asyncOnlyTruncated，多个不同异步错误与新增定时器排空错误强制硬截断。F03 起 onUnhandledRejection 按 Promise 句柄 identity 关联通知，每个待处理拒绝持有 dup() 租约（身份读取与租约创建位于 quickjs-async.ts）（队列按到达顺序、上限 MAX_PENDING_ASYNC_ERRORS=100，超限硬截断并保留首个可见错误），描述仅用于诊断，初始化失败 / 实例销毁 / 结果消费 / 状态重置释放全部租约。settleQuickJS 以 settleMicrotasks 作为 executePendingJobs(budget) 的实际作业预算，尚有作业或状态未知时置 settleTruncated，不再把受限微任务队列误报为超时或异步错误。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/quickjs.ts" ;
     cj:evidence "packages/verification/src/engine/adversarial.test.ts, wave6-engine-runtime.test.ts, wave8-engine-quickjs-vm.test.ts and engine/probes.test.ts cover QuickJS interrupt spoof refusal, dispose idempotency, bounded async errors, handled rejection clearing, carried async state, trap-free descriptor-safe captureGlobal with interrupt/delete validation, captured-handle ownership refusal in the shared vm/quickjs contract and cross-backend handle refusal with symbol throw descriptions; identity-based handled rejection clearing with dup() lease lifecycle, handle VM/disposal validation and symbol throw descriptions; residual quickjs-wasi JSException eager getter reads are documented in packages/engine/src/README.md" ;
+    cj:evidence "packages/verification/src/refine-engine-runtime.test.ts covers bounded QuickJS microtask settlement (finite chain acceptance and self-scheduling chain truncation without timeout or async error)" ;
 
     cj:dependsOn cj:quickjsAsyncComponent ;
     cj:limitation "quickjs-wasi-js-exception-eager-getter" .
@@ -1015,10 +1064,10 @@ cj:quickjsPromiseAttributionComponent a cj:EngineRuntimeComponent ;
 
 cj:vmRuntimeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/vm.ts"@en ;
-    rdfs:comment "Node vm 驱动；同进程 V8 context，弱隔离，不是安全边界。引导后锁定 Error.prepareStackTrace 与 Error 全局绑定（不可写 / 不可配置）以防宿栈过滤被改写；调用桥通过顶层 this[...] 与带超时 / 删除校验的捕获调用，避免 guest 改写 globalThis；调用桥临时属性改由继承载体隐藏；每个会话持有私有 WeakSet，仅在 captureGlobal 捕获成功且临时全局属性删除验证成功后登记句柄，invokeCaptured 在调用目标前先检查实例存活与归属，外来 / 伪造 / 同后端其他实例 / 跨后端 / 来源或调用方已销毁的句柄返回 ok:false 且 truncated:true 而不执行目标；dispose 与异步错误文件名引用计数幂等；异步错误按 sandbox realm sink 隔离并守护 descriptor-only stack 检查，超时判定要求原生 Error 且宿主单调耗时达到 timeoutMs - min(5, timeoutMs * 0.1) ms（容忍 watchdog 毫秒计时器提前触发）；unhandledRejection 只在拒绝原因或 rejected Promise 属于 host-captured guest realm 时归入沙箱，宿主 rejection 不被吸收；单一未截断异步错误同时标记 truncated 与 asyncOnlyTruncated，多个 / 截断错误保持硬截断。"@zh ;
+    rdfs:comment "Node vm 驱动；同进程 V8 context，弱隔离，不是安全边界。引导后锁定 Error.prepareStackTrace 与 Error 全局绑定（不可写 / 不可配置）以防宿栈过滤被改写；调用桥通过顶层 this[...] 与带超时 / 删除校验的捕获调用，避免 guest 改写 globalThis；调用桥临时属性改由继承载体隐藏；每个会话持有私有 WeakSet，仅在 captureGlobal 捕获成功且临时全局属性删除验证成功后登记句柄，invokeCaptured 在调用目标前先检查实例存活与归属，外来 / 伪造 / 同后端其他实例 / 跨后端 / 来源或调用方已销毁的句柄返回 ok:false 且 truncated:true 而不执行目标；dispose 与异步错误文件名引用计数幂等；异步错误按 sandbox realm sink 隔离并守护 descriptor-only stack 检查，超时判定要求原生 Error 且宿主单调耗时达到 timeoutMs - min(5, timeoutMs * 0.1) ms（容忍 watchdog 毫秒计时器提前触发）；unhandledRejection 只在拒绝原因或 rejected Promise 属于 host-captured guest realm 时归入沙箱，宿主 rejection 不被吸收；guest 入口通过 v8 promiseHooks 在 Promise 创建时按身份登记所属 sink，使剥离原型链的 guest Promise 仍可归因且不向 Promise 注入 async_hooks 内部 symbol 属性；单一未截断异步错误同时标记 truncated 与 asyncOnlyTruncated，多个 / 截断错误保持硬截断。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/vm.ts" ;
     cj:evidence "packages/verification/src/engine/stealth.test.ts covers VM stack-tamper resistance; descriptors.test.ts covers deterministic VM bridge snapshot/fingerprint; wave6-engine-runtime.test.ts and wave8-engine-quickjs-vm.test.ts cover top-level this[...] bridge capture, timeout/delete validation, captured-handle ownership refusal in the shared vm/quickjs contract with unchanged foreign side-effect counters, cross-backend handle refusal, realm-sink async error isolation and asyncOnlyTruncated classification" ;
-    cj:evidence "packages/verification/src/refine-engine-runtime.test.ts covers VM environmentSource honoring, captured-invocation log draining, serialized key namespace escaping, closed-runtime truncation classification and preserved dropped async error counts" ;
+    cj:evidence "packages/verification/src/refine-engine-runtime.test.ts covers VM environmentSource honoring, captured-invocation log draining, serialized key namespace escaping, closed-runtime truncation classification, preserved dropped async error counts, null-prototype guest rejection attribution without host uncaughtException and host rejection rethrow" ;
     cj:limitation "vm-is-not-a-security-boundary" .
 
 cj:capturedHandleOwnershipComponent a cj:EngineRuntimeComponent ;
@@ -1033,7 +1082,7 @@ cj:runtimeDumpComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/dump.ts"@en ;
     rdfs:comment "QuickJS descriptor-safe dump：只读自有数据属性与引擎品牌检查，不触发 guest getter / Proxy / 原型读取，按引擎 limits 限制深度 / 条目 / 总节点数，身份环拒绝并以自有属性写入键，失败关闭返回 null。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/dump.ts" ;
-    cj:evidence "packages/verification/src/engine/runtime-boundary-guards.test.ts and wave6-engine-runtime.test.ts cover getter/prototype-getter refusal, sparse/malformed protocol rejection, host-tagged decoded errors, snapshot descriptor-chain reads, protocol depth/entry bounds scaling with explicit limits and preserving normal array/object results" ;
+    cj:evidence "packages/verification/src/engine/runtime-boundary-guards.test.ts and wave6-engine-runtime.test.ts cover getter/prototype-getter refusal, sparse/malformed protocol rejection, host-tagged decoded errors, snapshot descriptor-chain reads, protocol depth/entry bounds scaling with explicit limits, protocol structural field exemptions and preserving normal array/object results" ;
     cj:limitation "dump total node cap may truncate very large valid payloads" .
 
 cj:runtimeNormalizeComponent a cj:RuntimeComponent ;
@@ -1054,6 +1103,7 @@ cj:shimComponent a cj:RuntimeComponent ;
     cj:evidence "packages/engine/src/shim/environment.ts returns browserScriptUrl only for non-array object config and location values with a parseable http(s) string href; malformed config/location/href and hostile or throwing reads fall back to https://example.com/" ;
     cj:evidence "packages/verification/src/engine/runtime-boundary-guards.test.ts accepts a resolved profile URL and refuses null config, array location, non-string href, unparseable URL, non-http URL and throwing Proxy location reads" ;
     cj:evidence "packages/verification/src/refine-engine-verify.test.ts covers core shim helper invocation, captured timer intrinsics, snapshot wrapper masking, descriptor-safe serializer, Date invalid-date setter semantics and malformed probe outcome validation" ;
+    cj:evidence "packages/verification/src/engine/runtime-boundary-guards.test.ts covers bounded protocol strings and lossless BigInt64Array / BigUint64Array serialization across quickjs and vm" ;
     cj:documentedIn cj:engineVerificationDoc .
 
 cj:intlShimComponent a cj:RuntimeComponent ;
@@ -1566,6 +1616,7 @@ cj:asyncAwaitPass a cj:TransformPass ;
     rdfs:comment "async/await reconstruction pass（P3-G 受限子集，rebuildBundle() 默认启用）：仅把根为原生 Promise.resolve / reject / all / race / allSettled / any 的 .then / .catch / .finally 链还原为 async / await；要求 Promise 与原型方法未被遮蔽 / 改写、无自定义 thenable、无其它 Promise / microtask 使用（tick 敏感一律拒绝）、链形态与回调不含 this / arguments / new.target / super / generator / async、函数值不被读取 name / length / 构造或逃逸；任何守卫失败保持原样并记录 reject；由 rebuild.ts 的 REBUILD_PASSES 在 asyncAwait flag 下注册。"@zh ;
     cj:sourceFile "packages/restore/src/transformer/async/run.ts" ;
     cj:evidence "packages/verification/src/restore/async-await.test.ts covers accept / refuse variants, stable anchors, deterministic decisions and closed-runtime equivalence; packages/verification/src/restore-transform-class-async.test.ts exercises asyncAwaitPass direct transform" ;
+    cj:evidence "packages/verification/src/refine-restore-async-class.test.ts covers dynamic computed-key thenable rejection and static non-then key acceptance" ;
     cj:documentedIn cj:reconstructionClosedScopeDoc .
 
 cj:classReconstructionPass a cj:TransformPass ;
@@ -1832,12 +1883,13 @@ cj:abstractLayer a cj:AnalysisLayer ;
 
 cj:symbolicLayer a cj:AnalysisLayer ;
     rdfs:label "symbolic"@en ;
-    rdfs:comment "符号执行层：有界路径探索与路径约束；concolic 桥见 symbolic-concolic.ts。关系比较假分支保留为不透明 falsy 约束以保留 NaN 可达路径，直接与 NaN 的关系约束为 unsat，===/!== 正确处理 NaN、-0 与 undefined；路径已见集合使用保留 SSA id / bindingKey / 对象属性 / 模板 quasis / unknown 原因的结构指纹，无效预算回退正整数默认，解构赋值目标在 RHS 后失效绑定且成员赋值先求对象/计算键再求 RHS；postfix 更新结果与绑定新状态分离，展开 / 原型成员 / 复合赋值 / 可选链短路 / class 静态块按求值顺序建模，getter / Proxy / 强转 / await / yield* / eval / with 边界记 implicit-effect 并降级，try/catch/finally 记 implicit-throw，未知可行性记 indeterminate-path；concolic 可行性不可判定记 concolic-indeterminate，畸形输入以 concolic-no-inputs 失败关闭为不可用。"@zh ;
+    rdfs:comment "符号执行层：有界路径探索与路径约束；concolic 桥见 symbolic-concolic.ts。关系比较假分支保留为不透明 falsy 约束以保留 NaN 可达路径，直接与 NaN 的关系约束为 unsat，===/!== 正确处理 NaN、-0 与 undefined，typeof 特殊约束只在相等极性下生成，避免 typeof x !== 'y' 被误记为正向 typeof 事实；symbol/unknown 强制转换保守计入 implicit-effect；路径已见集合使用保留 SSA id / bindingKey / 对象属性 / 模板 quasis / unknown 原因的结构指纹，无效预算回退正整数默认，解构赋值目标在 RHS 后失效绑定且成员赋值先求对象/计算键再求 RHS；postfix 更新结果与绑定新状态分离，展开 / 原型成员 / 复合赋值 / 可选链短路 / class 静态块按求值顺序建模，getter / Proxy / 强转 / await / yield* / eval / with 边界记 implicit-effect 并降级，try/catch/finally 记 implicit-throw，未知可行性记 indeterminate-path；concolic 可行性不可判定记 concolic-indeterminate，畸形输入以 concolic-no-inputs 失败关闭为不可用。"@zh ;
     cj:sourceFile "packages/analysis/src/symbolic.ts" ;
     cj:layerId "symbolic" ;
     cj:answeredQuestion "哪些路径可行？路径约束与符号返回值是什么？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer ;
     cj:evidence "packages/verification/src/analysis/symbolic.test.ts, symbolic-concolic.test.ts and wave6-abstract-symbolic.test.ts cover NaN/-0/undefined feasibility, NaN-reachable path retention, contradictory interval pruning, postfix/compound/optional-chain/spread/template ordering, try/catch/finally routing, implicit-effect boundaries, concolic seeding and malformed/hostile input refusal" ;
+    cj:evidence "packages/verification/src/refine-analysis-ir.test.ts covers typeof branch polarity refusal and conservative symbol/unknown coercion implicit-effect degradation" ;
     cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:callgraphLayer a cj:AnalysisLayer ;
@@ -2220,7 +2272,7 @@ cj:vvSuite a cj:VvSuite , cj:TestSuite ;
 
 cj:ciDualValidatorVvComponent a cj:Component ;
     rdfs:label "CI dual validator V&V paths"@en ;
-    rdfs:comment "可复用 CI 将完整 V&V 拆成两条独立路径：Trusted V&V 在 PR / merge_group 时于任何安装或候选代码执行前检出 base，验证 .trusted 匹配 base commit、工作区干净、git ls-files -v 全部为普通 H 条目（拒绝 assume-unchanged / skip-worktree）且无有效 .git/info/exclude，随后用 base 的 setup-environment action、packages/verification/src/ 下全部非测试模块（含 vv、rebuild/fixtures、reconstruction/benchmark 与 certificate）、ontology/schema 与 ontology/shapes、.github/scripts/、.github/actions/、scripts/、根 package.json / pnpm-workspace.yaml / pnpm-lock.yaml、各包 package.json、tsconfig、vitest 与 lint 配置覆盖候选检出，移除候选 .npmrc / .pnpmfile.*、全部嵌套 node_modules 与 .pnpm-store、packages/*/dist 及候选额外 workspace 包，清理覆盖目标符号链接后再执行安装与 pnpm vv，按基准规则与基准依赖验收候选业务代码，候选 *.test.ts、packages/*/src 与 ontology/facts 保留为被测对象；候选包清单与依赖只在候选路径验证，.trusted 在 setup 后删除。Candidate V&V 原样检出候选提交，直接执行候选构建步骤与 packages/verification/dist/vv/cli.js all（不调用候选 vv / build npm 脚本），验证候选验证器、配置与真实 CLI 入口；候选证据由独立 clean runner vv-candidate-verify 使用 base 的 assert-stage.mjs 核验，不执行候选代码。两条路径在各自 job 的独立工作目录与 artifact（vv-evidence-trusted / vv-evidence-candidate）中分别以单进程生成六阶段累计哈希链，调用前清空 .vv、调用期间禁用 GITHUB_ENV / GITHUB_PATH 等重定向并重置 PATH，调用后通过共享 .github/scripts/verify-evidence-run.mjs（绝对 node 路径、重置 PATH）以 invocation 模式要求恰好一个普通运行目录且目录时间戳与 run-manifest.json 的 runId / startedAt 一致并绑定本次调用，clean runner 以同一脚本的 clean 模式独立要求恰好一个运行目录、manifest.runId / startedAt 匹配目录且处于 24 小时新鲜度窗口，防止预置、未来日期、错配或重复证据。PR 与 merge_group 要求可信路径、候选路径与候选证据核验均成功，push main / workflow_dispatch / 未来定时调用只运行一次完整 V&V；gate 始终运行并在必需路径失败时显式失败，门禁与 baseline-rationale 脚本固定到 base commit，gate 只读取可信路径证据。已移除迁移 bootstrap 回退；候选 CLI 退出 1、候选配置损坏、可信验证器缺失、伪造 / 错配 / 重复证据目录、证据不完整均阻止验收。Node 兼容矩阵覆盖声明的 engines 范围（22.18.0 / 24.11.0 / 24 / 26）。已知边界：V&V judge 在同一 runner 进程内导入并执行候选业务源码，test 阶段执行候选测试；禁用 GITHUB_ENV / GITHUB_PATH、重置 PATH 与绝对 node 路径只降低误重定向风险，不阻止同用户代码通过发现 runner file-command 路径、篡改系统二进制或后台进程影响同 job 后续步骤；可信证据上传仍发生在执行候选代码后的同一 job，PR 工作流 YAML 受 CODEOWNERS / 分支保护约束，因此这不是恶意代码安全沙箱；敌对 PR 需要独立隔离 runner / container 与单独上传可信证据的 job。"@zh ;
+    rdfs:comment "可复用 CI 将完整 V&V 拆成两条独立路径：Trusted V&V 在 PR / merge_group 时于任何安装或候选代码执行前检出 base，验证 .trusted 匹配 base commit、工作区干净、先将 git ls-files -v 物化到临时文件再检查全部为普通 H 条目（拒绝 assume-unchanged / skip-worktree，避免 pipefail + SIGPIPE 失败开放）且无有效 .git/info/exclude，随后用 base 的 setup-environment action、packages/verification/src/ 下全部非测试模块（含 vv、rebuild/fixtures、reconstruction/benchmark 与 certificate）、ontology/schema 与 ontology/shapes、.github/scripts/、.github/actions/、scripts/、根 package.json / pnpm-workspace.yaml / pnpm-lock.yaml、各包 package.json、tsconfig、vitest 与 lint 配置覆盖候选检出，移除候选 .npmrc / .pnpmfile.*、全部嵌套 node_modules 与 .pnpm-store、packages/*/dist 及候选额外 workspace 包，清理覆盖目标符号链接后再执行安装与 pnpm vv，按基准规则与基准依赖验收候选业务代码，候选 *.test.ts、packages/*/src 与 ontology/facts 保留为被测对象；候选包清单与依赖只在候选路径验证，.trusted 在 setup 后删除。Candidate V&V 原样检出候选提交，直接执行候选构建步骤与 packages/verification/dist/vv/cli.js all（不调用候选 vv / build npm 脚本），验证候选验证器、配置与真实 CLI 入口；候选证据由独立 clean runner vv-candidate-verify 使用 base 的 assert-stage.mjs 核验，不执行候选代码。两条路径在各自 job 的独立工作目录与 artifact（vv-evidence-trusted / vv-evidence-candidate）中分别以单进程生成六阶段累计哈希链，调用前清空 .vv、调用期间禁用 GITHUB_ENV / GITHUB_PATH 等重定向并重置 PATH，调用后通过共享 .github/scripts/verify-evidence-run.mjs（绝对 node 路径、重置 PATH）以 invocation 模式要求恰好一个普通运行目录且目录时间戳与 run-manifest.json 的 runId / startedAt 一致并绑定本次调用，clean runner 以同一脚本的 clean 模式独立要求恰好一个运行目录、manifest.runId / startedAt 匹配目录且处于 24 小时新鲜度窗口，防止预置、未来日期、错配或重复证据。PR 与 merge_group 要求可信路径、候选路径与候选证据核验均成功，push main / workflow_dispatch / 未来定时调用只运行一次完整 V&V；gate 始终运行并在必需路径失败时显式失败，门禁与 baseline-rationale 脚本固定到 base commit，gate 只读取可信路径证据。已移除迁移 bootstrap 回退；候选 CLI 退出 1、候选配置损坏、可信验证器缺失、伪造 / 错配 / 重复证据目录、证据不完整均阻止验收。Node 兼容矩阵覆盖声明的 engines 范围（22.18.0 / 24.11.0 / 24 / 26）。已知边界：V&V judge 在同一 runner 进程内导入并执行候选业务源码，test 阶段执行候选测试；禁用 GITHUB_ENV / GITHUB_PATH、重置 PATH 与绝对 node 路径只降低误重定向风险，不阻止同用户代码通过发现 runner file-command 路径、篡改系统二进制或后台进程影响同 job 后续步骤；可信证据上传仍发生在执行候选代码后的同一 job，PR 工作流 YAML 受 CODEOWNERS / 分支保护约束，因此这不是恶意代码安全沙箱；敌对 PR 需要独立隔离 runner / container 与单独上传可信证据的 job。"@zh ;
     cj:sourceFile "packages/verification/src/ci-workflow-contract.test.ts" ;
     cj:evidence "packages/verification/src/ci-workflow-contract.test.ts asserts pre-install trusted overlay ordering, trusted checkout metadata refusal (assume-unchanged, skip-worktree, git exclude), all non-test verification helper and ontology rule overlay with candidate test/facts preservation, nested node_modules and dist removal, overlay symlink cleanup, direct candidate CLI invocation, GITHUB_PATH neutralization, manifest.runId/startedAt-bound single fresh run checks, clean candidate evidence freshness and chain verification with mismatch/multiple-run rejection, explicit gate failure conditions and refusal scenarios against .github/workflows/reusable-ci.yml; packages/verification/src/improvement-p0b-provenance.test.ts covers shared verify-evidence-run.mjs invocation / clean modes, Node compatibility matrix, same-runner threat-boundary statement and release policy contract; packages/verification/src/vv/assert-stage.test.ts verifies incomplete evidence rejection; .github/CONTRIBUTING.md, .github/GITHUB.md and docs/verification-validation.md document the dual-path guarantees and remaining limits" ;
     cj:coveredBy cj:vvSuite ;
@@ -2360,8 +2412,9 @@ cj:checkLintLane a cj:CheckLane ;
 
 cj:checkOutputLintLane a cj:CheckLane ;
     rdfs:label "check/output-lint"@en ;
-    rdfs:comment "clean 输出的差分 oxlint 正确性门禁。"@zh ;
+    rdfs:comment "clean 输出的差分 oxlint 正确性门禁；校验报告形状与 oxlint 退出状态 / error / signal / 诊断数量一致性。"@zh ;
     cj:sourceFile "packages/verification/src/vv/checks/output-lint.ts" ;
+    cj:evidence "packages/verification/src/refine-vv-gates.test.ts covers exit-status / error / signal accounting and malformed report refusal" ;
     cj:laneId "check/output-lint" ;
     cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
@@ -2434,8 +2487,9 @@ cj:checkDocumentationLane a cj:CheckLane ;
 
 cj:checkOntologyLane a cj:CheckLane ;
     rdfs:label "check/ontology"@en ;
-    rdfs:comment "本体一致性检查：validate / lint / SHACL / 全部 SPARQL 不变量，并检查证据路径确实指向仓库内的文件；TransformPassSourceShape 检查已登记 pass 的实现位置。"@zh ;
+    rdfs:comment "本体一致性检查：validate / lint / SHACL / 全部 SPARQL 不变量，并检查证据路径确实指向仓库内的文件；TransformPassSourceShape 检查已登记 pass 的实现位置。validate / lint / SHACL 结果必须显式 well-formed（validate ok=true、lint issue_count=0 且 issues 为空（ok 若存在必须为 true，兼容工具省略 ok）、SHACL conforms=true 且 violations 合法），缺失或畸形结果失败关闭。"@zh ;
     cj:sourceFile "packages/verification/src/vv/checks/ontology.ts" ;
+    cj:evidence "packages/verification/src/refine-vv-gates.test.ts covers malformed or missing validate / lint / SHACL result refusal and clean pass acceptance" ;
     cj:laneId "check/ontology" ;
     cj:registeredIn "packages/verification/src/vv/checks/index.ts" .
 
@@ -2576,6 +2630,7 @@ cj:rebuildLane a cj:ValidateLane ;
     rdfs:comment "无副作用重建验证 lane。通过 validate/adjudication.ts 的 createAdjudicationChecks 与 restore 共用裁决检查，独立验证 off 模式和 sourceType 绑定。"@zh ;
     cj:sourceFile "packages/verification/src/vv/validate/rebuild.ts" ;
     cj:evidence "packages/verification/src/refine-vv-gates.test.ts covers non-empty rebuild contract checks and empty-contract refusal" ;
+    cj:evidence "packages/verification/src/vv/improvement-p1d-test-assets.test.ts covers timeout results treated as non-comparable rather than matched differential behavior" ;
     cj:laneId "validate/rebuild" ;
     cj:registeredIn "packages/verification/src/vv/validate/index.ts" .
 
@@ -2990,7 +3045,7 @@ cj:realBundleMetricsDoc a cj:Document ;
 
 cj:cleanSpecDoc a cj:Document ;
     rdfs:label "docs/clean-spec.md"@en ;
-    rdfs:comment "一站式 clean 的 R1–R8 需求、BDD 场景与失败语义。"@zh ;
+    rdfs:comment "一站式 clean 的 R1–R9 需求、BDD 场景与失败语义。"@zh ;
     cj:sourceFile "docs/clean-spec.md" .
 
 cj:programAnalysisDoc a cj:Document ;
@@ -3260,7 +3315,7 @@ cj:restoreHardeningNinthComponent a cj:Component ;
 
 cj:analysisHardeningNinthComponent a cj:Component ;
     rdfs:label "analysis integrity ninth-round hardening"@en ;
-    rdfs:comment "抽象解释在 CFG 缺失节点时改用入口态继续传播、分支可行性统一降级为 both 并抑制 findings（保留 missing-node / complete=false）；isFeasible 递归校验 SymbolicValue（深度 64 + 环检测），畸形 / 循环结构返回 unknown 且 NaN / ±Infinity 仍是合法原始常量；符号对象模式与绑定仅读取自有属性；cross-validation / dynamic / probe-plan / fuzz 补齐剪枝条目、路径 / 约束结构、seed 预测与 malformed 传播校验；analysis LOC 基线更新为 47,573（P1-E 统一 provenance / conservative reason codes / reduction matrix wiring / opt-in parse cache metrics；gate split 仅移动 helper 模块，行为与哈希不变；对抗审查后 trace 绑定失败关闭、analysis 库 schemaVersion 校验与未绑定 dynamic 矛盾抑制再增 96 行）。"@zh ;
+    rdfs:comment "抽象解释在 CFG 缺失节点时改用入口态继续传播、分支可行性统一降级为 both 并抑制 findings（保留 missing-node / complete=false）；isFeasible 递归校验 SymbolicValue（深度 64 + 环检测），畸形 / 循环结构返回 unknown 且 NaN / ±Infinity 仍是合法原始常量；符号对象模式与绑定仅读取自有属性；cross-validation / dynamic / probe-plan / fuzz 补齐剪枝条目、路径 / 约束结构、seed 预测与 malformed 传播校验；analysis LOC 基线由 packages/verification/src/analysis/loc-budget.test.ts 记录（P1-E 统一 provenance / conservative reason codes / reduction matrix wiring / opt-in parse cache metrics；gate split 仅移动 helper 模块，行为与哈希不变；对抗审查后 trace 绑定失败关闭、analysis 库 schemaVersion 校验与未绑定 dynamic 矛盾抑制再增 96 行）。"@zh ;
     cj:sourceFile "packages/analysis/src/symbolic-feasibility.ts" ;
     cj:evidence "packages/verification/src/wave8-analysis-integrity.test.ts, analysis/symbolic.test.ts, analysis/loc-budget.test.ts and wave7-analysis-ir.test.ts cover abstract missing nodes, recursive constraint validation, own-property pattern reads, malformed symbolic/fuzz/probe inputs and LOC budget" ;
     cj:evidence "packages/verification/src/analysis/improvement-p1e-analysis-semantics.test.ts and packages/verification/src/restore/improvement-p1e-restore-semantics.test.ts cover unified analysis provenance, reason codes, reduction effect matrix and parse-cache measurement" ;
@@ -3441,13 +3496,14 @@ cj:coverageEvidenceGateComponent a cj:Component ;
     cj:sourceFile "packages/verification/src/vv/test-lanes/coverage.ts" ;
     cj:evidence "packages/verification/src/vv/improvement-p1d-test-assets.test.ts covers V8 / Istanbul acceptance, complete source inventory requirement, partial manifest / forged / duplicate / tampered total refusal, per-package branch gap refusal at 100% global total, missing / unsupported / malformed / empty evidence refusal, disk evidence reading, provider detection and structural vitest.config.ts threshold validation" ;
     cj:evidence "packages/verification/src/refine-vv-gates.test.ts covers malformed statement / branch / function hit counts, statement key mismatches, inverted statement locations and exact interval-union line counting" ;
+    cj:evidence "packages/verification/src/vv/improvement-p1d-test-assets.test.ts covers forbidden prototype keys (__proto__ / constructor / prototype) rejection without object prototype mutation" ;
     cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc , cj:historicalResidualsDoc .
 
 cj:testTierPlanningComponent a cj:Component ;
     rdfs:label "V&V test tier planning and telemetry (P1-D)"@en ;
     rdfs:comment "测试分层与遥测（P1-D）：TEST_TIERS 定义 fast-smoke / changed-file / full-vv / nightly-real-corpus；resolveTierPlan() 拒绝未知 tier、空 lane 集、重复 / 未知 lane、空 changed file、未映射变更与非法 slow 阈值；selectChangedTestFiles() 按路径 / 文件名主干 / 源码 token 确定性映射受影响测试；runLaneSet() 为每条 lane 输出 durationMs / seed / cases / skipped / coverage / rssBytes 遥测（缺失记 null 不伪造）；validateTierRun() 拒绝缺失 / 失败 / skip lane、零 case、缺失 seed / coverage / RSS、NaN / Infinity / 小数 / 负数遥测、缺失 telemetry 与非通过 coverage 证据；evaluateP1dReports() 提供 schemaVersion=1 的 tier / coverage / periodic 报告统一失败关闭入口，当前仅本地存在，尚未接入 CI 或 vv。"@zh ;
     cj:sourceFile "packages/verification/src/vv/test-lanes/tiers.ts" ;
-    cj:evidence "packages/verification/src/vv/improvement-p1d-test-assets.test.ts covers all four tiers, unknown tier / empty selection / unmapped change refusal, changed-file mapping, lane telemetry emission, valid tier acceptance, missing lane / skip / zero case / seed / coverage / RSS / non-finite telemetry refusal and evaluateP1dReports bundle acceptance / refusal" ;
+    cj:evidence "packages/verification/src/vv/improvement-p1d-test-assets.test.ts covers all four tiers, unknown tier / empty selection / unmapped change refusal, changed-file mapping, lane telemetry emission, valid tier acceptance, missing lane / skip / zero case / seed / coverage / RSS / non-finite telemetry refusal, exact tier lane-set equality refusal for forged single-lane reports and evaluateP1dReports bundle acceptance / refusal" ;
     cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc , cj:historicalResidualsDoc .
 
 cj:seedMatrixFailureEvidenceComponent a cj:Component ;
@@ -3495,10 +3551,10 @@ cj:processSmokeComponent a cj:Component ;
 
 cj:analysisProvenanceComponent a cj:Component ;
     rdfs:label "analysis/provenance.ts unified integrity state"@en ;
-    rdfs:comment "分析 provenance 统一状态（P1-E）：AnalysisState=complete|degraded|contradictory，BindingState=bound|unbound|not-applicable；analysisState() 对任何 limitation、截断、unbound 或未证明状态拒绝 complete，冲突 / 矛盾进入 contradictory；provenanceOf() 重新推导 state（不接受调用方覆盖）并稳定排序 conflicts / limitations；mergeProvenance() 未绑定优先、截断与冲突取并集；runProvenance() 汇总 dynamic / trace / cpg / symbolic / constraints 各层并保留每层原始记录；报告结果暴露 state / provenance / complete 字段，未绑定 external trace / dynamic 不得支持强语义结论或矛盾裁决；trace / dynamic 的绑定要求非空匹配 sourceHash，伪造预归一化 trace 重新计算绑定，dynamic-taint capability 依赖绑定 trace，未绑定 dynamic 观察不产生矛盾 findings 或计数。"@zh ;
+    rdfs:comment "分析 provenance 统一状态（P1-E）：AnalysisState=complete|degraded|contradictory，BindingState=bound|unbound|not-applicable；analysisState() 对任何 limitation、截断、unbound 或未证明状态拒绝 complete，冲突 / 矛盾进入 contradictory；provenanceOf() 重新推导 state（不接受调用方覆盖）并稳定排序 conflicts / limitations；mergeProvenance() 未绑定优先、截断与冲突取并集；runProvenance() 汇总 dynamic / trace / cpg / symbolic / constraints 各层并保留每层原始记录，且只有调用方 complete=true 与合并结果 state=complete 同时成立时才报告完整；报告结果暴露 state / provenance / complete 字段，未绑定 external trace / dynamic 不得支持强语义结论或矛盾裁决；trace / dynamic 的绑定要求非空匹配 sourceHash，伪造预归一化 trace 重新计算绑定，dynamic-taint capability 依赖绑定 trace，未绑定 dynamic 观察不产生矛盾 findings 或计数。"@zh ;
     cj:sourceFile "packages/analysis/src/provenance.ts" ;
     cj:evidence "packages/verification/src/analysis/improvement-p1e-analysis-semantics.test.ts covers state derivation, layer provenance preservation, unbound external evidence downgrade, forged pre-normalized trace refusal, dynamic-taint capability binding, unbound dynamic contradiction suppression, insight provenance merge and restore-evidence truncation degradation" ;
-    cj:evidence "packages/verification/src/refine-analysis-provenance.test.ts covers empty source-hash rejection, bound-without-hash clamping, conflicting-hash merge degradation, bound:false input, unbound dynamic taint/concolic isolation, empty symbolic/CPG hashes, infinite interval acceptance and NaN/inverted range refusal" ;
+    cj:evidence "packages/verification/src/refine-analysis-provenance.test.ts covers empty source-hash rejection, bound-without-hash clamping, conflicting-hash merge degradation, bound:false input, unbound dynamic taint/concolic isolation, empty symbolic/CPG hashes, infinite interval acceptance, NaN/inverted range refusal and runProvenance degraded-layer completeness refusal" ;
     cj:documentedIn cj:programAnalysisDoc , cj:insightDoc , cj:cpgDoc , cj:historicalResidualsDoc .
 
 cj:reductionEffectMatrixComponent a cj:Component ;
@@ -3663,6 +3719,7 @@ cj:analysisNoUnboundConclusionInvariant a cj:Invariant ;
     rdfs:comment "任何 limitation、截断、未绑定外部证据或矛盾都不得报告 complete；未绑定 trace / dynamic 不得支持强语义结论或矛盾裁决。trace 仅携带非空且匹配的 sourceHash 才绑定（AST / File / Program 输入须显式 options.sourceHash），预归一化 trace 重新计算绑定并拒绝伪造 bound；dynamic-taint capability 依赖绑定 trace；未绑定 dynamic 不产生 contradiction findings 或计数；矛盾 / opaque 约束阻止全局 deductions。"@zh ;
     cj:sourceFile "packages/analysis/src/provenance.ts" ;
     cj:evidence "packages/verification/src/analysis/improvement-p1e-analysis-semantics.test.ts covers state propagation, explicit trace binding, forged pre-normalized / unbound trace and dynamic downgrade, contradiction suppression and dynamic-taint capability" ;
+    cj:evidence "packages/verification/src/refine-analysis-provenance.test.ts covers runProvenance requiring merged state complete before reporting complete" ;
     cj:verifiedBy cj:testAnalysisLane ;
     cj:documentedIn cj:programAnalysisDoc , cj:insightDoc .
 

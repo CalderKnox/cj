@@ -313,11 +313,25 @@ function testReferenceErrors(source: string) {
   return errors;
 }
 
+function codeLiteralSourceFiles(fact: Fact, files: readonly string[]) {
+  const sourceFiles = literals(fact, "sourceFile");
+  const evidenceSources = literals(fact, "evidence")
+    .flatMap(evidencePathTokens)
+    .filter(
+      (token) =>
+        !token.includes(".test.") && /\.(?:ts|tsx|js|jsx|mjs|cjs)$/u.test(token)
+    )
+    .flatMap((token) => evidencePathMatches(files, token, sourceFiles[0]));
+
+  return [...new Set([...sourceFiles, ...evidenceSources])];
+}
+
 function codeLiteralErrors(source: string) {
   const errors: string[] = [];
+  const files = repositoryFiles();
 
   for (const fact of ontologyFacts(source)) {
-    const sourceTexts = literals(fact, "sourceFile").map(readSource);
+    const sourceTexts = codeLiteralSourceFiles(fact, files).map(readSource);
 
     for (const predicate of [
       "reasonCode",
@@ -334,6 +348,226 @@ function codeLiteralErrors(source: string) {
   }
 
   return errors;
+}
+
+const CALL_RESOLVE_FILE = "packages/analysis/src/call-resolve.ts";
+const DYNAMIC_SCOPE_FILE = "packages/analysis/src/reference-dynamic-scope.ts";
+
+function skipTrivia(source: string, index: number) {
+  let current = index;
+
+  while (current < source.length) {
+    const char = source[current] ?? "";
+    const next = source[current + 1] ?? "";
+
+    if (/\s/u.test(char)) {
+      current++;
+      continue;
+    }
+
+    if (char === "/" && next === "/") {
+      const newline = source.indexOf("\n", current + 2);
+
+      current = newline < 0 ? source.length : newline + 1;
+      continue;
+    }
+
+    if (char === "/" && next === "*") {
+      const close = source.indexOf("*/", current + 2);
+
+      current = close < 0 ? source.length : close + 2;
+      continue;
+    }
+
+    break;
+  }
+
+  return current;
+}
+
+function skipQuoted(source: string, index: number) {
+  const quote = source[index] ?? "";
+  let current = index + 1;
+
+  while (current < source.length) {
+    const char = source[current] ?? "";
+
+    if (char === "\\") {
+      current += 2;
+      continue;
+    }
+
+    if (char === quote) {
+      return current + 1;
+    }
+
+    current++;
+  }
+
+  return current;
+}
+
+function matchingDelimiter(
+  source: string,
+  openIndex: number,
+  open: string,
+  close: string
+) {
+  let depth = 0;
+  let current = openIndex;
+
+  while (current < source.length) {
+    current = skipTrivia(source, current);
+
+    if (current >= source.length) {
+      break;
+    }
+
+    const char = source[current] ?? "";
+
+    if (char === '"' || char === "'" || char === "`") {
+      current = skipQuoted(source, current);
+      continue;
+    }
+
+    if (char === open) {
+      depth++;
+    } else if (char === close) {
+      depth--;
+
+      if (depth === 0) {
+        return current;
+      }
+    }
+
+    current++;
+  }
+
+  throw new Error(`unterminated ${open} at offset ${openIndex}`);
+}
+
+function firstArgumentEnd(source: string, start: number, end: number) {
+  let depth = 0;
+  let current = start;
+
+  while (current < end) {
+    current = skipTrivia(source, current);
+
+    if (current >= end) {
+      break;
+    }
+
+    const char = source[current] ?? "";
+
+    if (char === '"' || char === "'" || char === "`") {
+      current = skipQuoted(source, current);
+      continue;
+    }
+
+    if (char === "(" || char === "[" || char === "{") {
+      depth++;
+    } else if (char === ")" || char === "]" || char === "}") {
+      depth--;
+    } else if (char === "," && depth === 0) {
+      return current;
+    }
+
+    current++;
+  }
+
+  return end;
+}
+
+function decodeLiteralBody(body: string) {
+  // SAFETY: the matched text is a trusted repository string literal body.
+  return JSON.parse(`"${body}"`) as string;
+}
+
+function stringLiterals(text: string) {
+  return Array.from(text.matchAll(/"((?:[^"\\]|\\.)*)"/gu), (match) =>
+    decodeLiteralBody(match[1] ?? "")
+  );
+}
+
+function callFirstArgumentReasons(source: string, callName: string) {
+  const reasons: string[] = [];
+  const pattern = new RegExp(`\\b${callName}\\s*\\(`, "gu");
+
+  for (const match of source.matchAll(pattern)) {
+    const openIndex = (match.index ?? 0) + match[0].length - 1;
+    const closeIndex = matchingDelimiter(source, openIndex, "(", ")");
+    const end = firstArgumentEnd(source, openIndex + 1, closeIndex);
+
+    reasons.push(...stringLiterals(source.slice(openIndex + 1, end)));
+  }
+
+  return reasons;
+}
+
+function functionBody(source: string, name: string) {
+  const match = new RegExp(`\\bfunction\\s+${name}\\s*\\(`, "u").exec(source);
+
+  if (!match) {
+    throw new Error(`function ${name} not found`);
+  }
+
+  const paramsOpen = source.indexOf("(", match.index);
+  const paramsClose = matchingDelimiter(source, paramsOpen, "(", ")");
+  const bodyOpen = source.indexOf("{", paramsClose);
+
+  if (bodyOpen < 0) {
+    throw new Error(`function ${name} body not found`);
+  }
+
+  const bodyClose = matchingDelimiter(source, bodyOpen, "{", "}");
+
+  return source.slice(bodyOpen + 1, bodyClose);
+}
+
+function returnedStringLiterals(body: string) {
+  return Array.from(
+    body.matchAll(/\breturn\s+"((?:[^"\\]|\\.)*)"/gu),
+    (match) => decodeLiteralBody(match[1] ?? "")
+  );
+}
+
+function emittedReasonCodes() {
+  const callResolve = readSource(CALL_RESOLVE_FILE);
+  const dynamicScope = readSource(DYNAMIC_SCOPE_FILE);
+
+  return new Set([
+    ...["unresolved", "dynamic", "objectResolutionFailure"].flatMap((name) =>
+      callFirstArgumentReasons(callResolve, name)
+    ),
+    ...returnedStringLiterals(
+      functionBody(callResolve, "describeNonFunctionBinding")
+    ),
+    ...returnedStringLiterals(functionBody(dynamicScope, "dynamicScopeReason")),
+  ]);
+}
+
+function registeredReasonCodes(source: string) {
+  return new Set(
+    ontologyFacts(source)
+      .filter((fact) => / a cj:ResolutionReason ;/u.test(fact.subject))
+      .flatMap((fact) => literals(fact, "reasonCode"))
+  );
+}
+
+function unregisteredReasonErrors(source: string) {
+  const registered = registeredReasonCodes(source);
+
+  return Array.from(emittedReasonCodes())
+    .filter((code) => !registered.has(code))
+    .sort();
+}
+
+function staleReasonErrors(source: string) {
+  const emitted = emittedReasonCodes();
+
+  return Array.from(registeredReasonCodes(source))
+    .filter((code) => !emitted.has(code))
+    .sort();
 }
 
 async function exportNameErrors(source: string) {
@@ -868,6 +1102,18 @@ describe("ontology facts cite existing source", () => {
 
   it("keeps code literals named by facts present in their cited source", () => {
     expect(codeLiteralErrors(readSource(factsFile))).toEqual([]);
+  });
+
+  it("registers every resolution reason emitted by call-resolve and dynamic scope", () => {
+    const source = readSource(factsFile);
+    const emitted = emittedReasonCodes();
+
+    expect(emitted.size).toBeGreaterThan(0);
+    expect(unregisteredReasonErrors(source)).toEqual([]);
+    expect(staleReasonErrors(source)).toEqual([]);
+    expect(
+      unregisteredReasonErrors(removeFact(source, "cj:reasonResolutionBudget"))
+    ).toEqual(["resolution-budget"]);
   });
 
   it("names real exports for every recorded public interface", async () => {

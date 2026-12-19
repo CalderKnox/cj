@@ -79,22 +79,23 @@ ASK {
   FILTER (?validateCount = 11)
 }
 
-# INV-7: exactly 18 resolution reasons (16 unresolved + 2 dynamic), unique
-# codes, all bound to call-resolve.ts. `resolution-conflict` is intentionally
-# absent because its only producer (joinResolutions) was removed in Cut 0.
+# INV-7: exactly 24 resolution reasons (22 unresolved + 2 dynamic), unique
+# codes, all bound to call-resolve.ts (the dynamic-scope reasons emitted by
+# reference-dynamic-scope.ts are returned from call-resolve.ts). `resolution-conflict` is intentionally absent
+# because its only producer (joinResolutions) was removed in Cut 0.
 ASK {
   { SELECT (COUNT(*) AS ?n)
     WHERE { ?reason a cj:ResolutionReason . } }
-  FILTER (?n = 18)
+  FILTER (?n = 24)
   { SELECT (COUNT(*) AS ?u)
     WHERE { ?reason a cj:ResolutionReason ; cj:resolutionKind "unresolved" . } }
-  FILTER (?u = 16)
+  FILTER (?u = 22)
   { SELECT (COUNT(*) AS ?d)
     WHERE { ?reason a cj:ResolutionReason ; cj:resolutionKind "dynamic" . } }
   FILTER (?d = 2)
   { SELECT (COUNT(?code) AS ?c) (COUNT(DISTINCT ?code) AS ?distinct)
     WHERE { ?reason a cj:ResolutionReason ; cj:reasonCode ?code . } }
-  FILTER (?c = 18 && ?distinct = 18)
+  FILTER (?c = 24 && ?distinct = 24)
   FILTER NOT EXISTS {
     ?reason a cj:ResolutionReason ; cj:sourceFile ?file .
     FILTER (STR(?file) != "packages/analysis/src/call-resolve.ts")
