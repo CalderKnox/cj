@@ -4,11 +4,12 @@ import fs from "node:fs";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { listSourceFiles, rel } from "../harness/files.js";
+import { collectSourceFiles, rel } from "../harness/files.js";
 import { compareText } from "../harness/stable.js";
 import {
   isAstNode,
   isAstValue,
+  missingRootFindings,
   parseErrorFinding,
   parseSource,
   functionName,
@@ -35,7 +36,10 @@ export const duplicateLane = {
   category: "check",
   async run(ctx: CheckContext) {
     const config = ctx.config.check.duplicate;
-    const files = listSourceFiles(ctx.cwd, config.roots ?? ["packages"]);
+    const { files, missingRoots } = collectSourceFiles(
+      ctx.cwd,
+      config.roots ?? ["packages"]
+    );
     const entries: DuplicateEntry[] = [];
     const parseFindings: Finding[] = [];
     let parseErrors = 0;
@@ -100,7 +104,9 @@ export const duplicateLane = {
 
     return {
       status:
-        parseErrors > 0 || duplicates.length > config.maxGroups
+        parseErrors > 0 ||
+        duplicates.length > config.maxGroups ||
+        missingRoots.length > 0
           ? "fail"
           : "pass",
       summary: {
@@ -113,6 +119,7 @@ export const duplicateLane = {
         minNodes: config.minNodes,
       },
       findings: [
+        ...missingRootFindings(missingRoots),
         ...parseFindings,
         ...duplicates.flatMap((group) => {
           const first = group[0];

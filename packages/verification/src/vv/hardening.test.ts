@@ -6,6 +6,7 @@ import path from "node:path";
 import { deobfuscateAsync } from "cj";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { codeSmellLane } from "./checks/code-smell.js";
 import { hasValidLintReport } from "./checks/lint.js";
 import { syntaxLane } from "./checks/syntax.js";
 import { parseVvArgs, runVvCli } from "./cli.js";
@@ -1051,6 +1052,52 @@ describe("worktree, lint report, floor and scoreboard hardening", () => {
     expect(
       result.findings.some((entry) => entry.code === "json-file-missing")
     ).toBe(true);
+  });
+
+  it("fails syntax and code-smell lanes when a configured root is missing", async () => {
+    const cwd = makeTempDir();
+    const config = makeConfig({
+      check: {
+        syntax: { roots: ["packages"], jsonFiles: [] },
+        smell: { roots: ["packages"] },
+      },
+    });
+
+    for (const lane of [syntaxLane, codeSmellLane]) {
+      const result = await lane.run({ cwd, config });
+
+      expect(result.status, lane.id).toBe("fail");
+      expect(
+        result.findings.some(
+          (finding) =>
+            finding.code === "check-root-missing" &&
+            finding.severity === "error"
+        ),
+        lane.id
+      ).toBe(true);
+    }
+  });
+
+  it("passes syntax and code-smell lanes for an existing root with a file", async () => {
+    const cwd = makeTempDir();
+    const file = path.join(cwd, "packages", "app", "ok.js");
+
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "export function ok() { return 1; }\n", "utf-8");
+
+    const config = makeConfig({
+      check: {
+        syntax: { roots: ["packages"], jsonFiles: [] },
+        smell: { roots: ["packages"] },
+      },
+    });
+
+    for (const lane of [syntaxLane, codeSmellLane]) {
+      const result = await lane.run({ cwd, config });
+
+      expect(result.status, lane.id).toBe("pass");
+      expect(result.summary.files, lane.id).toBe(1);
+    }
   });
 
   it("rejects malformed lint JSON reports", () => {

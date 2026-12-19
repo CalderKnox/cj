@@ -27,10 +27,31 @@ interface ListFilesOptions {
   ignoreDirs?: Set<string>;
 }
 
+/** 文件扫描结果；缺失根路径显式返回给门禁决定 fail-closed 行为。 */
+export interface FileScanResult {
+  files: string[];
+  missingRoots: string[];
+}
+
+/** 配置的扫描根路径不存在时抛出的结构化错误。 */
+export class MissingRootsError extends Error {
+  readonly roots: readonly string[];
+
+  /** 构造携带缺失根路径列表的错误。 */
+  constructor(roots: readonly string[], cwd: string) {
+    super(
+      `Configured file roots do not exist under ${cwd}: ${roots.join(", ")}`
+    );
+    this.name = "MissingRootsError";
+    this.roots = [...roots];
+  }
+}
+
 /**
- * 递归列出文件。默认跳过依赖 / 构建 / 证据目录，并按路径排序保证确定性。
+ * 递归收集文件与缺失根路径。默认跳过依赖 / 构建 / 证据目录，并按路径排序
+ * 保证确定性；缺失的根不会静默跳过，由调用方决定报错或生成 finding。
  */
-export function listFiles(
+export function collectFiles(
   cwd: string,
   roots: string[],
   options: ListFilesOptions = {}
@@ -38,18 +59,22 @@ export function listFiles(
   const extensions = new Set(options.extensions ?? [".js"]);
   const ignoreDirs = options.ignoreDirs ?? DEFAULT_IGNORE_DIRS;
   const files: string[] = [];
+  const missingRoots: string[] = [];
 
   for (const root of roots) {
     const absolute = path.resolve(cwd, root);
 
     if (!fs.existsSync(absolute)) {
+      missingRoots.push(root);
       continue;
     }
 
     walk(absolute);
   }
 
-  return files.sort();
+  const result: FileScanResult = { files: files.sort(), missingRoots };
+
+  return result;
 
   function walk(current: string) {
     const stat = fs.statSync(current);
@@ -94,11 +119,64 @@ export function listFiles(
   }
 }
 
-/** 列出源码文件（JS / TS 扩展名），用于质量门禁扫描。 */
-export function listSourceFiles(cwd: string, roots: string[] = ["packages"]) {
-  return listFiles(cwd, roots, {
+/**
+ * 递归列出文件。默认跳过依赖 / 构建 / 证据目录，并按路径排序保证确定性。
+ * 任一配置根缺失都会抛出 MissingRootsError，避免门禁在零文件上误通过。
+ */
+export function listFiles(
+  cwd: string,
+  roots: string[],
+  options: ListFilesOptions = {}
+) {
+  const result = collectFiles(cwd, roots, options);
+
+  if (result.missingRoots.length > 0) {
+    throw new MissingRootsError(result.missingRoots, cwd);
+  }
+
+  return result.files;
+}
+
+/** 收集源码文件（JS / TS 扩展名）与缺失根，用于质量门禁扫描。 */
+export function collectSourceFiles(
+  cwd: string,
+  roots: string[] = ["packages"]
+) {
+  const result: FileScanResult = collectFiles(cwd, roots, {
     extensions: [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"],
   });
+
+  return result;
+}
+
+/** 列出源码文件（JS / TS 扩展名），用于质量门禁扫描。 */
+export function listSourceFiles(cwd: string, roots: string[] = ["packages"]) {
+  const result = collectSourceFiles(cwd, roots);
+
+  if (result.missingRoots.length > 0) {
+    throw new MissingRootsError(result.missingRoots, cwd);
+  }
+
+  return result.files;
+}
+
+/**
+ * 收集生产源码与缺失根：与旧布局的 `tests/` 边界一致，排除
+ * `@cj/verification` 包。
+ */
+export function collectProductionFiles(
+  cwd: string,
+  roots: string[] = ["packages"]
+) {
+  const result = collectSourceFiles(cwd, roots);
+  const production: FileScanResult = {
+    files: result.files.filter(
+      (file) => !rel(cwd, file).startsWith("packages/verification/")
+    ),
+    missingRoots: result.missingRoots,
+  };
+
+  return production;
 }
 
 /**
@@ -111,11 +189,13 @@ export function listProductionFiles(
   cwd: string,
   roots: string[] = ["packages"]
 ) {
-  const production: string[] = listSourceFiles(cwd, roots);
+  const result = collectProductionFiles(cwd, roots);
 
-  return production.filter(
-    (file) => !rel(cwd, file).startsWith("packages/verification/")
-  );
+  if (result.missingRoots.length > 0) {
+    throw new MissingRootsError(result.missingRoots, cwd);
+  }
+
+  return result.files;
 }
 
 /** 读取并解析 JSON 文件。 */

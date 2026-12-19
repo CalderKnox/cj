@@ -3,10 +3,11 @@ import fs from "node:fs";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { listSourceFiles, rel } from "../harness/files.js";
+import { collectSourceFiles, rel } from "../harness/files.js";
 import {
   astChildNodes,
   isAstNode,
+  missingRootFindings,
   parseErrorFinding,
   parseSource,
   functionName,
@@ -22,8 +23,11 @@ export const complexityLane = {
   category: "check",
   async run(ctx: CheckContext) {
     const config = ctx.config.check.complexity;
-    const files = listSourceFiles(ctx.cwd, config.roots ?? ["packages"]);
-    const findings: Finding[] = [];
+    const { files, missingRoots } = collectSourceFiles(
+      ctx.cwd,
+      config.roots ?? ["packages"]
+    );
+    const findings: Finding[] = missingRootFindings(missingRoots);
     let functions = 0;
     let maxCyclomatic = 0;
     let maxCognitive = 0;
@@ -69,7 +73,9 @@ export const complexityLane = {
 
     return {
       status:
-        parseErrors > 0 || findings.length > config.maxViolations
+        parseErrors > 0 ||
+        findings.length > config.maxViolations ||
+        missingRoots.length > 0
           ? "fail"
           : "pass",
       summary: {

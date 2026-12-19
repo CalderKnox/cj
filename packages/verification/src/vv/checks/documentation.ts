@@ -4,8 +4,12 @@ import path from "node:path";
 import traverseModule from "@babel/traverse";
 import type * as t from "@babel/types";
 
-import { listFiles, listSourceFiles, rel } from "../harness/files.js";
-import { parseErrorFinding, parseSource } from "./shared.js";
+import { collectFiles, collectSourceFiles, rel } from "../harness/files.js";
+import {
+  missingRootFindings,
+  parseErrorFinding,
+  parseSource,
+} from "./shared.js";
 import type { CheckContext, CheckLane, Finding } from "./shared.js";
 
 const traverse = traverseModule;
@@ -17,7 +21,17 @@ export const documentationLane = {
   category: "check",
   async run(ctx: CheckContext) {
     const config = ctx.config.check.docs;
-    const findings: Finding[] = [];
+    const markdownScan = collectFiles(ctx.cwd, config.roots, {
+      extensions: [".md"],
+    });
+    const jsScan = collectSourceFiles(
+      ctx.cwd,
+      config.codeRoots ?? ["packages"]
+    );
+    const findings: Finding[] = [
+      ...missingRootFindings(markdownScan.missingRoots),
+      ...missingRootFindings(jsScan.missingRoots),
+    ];
 
     for (const required of config.required) {
       if (!fs.existsSync(path.resolve(ctx.cwd, required))) {
@@ -30,9 +44,7 @@ export const documentationLane = {
       }
     }
 
-    const markdownFiles = listFiles(ctx.cwd, config.roots, {
-      extensions: [".md"],
-    });
+    const markdownFiles = markdownScan.files;
 
     let links = 0;
     let brokenLinks = 0;
@@ -65,7 +77,7 @@ export const documentationLane = {
       }
     }
 
-    const jsFiles = listSourceFiles(ctx.cwd, config.codeRoots ?? ["packages"]);
+    const jsFiles = jsScan.files;
     let exportedFunctions = 0;
     let missingJsdoc = 0;
     let parseErrors = 0;
@@ -141,7 +153,13 @@ export const documentationLane = {
     ).length;
 
     return {
-      status: errors > 0 || parseErrors > 0 ? "fail" : "pass",
+      status:
+        errors > 0 ||
+        parseErrors > 0 ||
+        markdownScan.missingRoots.length > 0 ||
+        jsScan.missingRoots.length > 0
+          ? "fail"
+          : "pass",
       summary: {
         markdownFiles: markdownFiles.length,
         links,

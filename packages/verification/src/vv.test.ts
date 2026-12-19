@@ -949,6 +949,90 @@ describe("verification stage", () => {
         : undefined
     ).toBe("comparison-truncated");
   });
+
+  it("fails timed-out differential executions as inconclusive", async () => {
+    const infiniteCase: CorpusCase = {
+      id: "timeout/infinite",
+      kind: "semantic",
+      code: "while (true) {}",
+      options: {},
+      capabilities: {},
+    };
+    const { results } = await runWorkflow({
+      cases: [infiniteCase],
+      config: makeConfig({
+        execute: { timeoutMs: 20, maxDepth: 8, maxEntries: 1000 },
+      }),
+      stages: ["verify"],
+    });
+    const check = checksByName(results.verify, "differential")[0];
+
+    expect(results.verify.status).toBe("fail");
+    expect(results.verify.semantic.executed).toBe(1);
+    expect(results.verify.semantic.matched).toBe(0);
+    expect(results.verify.semantic.inconclusive).toBe(1);
+    expect(check?.status).toBe("fail");
+    expect(
+      typeof check?.detail === "object" &&
+        check.detail !== null &&
+        !Array.isArray(check.detail)
+        ? Reflect.get(check.detail, "reason")
+        : undefined
+    ).toBe("comparison-timeout");
+  });
+
+  it("still passes terminating differential cases with a small timeout", async () => {
+    const { results } = await runWorkflow({
+      cases: [FOLD_HEX_CASE],
+      config: makeConfig({
+        execute: { timeoutMs: 20, maxDepth: 8, maxEntries: 1000 },
+      }),
+      stages: ["verify"],
+    });
+
+    expect(results.verify.status).toBe("pass");
+    expect(results.verify.semantic.inconclusive).toBe(0);
+    expect(results.verify.semantic.matched).toBe(1);
+    expect(
+      checksByName(results.verify, "differential").every(
+        (entry) => entry.status === "pass"
+      )
+    ).toBe(true);
+  });
+
+  it("rejects expectedDivergence cases whose executions time out", async () => {
+    const divergentTimeout: CorpusCase = {
+      id: "timeout/expected-divergence",
+      kind: "semantic",
+      code: "while (true) {}",
+      options: {},
+      capabilities: {
+        differential: false,
+        differentialReason: "forced-timeout-fixture",
+        expectedDivergence: true,
+      },
+    };
+    const { results } = await runWorkflow({
+      cases: [divergentTimeout],
+      config: makeConfig({
+        execute: { timeoutMs: 20, maxDepth: 8, maxEntries: 1000 },
+      }),
+      stages: ["verify"],
+    });
+    const check = checksByName(results.verify, "differential")[0];
+
+    expect(results.verify.status).toBe("fail");
+    expect(results.verify.semantic.matched).toBe(0);
+    expect(results.verify.semantic.inconclusive).toBe(1);
+    expect(check?.status).toBe("fail");
+    expect(
+      typeof check?.detail === "object" &&
+        check.detail !== null &&
+        !Array.isArray(check.detail)
+        ? Reflect.get(check.detail, "reason")
+        : undefined
+    ).toBe("comparison-timeout");
+  });
 });
 
 describe("evaluation stage", () => {
@@ -1564,7 +1648,13 @@ describe("acceptance stage", () => {
       evaluate: {
         meta,
         status: "pass",
-        thresholds: [],
+        thresholds: Array.from({ length: 8 }, (_, index) => ({
+          id: `threshold-${index + 1}`,
+          actual: 1,
+          comparator: ">=",
+          limit: 1,
+          status: "pass",
+        })),
         summary: {
           thresholds: { passed: 8, failed: 0, skipped: 0 },
           errors: 0,
@@ -1575,13 +1665,24 @@ describe("acceptance stage", () => {
         meta,
         status: "pass",
         requirements: [
-          {
-            id: "VV-SEM-1",
-            text: "semantic equivalence",
-            status: "pass",
-            evidence: null,
-          },
-        ],
+          "VV-SEM-1",
+          "VV-IDEM-1",
+          "VV-DET-1",
+          "VV-SYN-1",
+          "VV-DIR-1",
+          "VV-SAFE-1",
+          "VV-EVID-1",
+          "VV-CHECK-1",
+          "VV-TEST-1",
+          "VV-VALIDATE-1",
+          "VV-CLEAN-1",
+          "VV-CLEAN-2",
+        ].map((id) => ({
+          id,
+          text: id,
+          status: "pass",
+          evidence: null,
+        })),
         summary: {
           checks: {
             total: 10,
@@ -1590,7 +1691,12 @@ describe("acceptance stage", () => {
             skipped: 0,
             missing: 0,
           },
-          requirements: { total: 1, passed: 1, failed: 0, notCovered: 0 },
+          requirements: {
+            total: 12,
+            passed: 12,
+            failed: 0,
+            notCovered: 0,
+          },
           replay: { total: 2, matched: 2, mismatched: 0, samples: [] },
         },
       },
@@ -1617,6 +1723,189 @@ describe("acceptance stage", () => {
     expect(result.criteria.every((entry) => entry.status === "pass")).toBe(
       true
     );
+  });
+
+  function resignEvidence(ctx: CraftedContext) {
+    const stages = ["detect", "test", "verify", "evaluate", "confirm"] as const;
+
+    for (const stage of stages) {
+      const artifact = ctx.artifacts[stage];
+
+      if (artifact.evidence) {
+        artifact.evidence.payloadHash = computePayloadHash(artifact);
+      }
+    }
+
+    const chain = computeChain(ctx.artifacts, {
+      genesis: genesisHash({
+        configHash: ctx.configHash,
+        corpusHash: ctx.corpusHash,
+        manifest: ctx.manifest ?? null,
+      }),
+      order: stages,
+    });
+
+    for (const stage of stages) {
+      const artifact = ctx.artifacts[stage];
+      const step = chain.steps.find((entry) => entry.stage === stage);
+
+      if (artifact?.evidence && step) {
+        artifact.evidence.chainHash = step.chainHash;
+      }
+    }
+  }
+
+  it("rejects malformed stage envelopes even with recomputed hashes", async () => {
+    const tamperings: readonly ((
+      evidence: NonNullable<StageArtifact["evidence"]>
+    ) => void)[] = [
+      (evidence) => {
+        evidence.schemaVersion = 2;
+      },
+      (evidence) => {
+        evidence.stage = "evaluate";
+      },
+      (evidence) => {
+        evidence.artifact = "03-verify.json";
+      },
+      (evidence) => {
+        evidence.writtenAt = "not-a-timestamp";
+      },
+    ];
+
+    for (const tamper of tamperings) {
+      const ctx = craftedContext();
+      const confirm = ctx.artifacts.confirm;
+      const evaluate = ctx.artifacts.evaluate;
+
+      if (!confirm.evidence || !evaluate?.evidence) {
+        throw new Error("crafted evidence missing");
+      }
+
+      tamper(confirm.evidence);
+      confirm.evidence.chainHash = evaluate.evidence.chainHash;
+      confirm.evidence.payloadHash = computePayloadHash(confirm);
+
+      const result = await runAccept(ctx);
+      const binding = result.criteria.find(
+        (entry) => entry.id === "evidence.binding"
+      );
+      const chain = result.criteria.find(
+        (entry) => entry.id === "evidence.chain"
+      );
+
+      expect(result.verdict).toBe("REJECTED");
+      expect(binding?.status).toBe("fail");
+      expect(chain?.status).toBe("fail");
+      expect(
+        typeof binding?.detail === "object" &&
+          binding.detail !== null &&
+          !Array.isArray(binding.detail)
+          ? Reflect.get(binding.detail, "failures")
+          : undefined
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: "invalid-stage-evidence" }),
+        ])
+      );
+    }
+  });
+
+  it("rejects requirements missing a mandatory id even with matching totals", async () => {
+    const ctx = craftedContext();
+    const confirm = ctx.artifacts.confirm;
+    const summary = confirm.summary?.requirements;
+
+    if (!confirm.requirements || !summary) {
+      throw new Error("crafted confirm requirements missing");
+    }
+
+    confirm.requirements = confirm.requirements.filter(
+      (entry) => entry.id !== "VV-CHECK-1"
+    );
+    const total = confirm.requirements.length;
+
+    summary.total = total;
+    summary.passed = total;
+    summary.failed = 0;
+    summary.notCovered = 0;
+
+    resignEvidence(ctx);
+
+    const result = await runAccept(ctx);
+    const traceability = result.criteria.find(
+      (entry) => entry.id === "requirements.traceability"
+    );
+
+    expect(result.verdict).toBe("REJECTED");
+    expect(traceability?.status).toBe("fail");
+    expect(
+      typeof traceability?.detail === "object" &&
+        traceability.detail !== null &&
+        !Array.isArray(traceability.detail)
+        ? Reflect.get(traceability.detail, "missing")
+        : undefined
+    ).toContain("VV-CHECK-1");
+  });
+
+  it("rejects malformed evaluate threshold counts", async () => {
+    const malformed = [
+      { passed: -1, failed: 0, skipped: 0 },
+      { passed: 1.5, failed: 0, skipped: 0 },
+      { passed: Number.NaN, failed: 0, skipped: 0 },
+      { passed: 1, failed: 0, skipped: 0 },
+    ];
+
+    for (const thresholds of malformed) {
+      const ctx = craftedContext();
+      const evaluate = ctx.artifacts.evaluate;
+
+      if (!evaluate?.summary) {
+        throw new Error("crafted evaluate summary missing");
+      }
+
+      evaluate.summary.thresholds = thresholds;
+
+      resignEvidence(ctx);
+
+      const result = await runAccept(ctx);
+
+      expect(result.verdict).toBe("REJECTED");
+      expect(
+        result.criteria.find((entry) => entry.id === "evaluate.thresholds")
+          ?.status
+      ).toBe("fail");
+    }
+  });
+
+  it("rejects malformed test summary counts", async () => {
+    const malformed = [
+      { passed: -1 },
+      { passed: 1.5 },
+      { passed: Number.NaN },
+      { passed: 4, executed: 5 },
+      { executed: 6 },
+    ];
+
+    for (const overrides of malformed) {
+      const ctx = craftedContext();
+      const test = ctx.artifacts.test;
+
+      if (!test?.summary) {
+        throw new Error("crafted test summary missing");
+      }
+
+      test.summary = { ...test.summary, ...overrides };
+
+      resignEvidence(ctx);
+
+      const result = await runAccept(ctx);
+
+      expect(result.verdict).toBe("REJECTED");
+      expect(
+        result.criteria.find((entry) => entry.id === "test.green")?.status
+      ).toBe("fail");
+    }
   });
 
   it("fails clean.output-lint when the output-lint lane failed", async () => {

@@ -149,6 +149,18 @@ export function parseErrorFinding(file: string, error: ParseError) {
   } satisfies Finding;
 }
 
+/** 把缺失的配置扫描根路径转换成稳定的 error finding。 */
+export function missingRootFindings(roots: readonly string[]) {
+  const findings: Finding[] = roots.map((root) => ({
+    severity: "error",
+    code: "check-root-missing",
+    file: root,
+    message: `配置的扫描根路径不存在: ${root}`,
+  }));
+
+  return findings;
+}
+
 /** 递归遍历时可能遇到的 AST 值：节点、节点数组或标量控制字段。 */
 export type AstValue =
   | Node

@@ -135,7 +135,8 @@ export async function runVerify(ctx: StageContext) {
     if (config.differential && runnable) {
       const original = execute(testCase.code, execOptions);
       const transformed = execute(outcome.output, execOptions);
-      const comparable = !original.truncated && !transformed.truncated;
+      const comparison = comparisonOf(original, transformed);
+      const comparable = comparison.comparable;
 
       if (
         comparable &&
@@ -173,7 +174,7 @@ export async function runVerify(ctx: StageContext) {
                 outputHash: outcome.outputHash,
               })
           : fail("differential", {
-              reason: "comparison-truncated",
+              reason: comparison.reason,
               original: snapshot(original),
               transformed: snapshot(transformed),
               inputHash: outcome.inputHash,
@@ -183,7 +184,8 @@ export async function runVerify(ctx: StageContext) {
     } else if (config.differential && expectedDivergence) {
       const original = execute(testCase.code, execOptions);
       const transformed = execute(outcome.output, execOptions);
-      const comparable = !original.truncated && !transformed.truncated;
+      const comparison = comparisonOf(original, transformed);
+      const comparable = comparison.comparable;
 
       semantic.executed++;
 
@@ -191,7 +193,7 @@ export async function runVerify(ctx: StageContext) {
         semantic.inconclusive++;
         checks.push(
           fail("differential", {
-            reason: "comparison-truncated",
+            reason: comparison.reason,
             expectedDivergence: true,
             original: snapshot(original),
             transformed: snapshot(transformed),
@@ -364,6 +366,20 @@ function executionOptions(
     maxDepth: executeConfig.maxDepth,
     maxEntries: executeConfig.maxEntries,
     filename: `${testCase.id.replaceAll(/[^\w.-]+/g, "_")}.js`,
+  };
+}
+
+function comparisonOf(original: ExecutionResult, transformed: ExecutionResult) {
+  const timedOut = original.timedOut || transformed.timedOut;
+  const truncated = original.truncated || transformed.truncated;
+
+  return {
+    comparable: !timedOut && !truncated,
+    reason: timedOut
+      ? "comparison-timeout"
+      : truncated
+        ? "comparison-truncated"
+        : null,
   };
 }
 

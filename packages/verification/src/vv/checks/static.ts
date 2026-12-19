@@ -4,8 +4,16 @@ import traverseModule from "@babel/traverse";
 import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
 
-import { listProductionFiles, listSourceFiles, rel } from "../harness/files.js";
-import { parseErrorFinding, parseSource } from "./shared.js";
+import {
+  collectProductionFiles,
+  collectSourceFiles,
+  rel,
+} from "../harness/files.js";
+import {
+  missingRootFindings,
+  parseErrorFinding,
+  parseSource,
+} from "./shared.js";
 import type { CheckContext, CheckLane, Finding, Severity } from "./shared.js";
 
 const traverse = traverseModule;
@@ -21,10 +29,10 @@ export const staticLane = {
   category: "check",
   async run(ctx: CheckContext) {
     const config = ctx.config.check.static;
-    const files = config.includeTests
-      ? listSourceFiles(ctx.cwd, ["packages", "scripts"])
-      : listProductionFiles(ctx.cwd, ["packages", "scripts"]);
-    const findings: Finding[] = [];
+    const { files, missingRoots } = config.includeTests
+      ? collectSourceFiles(ctx.cwd, ["packages", "scripts"])
+      : collectProductionFiles(ctx.cwd, ["packages", "scripts"]);
+    const findings: Finding[] = missingRootFindings(missingRoots);
     let parseErrors = 0;
 
     for (const file of files) {
@@ -142,7 +150,8 @@ export const staticLane = {
       status:
         parseErrors > 0 ||
         errors > config.maxErrors ||
-        warnings > config.maxWarnings
+        warnings > config.maxWarnings ||
+        missingRoots.length > 0
           ? "fail"
           : "pass",
       summary: {

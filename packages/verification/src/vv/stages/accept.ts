@@ -10,14 +10,16 @@ import {
   genesisHash,
   manifestBaselinePath,
   manifestConfigBindingIssues,
+  validateStageEvidence,
 } from "../evidence.js";
 import { evaluateWorktreeRevalidation } from "../harness/environment.js";
+import { stageFile } from "../stage-order.js";
 import type { StageName } from "../stage-order.js";
+import { requiredRequirementIds } from "./confirm.js";
 import type {
   AcceptanceCriterion,
   JsonValue,
   LaneSummary,
-  RequirementRow,
   SemanticSummary,
   SeverityCounts,
   StageContext,
@@ -90,9 +92,16 @@ export async function runAccept(ctx: StageContext) {
 
   const recordedChain = ctx.artifacts.confirm?.evidence?.chainHash ?? null;
 
-  const stepsMatch = chain.steps.every(
-    (step) => ctx.artifacts[step.stage]?.evidence?.chainHash === step.chainHash
-  );
+  const stepsMatch =
+    chain.steps.length === REQUIRED.length &&
+    REQUIRED.every((stage, index) => {
+      const step = chain.steps[index];
+
+      return (
+        step?.stage === stage &&
+        ctx.artifacts[stage]?.evidence?.chainHash === step.chainHash
+      );
+    });
 
   add(
     "evidence.chain",
@@ -101,6 +110,8 @@ export async function runAccept(ctx: StageContext) {
       expected: recordedChain,
       actual: chain.chainHash,
       stepsMatch,
+      expectedStages: [...REQUIRED],
+      actualStages: chain.steps.map((step) => step.stage),
     }
   );
 
@@ -135,16 +146,29 @@ export async function runAccept(ctx: StageContext) {
   const testExecuted = test?.summary?.executed;
   const testPending = test?.summary?.pending;
   const testTodo = test?.summary?.todo;
+  const testTotal = test?.summary?.total;
+  const testPassed = test?.summary?.passed;
+  const testFailed = test?.summary?.failed;
+
+  const testCountsValid =
+    isNonNegativeInteger(testTotal) &&
+    isNonNegativeInteger(testExecuted) &&
+    isNonNegativeInteger(testPassed) &&
+    isNonNegativeInteger(testFailed) &&
+    isNonNegativeInteger(testPending) &&
+    isNonNegativeInteger(testTodo) &&
+    testPassed + testFailed === testExecuted &&
+    testTotal === testExecuted + testPending + testTodo;
 
   const testMinTests = ctx.config.test.minTests;
 
   const testGreen =
     test?.status === "pass" &&
-    test.summary?.failed === 0 &&
+    testCountsValid &&
+    testFailed === 0 &&
     testPending === 0 &&
     testTodo === 0 &&
-    typeof testExecuted === "number" &&
-    Number.isInteger(testMinTests) &&
+    isNonNegativeInteger(testMinTests) &&
     testMinTests > 0 &&
     testExecuted >= testMinTests;
 
@@ -244,16 +268,77 @@ export async function runAccept(ctx: StageContext) {
   const { evaluate } = ctx.artifacts;
   const thresholdSummary: Partial<ThresholdSummary> =
     evaluate?.summary?.thresholds ?? {};
+  const rawThresholds: unknown =
+    evaluate === undefined ? undefined : Reflect.get(evaluate, "thresholds");
+  const thresholdList = Array.isArray(rawThresholds) ? rawThresholds : null;
+  const thresholdCounts = { pass: 0, fail: 0, skip: 0 };
+  let thresholdEntriesValid = thresholdList !== null;
 
+  for (const entry of thresholdList ?? []) {
+    const status = isRecord(entry) ? Reflect.get(entry, "status") : undefined;
+
+    if (status === "pass") {
+      thresholdCounts.pass++;
+    } else if (status === "fail") {
+      thresholdCounts.fail++;
+    } else if (status === "skip") {
+      thresholdCounts.skip++;
+    } else {
+      thresholdEntriesValid = false;
+    }
+  }
+
+  const rawThresholdSummary: unknown = evaluate?.summary?.thresholds;
+  const thresholdSummaryRecord = isRecord(rawThresholdSummary)
+    ? rawThresholdSummary
+    : null;
+  const thresholdPassed =
+    thresholdSummaryRecord === null
+      ? undefined
+      : Reflect.get(thresholdSummaryRecord, "passed");
+  const thresholdFailed =
+    thresholdSummaryRecord === null
+      ? undefined
+      : Reflect.get(thresholdSummaryRecord, "failed");
+  const thresholdSkipped =
+    thresholdSummaryRecord === null
+      ? undefined
+      : Reflect.get(thresholdSummaryRecord, "skipped");
+  const thresholdSummaryHasTotal =
+    thresholdSummaryRecord !== null &&
+    Object.hasOwn(thresholdSummaryRecord, "total");
+  const thresholdExplicitTotal = thresholdSummaryHasTotal
+    ? Reflect.get(thresholdSummaryRecord, "total")
+    : undefined;
+  const thresholdTotalConsistent =
+    !thresholdSummaryHasTotal ||
+    (isNonNegativeInteger(thresholdExplicitTotal) &&
+      thresholdExplicitTotal ===
+        thresholdCounts.pass + thresholdCounts.fail + thresholdCounts.skip);
+  const thresholdCountsValid =
+    thresholdEntriesValid &&
+    isNonNegativeInteger(thresholdPassed) &&
+    isNonNegativeInteger(thresholdFailed) &&
+    isNonNegativeInteger(thresholdSkipped) &&
+    thresholdPassed === thresholdCounts.pass &&
+    thresholdFailed === thresholdCounts.fail &&
+    thresholdSkipped === thresholdCounts.skip &&
+    thresholdPassed + thresholdFailed + thresholdSkipped ===
+      (thresholdList?.length ?? -1) &&
+    thresholdTotalConsistent;
+
+  const evaluateErrors = evaluate?.summary?.errors;
   const minEvaluateCases = ctx.config.evaluate.thresholds.minCases;
 
   const evaluateOk =
     evaluate?.status === "pass" &&
-    Number.isInteger(minEvaluateCases) &&
+    isNonNegativeInteger(minEvaluateCases) &&
     minEvaluateCases > 0 &&
-    thresholdSummary.failed === 0 &&
-    thresholdSummary.skipped === 0 &&
-    (evaluate.summary?.errors ?? 0) === 0;
+    thresholdCountsValid &&
+    thresholdFailed === 0 &&
+    thresholdSkipped === 0 &&
+    isNonNegativeInteger(evaluateErrors) &&
+    evaluateErrors === 0;
 
   add(
     "evaluate.thresholds",
@@ -272,9 +357,20 @@ export async function runAccept(ctx: StageContext) {
 
   const { confirm } = ctx.artifacts;
 
+  const confirmCheckSummary = confirm?.summary?.checks;
+  const confirmChecksTotal = confirmCheckSummary?.total;
+  const confirmChecksPassed = confirmCheckSummary?.passed;
+  const confirmChecksFailed = confirmCheckSummary?.failed;
+  const confirmCheckCountsValid =
+    isNonNegativeInteger(confirmChecksTotal) &&
+    isNonNegativeInteger(confirmChecksPassed) &&
+    isNonNegativeInteger(confirmChecksFailed) &&
+    confirmChecksPassed + confirmChecksFailed === confirmChecksTotal;
+
   const confirmOk =
     confirm?.status === "pass" &&
-    confirm.summary?.checks?.failed === 0 &&
+    confirmCheckCountsValid &&
+    confirmChecksFailed === 0 &&
     confirm.summary?.requirements?.failed === 0 &&
     confirm.summary?.requirements?.notCovered === 0;
 
@@ -293,17 +389,106 @@ export async function runAccept(ctx: StageContext) {
     )
   );
 
-  const requirements: RequirementRow[] = confirm?.requirements ?? [];
+  const requirementValue: unknown = confirm?.requirements;
+  const rawRequirements: readonly unknown[] = Array.isArray(requirementValue)
+    ? requirementValue
+    : requirementValue === undefined
+      ? []
+      : [requirementValue];
+  const requirementIds = new Set<string>();
+  const duplicateRequirementIds: string[] = [];
+  const nonPassingRequirementIds: string[] = [];
+  const requirementStatusCounts = { pass: 0, fail: 0, notCovered: 0 };
+  let malformedRequirementRows = 0;
+
+  for (const raw of rawRequirements) {
+    if (!isRecord(raw)) {
+      malformedRequirementRows++;
+      continue;
+    }
+
+    const id = Reflect.get(raw, "id");
+    const status = Reflect.get(raw, "status");
+
+    if (
+      typeof id !== "string" ||
+      id.length === 0 ||
+      typeof status !== "string"
+    ) {
+      malformedRequirementRows++;
+      continue;
+    }
+
+    if (requirementIds.has(id)) {
+      duplicateRequirementIds.push(id);
+    } else {
+      requirementIds.add(id);
+    }
+
+    if (status === "pass") {
+      requirementStatusCounts.pass++;
+    } else {
+      nonPassingRequirementIds.push(id);
+
+      if (status === "fail") {
+        requirementStatusCounts.fail++;
+      } else if (status === "not-covered") {
+        requirementStatusCounts.notCovered++;
+      }
+    }
+  }
+
+  const expectedRequirementIds = requiredRequirementIds(ctx);
+  const missingRequirementIds = expectedRequirementIds.filter(
+    (id) => !requirementIds.has(id)
+  );
+  const unexpectedRequirementIds = [...requirementIds].filter(
+    (id) => !expectedRequirementIds.includes(id)
+  );
+  const requirementSummary = confirm?.summary?.requirements;
+  const requirementSummaryTotal = requirementSummary?.total;
+  const requirementSummaryPassed = requirementSummary?.passed;
+  const requirementSummaryFailed = requirementSummary?.failed;
+  const requirementSummaryNotCovered = requirementSummary?.notCovered;
+  const requirementsSummaryValid =
+    isNonNegativeInteger(requirementSummaryTotal) &&
+    isNonNegativeInteger(requirementSummaryPassed) &&
+    isNonNegativeInteger(requirementSummaryFailed) &&
+    isNonNegativeInteger(requirementSummaryNotCovered) &&
+    requirementSummaryTotal === rawRequirements.length &&
+    requirementSummaryPassed === requirementStatusCounts.pass &&
+    requirementSummaryFailed === requirementStatusCounts.fail &&
+    requirementSummaryNotCovered === requirementStatusCounts.notCovered &&
+    requirementSummaryTotal ===
+      requirementSummaryPassed +
+        requirementSummaryFailed +
+        requirementSummaryNotCovered &&
+    requirementStatusCounts.pass +
+      requirementStatusCounts.fail +
+      requirementStatusCounts.notCovered ===
+      rawRequirements.length;
 
   const requirementsOk =
-    requirements.length > 0 &&
-    requirements.every((entry) => entry.status === "pass");
+    rawRequirements.length > 0 &&
+    malformedRequirementRows === 0 &&
+    missingRequirementIds.length === 0 &&
+    duplicateRequirementIds.length === 0 &&
+    unexpectedRequirementIds.length === 0 &&
+    nonPassingRequirementIds.length === 0 &&
+    requirementsSummaryValid;
 
   add("requirements.traceability", requirementsOk ? "pass" : "fail", {
-    total: requirements.length,
-    failed: requirements.filter((entry) => entry.status === "fail").length,
-    notCovered: requirements.filter((entry) => entry.status === "not-covered")
-      .length,
+    total: rawRequirements.length,
+    passed: requirementStatusCounts.pass,
+    failed: requirementStatusCounts.fail,
+    notCovered: requirementStatusCounts.notCovered,
+    expected: expectedRequirementIds.length,
+    missing: missingRequirementIds,
+    duplicates: duplicateRequirementIds,
+    unexpected: unexpectedRequirementIds,
+    malformed: malformedRequirementRows,
+    nonPassing: nonPassingRequirementIds,
+    summaryValid: requirementsSummaryValid,
   });
 
   addLaneCriteria(add, ctx);
@@ -549,19 +734,33 @@ function bindingIssues(ctx: StageContext) {
       failures.push({ stage, field: "corpusHash", expected: ctx.corpusHash });
     }
 
-    if (artifact.evidence) {
-      const actualPayload = computePayloadHash(artifact);
-
-      if (artifact.evidence.payloadHash !== actualPayload) {
-        failures.push({
-          stage,
-          field: "payloadHash",
-          expected: actualPayload,
-          actual: artifact.evidence.payloadHash,
-        });
-      }
-    } else {
+    if (!artifact.evidence) {
       failures.push({ stage, field: "evidence", expected: true });
+      continue;
+    }
+
+    try {
+      validateStageEvidence(artifact, stage, stageFile(stage), {
+        checkPayload: false,
+      });
+    } catch (error) {
+      failures.push({
+        stage,
+        field: "evidence",
+        code: "invalid-stage-evidence",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    const actualPayload = computePayloadHash(artifact);
+
+    if (artifact.evidence.payloadHash !== actualPayload) {
+      failures.push({
+        stage,
+        field: "payloadHash",
+        expected: actualPayload,
+        actual: artifact.evidence.payloadHash,
+      });
     }
   }
 
@@ -657,4 +856,9 @@ export { REQUIRED as REQUIRED_STAGES };
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- count validation rejects untrusted evidence values
 function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type -- evidence validation rejects untrusted stage values
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

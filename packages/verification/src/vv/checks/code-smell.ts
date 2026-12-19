@@ -3,10 +3,11 @@ import fs from "node:fs";
 import traverseModule from "@babel/traverse";
 import * as t from "@babel/types";
 
-import { listSourceFiles, rel } from "../harness/files.js";
+import { collectSourceFiles, rel } from "../harness/files.js";
 import {
   astChildNodes,
   isAstNode,
+  missingRootFindings,
   parseErrorFinding,
   parseSource,
   functionName,
@@ -22,8 +23,11 @@ export const codeSmellLane = {
   category: "check",
   async run(ctx: CheckContext) {
     const config = ctx.config.check.smell;
-    const files = listSourceFiles(ctx.cwd, config.roots ?? ["packages"]);
-    const findings: Finding[] = [];
+    const { files, missingRoots } = collectSourceFiles(
+      ctx.cwd,
+      config.roots ?? ["packages"]
+    );
+    const findings: Finding[] = missingRootFindings(missingRoots);
     let parseErrors = 0;
 
     for (const file of files) {
@@ -132,7 +136,10 @@ export const codeSmellLane = {
     ).length;
 
     return {
-      status: errors > 0 || parseErrors > 0 ? "fail" : "pass",
+      status:
+        errors > 0 || parseErrors > 0 || missingRoots.length > 0
+          ? "fail"
+          : "pass",
       summary: {
         files: files.length,
         parsed: files.length - parseErrors,

@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { listSourceFiles, rel } from "../harness/files.js";
-import { errorMessage, parseSource } from "./shared.js";
+import { collectSourceFiles, rel } from "../harness/files.js";
+import { errorMessage, missingRootFindings, parseSource } from "./shared.js";
 import type { CheckContext, CheckLane, Finding } from "./shared.js";
 
 const UTF8_BOM = "﻿";
@@ -14,8 +14,8 @@ export const syntaxLane = {
   category: "check",
   async run(ctx: CheckContext) {
     const config = ctx.config.check.syntax;
-    const files = listSourceFiles(ctx.cwd, config.roots);
-    const findings: Finding[] = [];
+    const { files, missingRoots } = collectSourceFiles(ctx.cwd, config.roots);
+    const findings: Finding[] = missingRootFindings(missingRoots);
     let parsed = 0;
 
     for (const file of files) {
@@ -113,12 +113,13 @@ export const syntaxLane = {
     }
 
     return {
-      status: findings.length > 0 ? "fail" : "pass",
+      status: findings.length > 0 || missingRoots.length > 0 ? "fail" : "pass",
       summary: {
         files: files.length,
         parsed,
         failed: files.length - parsed,
         jsonFiles: jsonFiles.length,
+        missingRoots: missingRoots.length,
       },
       findings,
     };
