@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import {
+  isSchemaVersionSupported,
+  SCHEMA_VERSION_REGISTRY,
+} from "@cj/core/schema-versions.js";
 import type { JsonSerializable } from "@cj/engine/hash.js";
 
 import { readJson } from "../harness/files.js";
@@ -24,7 +28,8 @@ interface ApiBaseline {
   surfaces: ApiSurfaces;
 }
 
-const API_BASELINE_SCHEMA_VERSION = 1;
+const API_BASELINE_SCHEMA_VERSION =
+  SCHEMA_VERSION_REGISTRY["vv.api-baseline"].current;
 const REQUIRED_API_SURFACES = ["library", "cli"] as const;
 
 /**
@@ -124,7 +129,11 @@ function invalidBaseline(ctx: CheckContext, detail: string) {
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON baseline is parsed and validated before use
 function parseApiBaseline(value: unknown) {
-  if (!isRecord(value) || value.schemaVersion !== API_BASELINE_SCHEMA_VERSION) {
+  if (
+    !isRecord(value) ||
+    !isSchemaVersionSupported("vv.api-baseline", value.schemaVersion) ||
+    value.schemaVersion !== API_BASELINE_SCHEMA_VERSION
+  ) {
     return null;
   }
 
@@ -223,7 +232,7 @@ export async function captureApi() {
   const cli = await import("cj/cli.js");
 
   return {
-    schemaVersion: 1,
+    schemaVersion: API_BASELINE_SCHEMA_VERSION,
     capturedAt: new Date().toISOString(),
     surfaces: {
       library: describeModule(library),

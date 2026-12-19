@@ -1355,7 +1355,10 @@ describe("test floor snapshot", () => {
     const writeFloor = (count: number) =>
       fs.writeFileSync(
         file,
-        JSON.stringify({ files: { [first.name]: count } })
+        JSON.stringify({
+          schemaVersion: 1,
+          files: { [first.name]: count },
+        })
       );
     fs.mkdirSync(path.dirname(file), { recursive: true });
     writeFloor(first.tests + 1);

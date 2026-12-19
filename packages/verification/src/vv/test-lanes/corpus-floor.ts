@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { checkSchemaVersion } from "@cj/core/schema-versions.js";
 import type { JsonSerializable } from "@cj/engine/hash.js";
 
 import type { LaneFinding } from "../lanes.js";
@@ -162,10 +163,19 @@ export function loadCorpusFloor(cwd: string) {
     return { available: false, files: {}, reason: "test-baseline-unreadable" };
   }
 
-  const files =
-    typeof parsed === "object" && parsed !== null && "files" in parsed
-      ? Reflect.get(parsed, "files")
-      : undefined;
+  if (!isRecord(parsed)) {
+    return { available: false, files: {}, reason: "test-baseline-invalid" };
+  }
+
+  const schemaVersion = Object.hasOwn(parsed, "schemaVersion")
+    ? parsed.schemaVersion
+    : undefined;
+
+  if (!checkSchemaVersion("vv.test-files-baseline", schemaVersion).ok) {
+    return { available: false, files: {}, reason: "test-baseline-invalid" };
+  }
+
+  const files = Object.hasOwn(parsed, "files") ? parsed.files : undefined;
 
   if (!files || typeof files !== "object" || Array.isArray(files)) {
     return { available: false, files: {}, reason: "test-baseline-invalid" };
@@ -516,11 +526,18 @@ function readExistingFloor(cwd: string) {
     throw new Error("existing test baseline must be a JSON object");
   }
 
-  const schemaVersion = parsed.schemaVersion ?? 1;
+  const schemaVersion = Object.hasOwn(parsed, "schemaVersion")
+    ? parsed.schemaVersion
+    : undefined;
+  const schemaCheck = checkSchemaVersion(
+    "vv.test-files-baseline",
+    schemaVersion
+  );
 
-  if (schemaVersion !== 1) {
+  if (!schemaCheck.ok || typeof schemaCheck.value !== "number") {
     throw new Error(
-      `unsupported test baseline schemaVersion: ${String(schemaVersion)}`
+      "invalid test baseline schemaVersion: " +
+        (schemaCheck.ok ? "expected numeric version" : schemaCheck.message)
     );
   }
 
@@ -551,7 +568,7 @@ function readExistingFloor(cwd: string) {
     entries.set(normalized, count);
   }
 
-  return { schemaVersion, files: entries };
+  return { schemaVersion: schemaCheck.value, files: entries };
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch clauses expose unknown by design
