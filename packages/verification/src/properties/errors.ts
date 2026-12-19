@@ -5,9 +5,27 @@ import type { PropertyFailureReport } from "./harness.js";
 /** 将任意值稳定序列化为报告文本；无法序列化时返回可读回退。 */
 export function safeStringify(value: unknown) {
   try {
-    const serialized = JSON.stringify(value, (_key, nested: unknown) =>
-      typeof nested === "bigint" ? `${nested.toString()}n` : nested
-    );
+    const serialized = JSON.stringify(value, (_key, nested: unknown) => {
+      if (typeof nested === "bigint") {
+        return `${nested.toString()}n`;
+      }
+
+      if (typeof nested === "number") {
+        if (Number.isNaN(nested)) {
+          return "NaN";
+        }
+
+        if (!Number.isFinite(nested)) {
+          return nested > 0 ? "Infinity" : "-Infinity";
+        }
+
+        if (Object.is(nested, -0)) {
+          return "-0";
+        }
+      }
+
+      return nested;
+    });
 
     if (serialized === undefined) {
       return String(value);

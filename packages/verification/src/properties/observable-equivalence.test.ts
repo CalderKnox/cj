@@ -1,6 +1,6 @@
 import { rebuildBundle } from "@cj/restore/rebuild.js";
 import { restoreProgram } from "@cj/restore/restore.js";
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   observableRewriteArbitrary,
@@ -63,4 +63,23 @@ describe("property: observable behavior equivalence", () => {
       `${diff}\n--- input ---\n${source}\n--- candidate ---\n${result.code}`
     );
   }, 30_000);
+
+  it("keeps host globals and host Function escapes out of observed programs", () => {
+    expect(observeProgram("const leaked = typeof process;", "leaked")).toEqual({
+      status: "value",
+      value: '"undefined"',
+    });
+    expect(
+      observeProgram(
+        "const escaped = this.constructor.constructor('return typeof process')();",
+        "escaped"
+      )
+    ).toEqual({ status: "value", value: '"undefined"' });
+    expect(
+      observeProgram(
+        "function run() { return [1, 2].map((x) => x + 1).join('-'); }",
+        "run()"
+      )
+    ).toEqual({ status: "value", value: '"2-3"' });
+  });
 });

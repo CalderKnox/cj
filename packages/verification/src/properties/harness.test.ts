@@ -10,6 +10,7 @@ import {
   checkProperty,
   EXTENDED_SAMPLES,
   FAST_SAMPLES,
+  observableDiff,
   PropertyFailureError,
   replayProperty,
   resolvePropertyOptions,
@@ -449,5 +450,21 @@ describe("property harness infrastructure", () => {
     };
 
     expect(JSON.parse(JSON.stringify(report))).toEqual(report);
+  });
+
+  it("distinguishes non-finite numbers and negative zero in observable diffs", () => {
+    expect(observableDiff("value", Number.NaN, null)).not.toBeNull();
+    expect(
+      observableDiff("value", Number.POSITIVE_INFINITY, null)
+    ).not.toBeNull();
+    expect(
+      observableDiff("value", Number.NEGATIVE_INFINITY, null)
+    ).not.toBeNull();
+    expect(observableDiff("value", -0, 0)).not.toBeNull();
+    expect(
+      observableDiff("value", { x: Number.NaN }, { x: null })
+    ).not.toBeNull();
+    expect(observableDiff("value", Number.NaN, Number.NaN)).toBeNull();
+    expect(observableDiff("value", -0, -0)).toBeNull();
   });
 });

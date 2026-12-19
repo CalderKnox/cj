@@ -97,7 +97,8 @@ export function observeProgram(
 ) {
   try {
     const script = `(() => {\n${source}\n; return (${callExpression});\n})()`;
-    const value = vm.runInNewContext(script, {}, { timeout: timeoutMs });
+    const context = vm.createContext(Object.create(null));
+    const value = vm.runInContext(script, context, { timeout: timeoutMs });
 
     return {
       status: "value" as const,
