@@ -73,6 +73,7 @@ describe("analysis taxonomy (MECE)", () => {
       "lattice",
       "taxonomy",
       "report",
+      "provenance",
       "cross-validate",
       "eff",
       "op-ast",
