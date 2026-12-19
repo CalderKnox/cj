@@ -18,18 +18,95 @@ type ContainmentResult =
   | { ok: false; reason: string; code: string };
 
 class IndexFailureError extends Error {
-  readonly indexReason = JUMP_REASONS.SIDE_EFFECTFUL_KEY;
+  readonly indexReason: string;
   readonly indexCode: string;
 
-  constructor(code: string) {
+  constructor(code: string, reason: string = JUMP_REASONS.SIDE_EFFECTFUL_KEY) {
     super(code);
     this.name = "IndexFailureError";
+    this.indexReason = reason;
     this.indexCode = code;
   }
 }
 
-function indexFailure(code: string) {
-  return new IndexFailureError(code);
+function indexFailure(
+  code: string,
+  reason: string = JUMP_REASONS.SIDE_EFFECTFUL_KEY
+) {
+  return new IndexFailureError(code, reason);
+}
+
+/** 绑定是否来自多个声明（重复 function / var / let 声明）。 */
+export function bindingHasMultipleDefinitions(binding: Binding) {
+  return binding.constantViolations.some((violation) => {
+    const type = violation.node?.type;
+
+    return type === "FunctionDeclaration" || type === "VariableDeclarator";
+  });
+}
+
+const CALL_APPLY_BIND_NAMES: ReadonlySet<string> = new Set([
+  "call",
+  "apply",
+  "bind",
+]);
+
+/** 表达式是否显式使用 call / apply / bind（含 Reflect.apply）。 */
+export function containsCallApplyBind(
+  node: t.Node | null | undefined,
+  depth = 0
+): boolean {
+  if (!node || typeof node !== "object" || depth > 64) {
+    return false;
+  }
+
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    const key = node.computed
+      ? t.isStringLiteral(node.property) || t.isNumericLiteral(node.property)
+        ? String(node.property.value)
+        : null
+      : t.isIdentifier(node.property)
+        ? node.property.name
+        : null;
+
+    if (key != null && CALL_APPLY_BIND_NAMES.has(key)) {
+      return true;
+    }
+
+    if (
+      !node.computed &&
+      t.isIdentifier(node.object, { name: "Reflect" }) &&
+      t.isIdentifier(node.property, { name: "apply" })
+    ) {
+      return true;
+    }
+  }
+
+  for (const key of t.VISITOR_KEYS[node.type] ?? []) {
+    const child = Reflect.get(node, key);
+
+    if (Array.isArray(child)) {
+      for (const entry of child) {
+        // SAFETY: VISITOR_KEYS children are AST nodes or null; non-object entries
+        // are filtered by the typeof guard before recursion.
+        if (
+          entry &&
+          typeof entry === "object" &&
+          containsCallApplyBind(entry as t.Node, depth + 1)
+        ) {
+          return true;
+        }
+      }
+    } else if (child && typeof child === "object") {
+      // SAFETY: VISITOR_KEYS children are AST nodes or null; the typeof guard
+      // narrows the remaining value before recursion.
+      if (containsCallApplyBind(child as t.Node, depth + 1)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 /** 把索引表达式归一化为具体状态值（仅状态标识符与常量运算）。 */
@@ -51,7 +128,12 @@ export const evalIndexExpression: (
         return stateValue;
       }
       if (t.isCallExpression(part) || t.isNewExpression(part)) {
-        throw indexFailure(JUMP_CODES.CALL_INDEX);
+        throw containsCallApplyBind(part)
+          ? indexFailure(
+              JUMP_CODES.CALL_APPLY_BIND,
+              JUMP_REASONS.CALL_APPLY_BIND
+            )
+          : indexFailure(JUMP_CODES.CALL_INDEX);
       }
       if (t.isAssignmentExpression(part) || t.isUpdateExpression(part)) {
         throw indexFailure(JUMP_CODES.ASSIGNMENT_INDEX);

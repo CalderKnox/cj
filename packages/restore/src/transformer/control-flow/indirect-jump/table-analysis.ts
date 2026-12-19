@@ -19,6 +19,10 @@ import {
   READ_ONLY_METHODS,
 } from "./constants.js";
 import { bindingKey } from "./evidence.js";
+import {
+  bindingHasMultipleDefinitions,
+  containsCallApplyBind,
+} from "./state-analysis.js";
 
 /** 表解析需要的预算、观测与全局写入事实。 */
 export interface TableAnalysisOptions {
@@ -136,10 +140,12 @@ const analyzeTableBinding: (
   }
 
   if (!binding.constant) {
-    return tableFailure(
-      JUMP_REASONS.MUTABLE_BINDING,
-      JUMP_CODES.TABLE_REASSIGNED
-    );
+    return bindingHasMultipleDefinitions(binding)
+      ? tableFailure(
+          JUMP_REASONS.MULTIPLE_REACHING_DEFINITIONS,
+          JUMP_CODES.MULTIPLE_DEFINITIONS
+        )
+      : tableFailure(JUMP_REASONS.MUTABLE_BINDING, JUMP_CODES.TABLE_REASSIGNED);
   }
 
   // 顶层 `var` / 函数声明同时是全局对象属性；`globalThis.J = ...` / 全局成员
@@ -154,6 +160,17 @@ const analyzeTableBinding: (
 
   if (initIsProxy(bindingInit(binding))) {
     return tableFailure(JUMP_REASONS.GETTER_OR_PROXY, JUMP_CODES.PROXY);
+  }
+
+  if (containsCallApplyBind(bindingInit(binding))) {
+    return tableFailure(
+      JUMP_REASONS.CALL_APPLY_BIND,
+      JUMP_CODES.CALL_APPLY_BIND
+    );
+  }
+
+  if (hasAliasCycle(binding)) {
+    return tableFailure(JUMP_REASONS.RECURSION, JUMP_CODES.ALIAS_CYCLE);
   }
 
   const safe = safeLiteralTableForBinding(binding);
@@ -257,6 +274,28 @@ function aliasDepth(binding: Binding) {
   return depth;
 }
 
+function hasAliasCycle(binding: Binding) {
+  const seen = new Set<Binding>();
+  let current: Binding | null = binding;
+
+  while (current) {
+    if (seen.has(current)) {
+      return true;
+    }
+
+    seen.add(current);
+    const init = bindingInit(current);
+
+    if (!init || !t.isIdentifier(init)) {
+      return false;
+    }
+
+    current = current.path?.scope?.getBinding(init.name) ?? null;
+  }
+
+  return false;
+}
+
 function initIsProxy(node: t.Node | null | undefined) {
   if (!node) {
     return false;
@@ -294,14 +333,27 @@ const classifyTableFailure: (
   binding: Binding
 ) => TableAnalysisFailure | null = (binding) => {
   if (!binding.constant) {
-    return tableFailure(
-      JUMP_REASONS.MUTABLE_BINDING,
-      JUMP_CODES.TABLE_REASSIGNED
-    );
+    return bindingHasMultipleDefinitions(binding)
+      ? tableFailure(
+          JUMP_REASONS.MULTIPLE_REACHING_DEFINITIONS,
+          JUMP_CODES.MULTIPLE_DEFINITIONS
+        )
+      : tableFailure(JUMP_REASONS.MUTABLE_BINDING, JUMP_CODES.TABLE_REASSIGNED);
   }
 
   if (initIsProxy(bindingInit(binding))) {
     return tableFailure(JUMP_REASONS.GETTER_OR_PROXY, JUMP_CODES.PROXY);
+  }
+
+  if (containsCallApplyBind(bindingInit(binding))) {
+    return tableFailure(
+      JUMP_REASONS.CALL_APPLY_BIND,
+      JUMP_CODES.CALL_APPLY_BIND
+    );
+  }
+
+  if (hasAliasCycle(binding)) {
+    return tableFailure(JUMP_REASONS.RECURSION, JUMP_CODES.ALIAS_CYCLE);
   }
 
   if (aliasDepth(binding) > MAX_ALIAS_DEPTH) {

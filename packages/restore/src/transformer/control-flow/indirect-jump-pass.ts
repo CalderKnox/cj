@@ -63,6 +63,8 @@ const CODE_DIRECTIVE_POSITION = "directive-position";
  */
 const GUARD_BY_REASON: Readonly<Record<string, string>> = Object.freeze({
   "mutable-binding": "immutable-binding",
+  "call-apply-bind": "no-call-apply-bind",
+  recursion: "acyclic-resolution",
   "dynamic-write": "no-dynamic-write",
   "identity-escape": "no-identity-escape",
   "getter-or-proxy": "no-accessor-or-proxy",

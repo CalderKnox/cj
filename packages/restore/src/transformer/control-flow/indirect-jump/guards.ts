@@ -20,7 +20,9 @@ import {
 } from "./constants.js";
 import { bindingKey } from "./evidence.js";
 import {
+  bindingHasMultipleDefinitions,
   collectStateIdentifiers,
+  containsCallApplyBind,
   decodeSwitchKey,
   evalIndexExpression,
   findStateName,
@@ -414,6 +416,28 @@ export const resolveStateBinding: (
         "state",
         JUMP_REASONS.MUTABLE_BINDING,
         JUMP_CODES.GLOBAL_ALIAS_WRITE
+      )
+    );
+  }
+
+  if (bindingHasMultipleDefinitions(stateBinding)) {
+    return phaseFailure(
+      fail(
+        ctx,
+        "state",
+        JUMP_REASONS.MULTIPLE_REACHING_DEFINITIONS,
+        JUMP_CODES.MULTIPLE_DEFINITIONS
+      )
+    );
+  }
+
+  if (containsCallApplyBind(bindingInit(stateBinding))) {
+    return phaseFailure(
+      fail(
+        ctx,
+        "state",
+        JUMP_REASONS.CALL_APPLY_BIND,
+        JUMP_CODES.CALL_APPLY_BIND
       )
     );
   }

@@ -7,12 +7,14 @@
 
 export const JUMP_REASONS = Object.freeze({
   BUDGET: "budget",
+  CALL_APPLY_BIND: "call-apply-bind",
   DYNAMIC_SCOPE: "dynamic-scope",
   DYNAMIC_WRITE: "dynamic-write",
   GETTER_OR_PROXY: "getter-or-proxy",
   IDENTITY_ESCAPE: "identity-escape",
   MULTIPLE_REACHING_DEFINITIONS: "multiple-reaching-definitions",
   MUTABLE_BINDING: "mutable-binding",
+  RECURSION: "recursion",
   SIDE_EFFECTFUL_KEY: "side-effectful-key",
   UNINITIALIZED: "uninitialized",
   UNSUPPORTED_STRUCTURE: "unsupported-shape",
@@ -20,9 +22,11 @@ export const JUMP_REASONS = Object.freeze({
 
 export const JUMP_CODES = Object.freeze({
   ACCESSOR: "accessor",
+  ALIAS_CYCLE: "alias-cycle",
   ALIAS_DEPTH: "alias-depth",
   ASSIGNMENT_INDEX: "assignment-index",
   BUDGET_EXHAUSTED: "budget-exhausted",
+  CALL_APPLY_BIND: "call-apply-bind",
   CALL_INDEX: "call-index",
   DIRECT_EVAL: "direct-eval",
   DUPLICATE_CASE: "duplicate-case",
@@ -32,6 +36,7 @@ export const JUMP_CODES = Object.freeze({
   GLOBAL_ALIAS_WRITE: "global-alias-write",
   LABELED_JUMP: "labeled-jump",
   MISSING_PATH: "missing-path",
+  MULTIPLE_DEFINITIONS: "multiple-definitions",
   MULTIPLE_TABLES: "multiple-tables",
   NON_CONSTANT_CASE_TEST: "non-constant-case-test",
   NON_PRIMITIVE_CASE_TEST: "non-primitive-case-test",
