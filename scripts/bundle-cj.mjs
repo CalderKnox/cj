@@ -3,6 +3,7 @@ import fs from "node:fs";
 import {
   chmod,
   cp,
+  link,
   lstat,
   mkdtemp,
   open,
@@ -10,6 +11,7 @@ import {
   readFile,
   rename,
   rm,
+  unlink,
 } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
@@ -458,42 +460,169 @@ function isProcessAlive(pid) {
   }
 }
 
-async function reclaimStaleLock(snapshot) {
-  const stalePath = `${LOCK_PATH}.stale-${process.pid}-${crypto.randomUUID()}`;
+async function acquireReclaimClaim() {
+  const claimPath = `${LOCK_PATH}.reclaim`;
+  const token = crypto.randomUUID();
 
-  try {
-    await rename(LOCK_PATH, stalePath);
-  } catch (error) {
-    if (error && typeof error === "object" && error.code === "ENOENT") {
-      return false;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let handle = null;
+    let created = false;
+
+    try {
+      handle = await open(claimPath, "wx", 0o600);
+      created = true;
+      await handle.writeFile(
+        JSON.stringify({
+          pid: process.pid,
+          token,
+          createdAt: new Date().toISOString(),
+        }),
+        "utf8"
+      );
+      await handle.sync();
+      await handle.close();
+      return { claimPath, token };
+    } catch (error) {
+      if (handle) {
+        await handle.close().catch(() => null);
+      }
+
+      if (created) {
+        await rm(claimPath, { force: true }).catch(() => null);
+      }
+
+      if (!error || typeof error !== "object" || error.code !== "EEXIST") {
+        throw error;
+      }
     }
 
-    throw error;
+    let info = null;
+    let owner = null;
+    let raw = "";
+
+    try {
+      info = await lstat(claimPath);
+      raw = await readFile(claimPath, "utf8");
+      owner = parseLockOwner(raw);
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        (error.code === "ENOENT" || error.code === "ENOTDIR")
+      ) {
+        continue;
+      }
+
+      throw error;
+    }
+
+    if (owner && isProcessAlive(owner.pid)) {
+      return null;
+    }
+
+    if (!owner && Date.now() - info.mtimeMs < LOCK_UNREADABLE_GRACE_MS) {
+      return null;
+    }
+
+    const current = await lstat(claimPath).catch(() => null);
+    const currentRaw = await readFile(claimPath, "utf8").catch(() => null);
+
+    if (!current || current.ino !== info.ino || currentRaw !== raw) {
+      return null;
+    }
+
+    await rm(claimPath, { force: true }).catch(() => null);
   }
 
-  let moved = null;
+  return null;
+}
+
+async function releaseReclaimClaim(claim) {
+  try {
+    const owner = parseLockOwner(fs.readFileSync(claim.claimPath, "utf8"));
+
+    if (owner && owner.token === claim.token) {
+      await rm(claim.claimPath, { force: true }).catch(() => null);
+    }
+  } catch {
+    // Claim cleanup is best effort; a stale claim is reclaimed by age.
+  }
+}
+
+async function reclaimStaleLock(snapshot) {
+  const claim = await acquireReclaimClaim();
+
+  if (!claim) {
+    return false;
+  }
+
+  const stalePath = `${LOCK_PATH}.stale-${process.pid}-${crypto.randomUUID()}`;
+  let linked = false;
 
   try {
+    try {
+      // Capture the current lock inode without displacing it; EEXIST/ENOENT
+      // fail closed instead of overwriting a concurrently acquired lock.
+      await link(LOCK_PATH, stalePath);
+      linked = true;
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        (error.code === "ENOENT" ||
+          error.code === "ENOTDIR" ||
+          error.code === "EEXIST")
+      ) {
+        return false;
+      }
+
+      throw error;
+    }
+
     const info = await lstat(stalePath);
     const raw = await readFile(stalePath, "utf8");
 
-    moved = { ino: info.ino, raw };
-  } catch {
-    moved = null;
-  }
+    if (info.ino !== snapshot.ino || raw !== snapshot.raw) {
+      return false;
+    }
 
-  if (moved && moved.ino === snapshot.ino && moved.raw === snapshot.raw) {
-    await rm(stalePath, { force: true }).catch(() => null);
+    const current = await lstat(LOCK_PATH).catch((error) => {
+      if (
+        error &&
+        typeof error === "object" &&
+        (error.code === "ENOENT" || error.code === "ENOTDIR")
+      ) {
+        return null;
+      }
+
+      throw error;
+    });
+
+    if (!current || current.ino !== snapshot.ino) {
+      return false;
+    }
+
+    try {
+      await unlink(LOCK_PATH);
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        (error.code === "ENOENT" || error.code === "ENOTDIR")
+      ) {
+        return false;
+      }
+
+      throw error;
+    }
+
     return true;
+  } finally {
+    if (linked) {
+      await rm(stalePath, { force: true }).catch(() => null);
+    }
+    await releaseReclaimClaim(claim);
   }
-
-  try {
-    await rename(stalePath, LOCK_PATH);
-  } catch {
-    // Leave the displaced lock in place for explicit inspection.
-  }
-
-  return false;
 }
 
 async function acquireLock() {
