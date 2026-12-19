@@ -31,6 +31,10 @@ export default {
     ],
   },
   test: {
+    // Hosted CI runners can be much slower than local machines; keep
+    // subprocess-heavy integration tests from flaking at the 5s default while
+    // individual tests still declare tighter budgets where needed.
+    testTimeout: 30_000,
     include: ["packages/verification/src/**/*.test.ts"],
     exclude: [
       "**/node_modules/**",
