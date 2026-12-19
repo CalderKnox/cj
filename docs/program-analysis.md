@@ -184,6 +184,8 @@ const dataflow = buildDataFlow(program, { references });
 
 - 第九轮加固：抽象解释遇到缺失 CFG 节点时注入全新入口状态（而非沿用入站状态），存在缺失节点时所有可精化分支的 `branchFeasibility` 退化为 `both` 并抑制 findings，同时保留 `missing-node` 与 `complete=false`。`isFeasible` 对 `SymbolicValue` 形状做深度 64 + 环检测的递归有界校验，畸形嵌套符号约束返回 `unknown`；全部 number（含 `NaN` / `±Infinity`）仍是合法原始常量。符号对象模式播种 / 绑定要求自有属性（`Object.hasOwn`），继承键不泄漏，自有 `__proto__` 仍被接受。`cross-validate` / `dynamic` / `probe-plan` / `fuzz` 加固结果校验：pruned 分支校验 `pathId` / `visit`，缺失 `branchFeasibility` / `prunedBranches` 按可选处理，dynamic 拒绝畸形 symbolic 条目，pruned `reason` 仅限 `constant-test` / `infeasible-constraint`，path `feasibility` 限定枚举值并校验符号约束形状，畸形 seed 预测标记计划 malformed / partial 而缺失或 `null` 预测被接受，fuzz 传播 `parsed.malformed`。
 
+- 并行精修批次（2026-12-20）：`runProvenance()` 聚合结果只有调用方 `complete === true` 与合并 `state === "complete"` 同时成立才报告完整，降级层不再被调用方标志覆盖；符号执行 `typeof` 特殊约束只在相等极性（`===` / `==`）下生成，`typeof x !== "y"` 不再产生正向 `typeof` 约束，`symbol` / `unknown` 强转按 `implicit-effect` 保守降级；无 `test` 的 `for` 循环 CFG 不再重跑 `init` 或生成无条件出口边，数据流因此不会把循环内更新误证明为常量。证据见 `packages/verification/src/refine-analysis-provenance.test.ts` 与 `refine-analysis-ir.test.ts`；分析层 golden 报告随本次保守语义更新。
+
 ## 快照事实契约
 
 `packages/restore/src/transformer/analysis/facts.ts` 把 references / reaching definitions / abstract interpretation 组合成只读的 `createAnalysisFacts()`：

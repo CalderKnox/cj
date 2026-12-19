@@ -131,7 +131,7 @@ CLI / 库调用
 ### R3 必须重放/差分验证；clean 模式没有 `verify:false` 旁路
 
 - clean 模式必须强制 `strict: true`、`verify: true`、`replays >= 2`。
-- 调用方传入 `verify: false` / `strict: false` / `replays < 2` 时，实现只能二选一： **抛错拒绝**，或**覆盖并记录**到 `audit.clean.overrides`；不得静默接受。
+- 调用方传入 `verify: false` / `strict: false` / `replays < 2` 时，实现只能二选一： **抛错拒绝**，或**覆盖并记录**到 `audit.clean.overrides`；不得静默接受。`dynamicConstants` 等未在非沙箱 clean 路径生效的请求同样记录（`applied:false`），沙箱预处理生效时记录 `applied:true`。
 - 任何"代码发生变化"的输出，只有 `equivalence.status === "equivalent"` 且两侧
   重放稳定，才允许 `status: "verified"`。
 - 无候选变化时允许 `verified`（`no-change-identity`），因为不存在待验证的候选；

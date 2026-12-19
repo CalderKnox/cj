@@ -2,6 +2,14 @@
 
 **以结构化模块为事实源，让调用图等消费者读取投影。这样既能按操作分析求值顺序，又不要求已有报告随内部表示一起迁移。**
 
+```text
+交付目标：以可逆、可分析的 v2 IR 作为统一事实源，同时让现有报告与消费者保持兼容
+│
+├── 1. 表示契约    AST 近一一映射、SSA 值、Region 控制流、l-value / r-value 区分
+├── 2. 往返证明    lower → lift 逐字节一致，由冻结语料与机器检查强制
+└── 3. 渐进迁移    v1 消费者投影到 v2；默认关闭的 op-facts 试点；V2-5 收敛删除 v1
+```
+
 - 状态：**V2-1–V2-5 已实现**；V2-0 的往返语料与单元级成本测试已落地；发布级冷 / 热测量仍待完成。`ProgramIR` 现为 v2 `ModuleIR` 之上的投影，`IR_VERSION = 2`。
 - 规范性合同见 [CJIR v2 规格](analysis-ir.md)；交付顺序、门禁与预算见 [开发计划](analysis-ir-development-plan.md)。
 - 参考：[google/jsir](https://github.com/google/jsir)（Apache-2.0）的 IR 设计文档、数据流分析文档与 op 定义，取自其 `main` 分支 2026-12-09 的快照。

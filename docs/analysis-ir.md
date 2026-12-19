@@ -207,6 +207,7 @@ Region 的 kind 与终结符以 `packages/analysis/src/ir-ops.ts` 的 `LayoutFie
 - 类声明 / 类表达式在 op 层作为运行时 Region：先按源码顺序求值全部计算键，再按源码顺序执行静态初始化器与静态块；方法体、实例字段初始化器与非计算键标识符不求值；静态块总是中止时不产生 `finally` 后的正常边。
 - 简单标识符赋值 / 声明（无模式解构）不视为抛出点，以保留 `try { x = 2 } catch { x = 3 }` 这类路径的精度；其余未列出的隐式异常依旧保守视为已知边界。
 - `switch` 的 `case` / `default` 全部直接从 `switch` op 可达，并保留 case 串行失败与 fallthrough 边；边按 `(from, to, kind)` 去重，保持确定性输出。
+- 无 `test` 的 `for (init;; update)` 只从 `init` 进入 `body`，`body` 经 `update` 回边到 `body` 而不重跑 `init`，且不产生无条件的循环后出口边（仅 `break` 退出）；`refine-analysis-ir.test.ts` 覆盖该 CFG 与数据流回归。
 
 ### 9.2 状态与转移
 

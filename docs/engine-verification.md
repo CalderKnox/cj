@@ -244,6 +244,12 @@
 边界依赖 POSIX `resource` 模块；不支持时内存限制退化为宿主侧轮询，仍是进程内约束
 而非安全沙箱。
 
+### PO-1..PO-8 并行精修批次补充（2026-12-20）
+
+- **PO-3 / PO-7**：`packages/engine/src/runtime/vm.ts` 通过 `v8.promiseHooks` 在 guest 入口期间按 Promise 身份登记所属 sink，剥离原型链的 guest Promise 拒绝仍归因到沙箱，且不向 Promise 注入 `async_hooks` 内部 symbol 属性（保证探针值与跨运行时摘要一致）；宿主 rejection 继续重抛。`refine-engine-runtime.test.ts` 覆盖 null-prototype guest 拒绝接受与宿主拒绝拒绝。
+- **PO-5**：`packages/engine/src/runtime/quickjs.ts` 的 `settleMicrotasks` 作为 `executePendingJobs(budget)` 的真实作业预算，超预算或状态未知只置 `settleTruncated`，不再误报超时 / 异步错误；有限链与自调度链均有接受 / 拒绝测试。
+- **PO-4 / PO-5 / PO-7**：`packages/engine/src/shim/prelude-serializer.ts` 对所有协议字符串字段按 `maxStringLength` 截断并置 `truncated`，超大 bigint 失败关闭为 `<bigint>` 标记；BigInt64Array / BigUint64Array 以十进制字符串 + `itemType: "bigint"` 无损编码并在宿主解码校验 64 位范围，不再经 `Number()` 丢失精度；`packages/engine/src/runtime/dump.ts` 只对引擎自有协议字段名与固定字面量放行，guest 字符串仍按上限拒绝。`packages/verification/src/refine-engine-runtime.test.ts` 与 `packages/verification/src/engine/runtime-boundary-guards.test.ts` 覆盖跨运行时一致性、截断与精确大整数往返。
+
 ## 7. 复现与审计
 
 ```bash

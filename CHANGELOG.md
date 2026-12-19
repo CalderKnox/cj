@@ -6,12 +6,73 @@
 
 ## [Unreleased]
 
-**最新条目结论（2026-12-20，并行精修批次）：默认 API、CLI 默认输出与变换默认开关保持兼容；14 个工作包已在本工作树完成精修，本地 5,185 个测试、`tsc -b` 与发布 bundle、oxlint / oxfmt、本体 SHACL 与 15 条 SPARQL 不变量检查通过；完整六阶段 V&V 验收与 hosted CI / CD / Node 矩阵、完整真实语料 heavy 基准尚未运行，不得视为已验收或已在托管环境验证。** 交付证据见下方“并行精修批次（2026-12-20，14 个工作包）”条目。
+**最新条目结论（2026-12-20，第二轮并行精修批次）：公开 API、CLI 默认输出与变换默认开关保持兼容；22 项分析 / 运行时 / 恢复 / V&V / CI / 本体失败关闭修正已落地，本地 270 个测试文件 / 5,239 个测试、`tsc -b`、oxlint / oxfmt 与本体 SHACL + 14 条 ASK SPARQL 不变量通过；完整六阶段 V&V 与 hosted CI 结果见推送后的实际运行。** 交付证据见下方“并行精修批次（2026-12-20，第二轮：22 项失败关闭修正）”条目。
+
+- **上一条目结论（2026-12-20，第一轮并行精修批次）：** 默认 API、CLI 默认输出与变换默认开关保持兼容；14 个工作包完成精修，本地 5,185 个测试通过；完整六阶段 V&V 验收与 hosted CI / CD / Node 矩阵、完整真实语料 heavy 基准当时尚未运行。
 
 - **上一条目结论（2026-12-19，计划 1 Wave 1）：** 默认 API、CLI 默认输出与变换默认开关保持兼容；各工作包已在本地实施并通过同一次连续六阶段 V&V 链（ACCEPTED，16/16 criteria，runId `2026-12-18T20-00-06-498Z`）；hosted CI / CD / Node 矩阵、完整真实语料 heavy 基准与覆盖率依赖 / CI 接线仍未执行，不得视为已在这些环境验证。
 - **上一条目升级结论（2026-12-18，语义可靠性与验证改进集成）：** 默认 API、CLI 默认值与发布契约保持不变；该批收紧的是改写条件、运行时观测、证据链与 CI 门禁。升级后若发现改写减少，先检查方法简写与资源声明的拒绝记录；若验证失败，先核对输入字节、工作树摘要与审计证据是否来自同一次运行。
 
 需要复核分支时，按需开启[分支证据与来源追溯](docs/insight-engine.md)。下方先给结论与升级影响，再列交付证据、变更详情与历史批次。
+
+### 并行精修批次（2026-12-20，第二轮：22 项失败关闭修正）
+
+**本批在不改变公开 API、CLI 默认输出与变换默认开关的前提下，针对独立审计发现的静默放行与语义缺口实施 22 项修复；每项均按失败关闭处理并附带接受 / 拒绝回归，同时刷新本体事实与文档。**
+
+```text
+交付目标：把分析推论、运行时观测、恢复守卫与 V&V 门禁的静默放行改为可审查、可回滚的失败关闭边界
+│
+├── 1. 语义与观测    analysis provenance 完整性 / typeof 极性 / symbol-unknown 强转 / 无 test for 循环 CFG
+│                    engine promiseHooks 归因 / settleMicrotasks 预算 / 协议字符串截断 / BigInt 数组无损
+├── 2. 变换与守卫    core 解构 spread 通配 · restore 全局别名契约 / 动态 thenable / 静态计算键可观测性 / dynamicConstants 覆盖审计
+└── 3. 门禁与事实    ontology 结果显式校验 · output-lint 诊断与退出码 · tier lane 集合 · coverage 原型键 · 超时不可比较
+                    本体 INV-7 24 条 resolution reason · CI SIGPIPE 与锁回收竞态 · golden / LOC / 文档同步
+```
+
+**一句话结论：** 22 项修正覆盖分析、引擎、核心原语、恢复、验证门禁、CI / 脚本与本体；本地 270 个测试文件 / 5,239 个测试通过（新增 54 个用例，全部追加到既有测试文件），`tsc -b`、oxlint、oxfmt、本体验证与 14 条 ASK 不变量通过；`docs/analysis-ir-design.md` / `docs/analysis-ir-development-plan.md` 补充金字塔摘要，并修正旧条目中 SPARQL 不变量计数（14 条 ASK）与 `AGENTS.md` 链接。
+
+#### 升级影响
+
+- **无公开 API 迁移。** `api.json`、CLI 默认模式与变换默认开关不变；`@cj/*` 私有包保持 internal/experimental。
+- **分析报告更保守。** `runProvenance` 只有调用方 `complete=true` 且合并 `state=complete` 才报告完整；`typeof x !== "y"` 不再被误记为正向 `typeof` 约束；`symbol` / `unknown` 强转记 `implicit-effect`，`function f(a) { return a + 1; }` 的 golden 报告相应变为 `degraded` / `complete=false`；无 `test` 的 `for` 循环不再重跑 `init` 或把循环内更新误证明为常量（`let x=0; for (let i=0;;i++){if(i>=2)break;x=i;} x;` 不再得到常量 `0`）。
+- **运行时观测更严格且一致。** VM 用 `v8.promiseHooks` 跟踪 guest Promise 身份，剥离原型链的 guest 拒绝仍记入 `asyncError`，宿主拒绝继续重抛，且不向 Promise 注入 `async_hooks` 内部 symbol；QuickJS `settleMicrotasks` 作为真实作业预算，超限只置 `truncated`；所有序列化协议字符串按 `maxStringLength` 截断，超大 bigint 失败关闭为 `<bigint>`；BigInt64Array / BigUint64Array 改为无损十进制字符串编码，旧的无标记数值节点被拒绝。
+- **恢复改写更保守。** 经 `const g = globalThis` / `const O = globalThis.Object` 等别名的动态读 / `defineProperty` / 全局成员写按失败关闭标记；动态计算键的 thenable 定义与写入被拒绝（静态已知 `Symbol` 键除外）；`Object["defineProperty"]` / `obj[\`x\`]`/`obj[0]` 等静态计算键的隐藏 accessor 被纳入不可观测写入闭包；`cleanBundle`对`dynamicConstants`请求记录`audit.clean.overrides`。核心解构对前置 spread 或非字面量 RHS 返回通配 `*`。
+- **V&V 与 CI 更严格。** `check/ontology` 要求 validate / lint / SHACL 结果显式 well-formed；output-lint 校验诊断 / labels 形状并核对 oxlint 退出码与诊断数量一致；tier 报告 lane 集合必须与 tier 定义精确相等；覆盖率报告拒绝 `__proto__` / `constructor` / `prototype` 键；时间型差分结果（`timedOut`）不再计为匹配；可信 harness 先把 `git ls-files -v` 物化到临时文件再检查，避免 `pipefail` + SIGPIPE 失败开放；构建 / 清理脚本改用 hardlink 快照与独占 claim 修复陈旧锁回收竞态。本体 INV-7 纠正并补全为 24 条 resolution reason（22 unresolved + 2 dynamic）。
+
+#### 交付证据（2026-12-20，第二轮）
+
+| 门禁 | 结果 |
+| --- | --- |
+| 检查与类型 | `tsc -b --pretty false`、oxlint、oxfmt 通过 |
+| 完整测试 | 270 个测试文件 / 5,239 个测试通过（5,185 → 5,239，新增用例均位于既有测试文件） |
+| 本体 | `open-ontologies` 合并图 validate / lint / SHACL 与 14 条 ASK 不变量通过；`ontology-facts.test.ts` 新增 resolution reason 反向核对 |
+| 基线 | analysis LOC 47,714 → 47,715（+1，`loc-budget.test.ts` 同步）；`analyze-golden.json` 单条用例随保守符号语义更新；`test-files.json` 无需新增文件条目；`api.json`、检测基线与 V&V 阈值未变 |
+| 文档 | 同步 `program-analysis` / `analysis-ir` / `engine-verification` / `restore-spec` / `clean-spec` / `verification-validation` / `historical-residuals` 与两个 IR 文档金字塔摘要；记录 IR 强转求值顺序与 Candidate V&V `GITHUB_*` 两项残余 |
+| 未在本地执行 | 完整六阶段 `vv all`、完整真实语料 heavy 基准；hosted CI 由推送 `main` 后实际运行结果为准 |
+
+#### 变更详情
+
+- **分析层**：`packages/analysis/src/provenance.ts` 的 `runProvenance` 同时要求调用方 complete 与合并 state complete；`symbolic.ts` 仅在 equality 极性生成 `typeof` 约束并新增 `isEqualityKind`；`symbolic-shared.ts` 的 `mayRunUserCodeOnCoercion` 对 `symbol` / `unknown` 保守返回 true；`ir-cfg.ts` 修复无 `test` 的 `for` 循环回边、continue 目标与无条件出口边；测试与 golden / LOC 基线同步。
+- **引擎运行时**：`packages/engine/src/runtime/vm.ts` 用 `v8.promiseHooks.createHook` 在 guest 入口跟踪 Promise → sink，移除 `async_hooks` 依赖与 symbol 泄漏；`quickjs.ts` 的 `settleQuickJS` 调用 `executePendingJobs(budget)` 并据剩余作业置 `settleTruncated`。
+- **引擎序列化**：`packages/engine/src/shim/prelude-serializer.ts`、`runtime/serialize.ts`、`runtime/dump.ts` 对所有协议字段做 `maxStringLength` 截断并保留 truncated 标记；bigint typed array 使用显式 `itemType:"bigint"` 与 64 位范围校验；`dump.ts` 仅放行引擎固定协议字段名与字面量。
+- **核心原语**：`packages/core/src/utils/globals-alias-values.ts` 的数组解构解析在目标前 / 目标位置出现 spread 或 RHS 非静态数组字面量时返回 `UNKNOWN_VALUE_NODE`，稳定数组绑定按只读稳定性解析。
+- **恢复模型 / 可观测性 / 异步**：`contract-targets.ts` 增加别名感知全局对象与接收者解析；`async/{ast,promise-safety}.ts` 将动态计算键视为潜在 thenable（保留静态 Symbol 键）；`reduction-observability.ts` 统一静态键辅助覆盖计算内建调用与模板 / 数字键；`clean.ts` 在 `audit.clean.overrides` 记录 `dynamicConstants`。
+- **V&V 门禁**：`vv/checks/ontology.ts` 显式校验 validate / lint / SHACL 结果；`restore/output-lint.ts` 与 `vv/{checks,harness}/output-lint.ts` 校验诊断形状与退出状态；`vv/test-lanes/tiers.ts` 校验 lane 集合精确相等；`vv/test-lanes/coverage.ts` 拒绝原型键；`vv/test-lanes/helpers.ts` 与 `vv/validate/rebuild.ts` 将超时排除出可比较结果。
+- **CI / 脚本 / 本体**：`reusable-ci.yml` 物化 `ls-files` 后检查；`scripts/{bundle-cj,clean-cj-dist}.mjs` 以 hardlink + reclaim claim 取代会覆盖新锁的 rename 回收；`ontology/facts/cj-facts.ttl` 与 `cj-invariants.sparql` 补齐 6 条缺失 resolution reason（总 24 条）、修正 R1–R9 与 LOC 引用并绑定本轮证据；`ontology-facts.test.ts` 增加源码 → 事实反向核对。
+- **文档与测试**：上述 7 份规格 / 残余文档与 CHANGELOG 同步；`docs/analysis-ir-design.md` / `docs/analysis-ir-development-plan.md` 增加金字塔摘要；`refine-*`、`engine/runtime-boundary-guards.test.ts`、`engine/probe` 相关回归与 `vv/improvement-p1d-test-assets.test.ts` 增加 54 个接受 / 拒绝用例。
+
+#### 原子提交地图
+
+| 领域 | 提交单元 |
+| --- | --- |
+| 分析语义 | provenance 完整性 / typeof 极性 / 强转保守化 / 无 test for 循环 CFG + golden / LOC 基线 |
+| 引擎运行时 | `v8.promiseHooks` guest Promise 归因 + QuickJS `settleMicrotasks` 作业预算 |
+| 引擎序列化 | 协议字符串有界截断 + BigInt64Array / BigUint64Array 无损编码与严格解码 |
+| 核心原语 | 数组解构 spread / 非字面量 RHS 通配失败关闭 |
+| 恢复守卫 | 全局别名契约 / 动态 thenable / 静态计算键可观测性 / `dynamicConstants` 覆盖审计 |
+| V&V 门禁 | ontology 结果校验 / output-lint 诊断与退出码 / tier lane 集合 / coverage 原型键 / 超时不可比较 |
+| CI 与脚本 | 可信 `ls-files` 物化 + 构建 / 清理锁回收竞态修复 |
+| 本体与文档 | INV-7 24 条 reason 与事实证据、规格 / 金字塔 / CHANGELOG / 残余同步 |
 
 ### 并行精修批次（2026-12-20，14 个工作包）
 
@@ -43,7 +104,7 @@
 | 检查与类型 | `tsc -b` 与发布 bundle 通过 |
 | 完整测试 | 5,185 个测试通过（含 13 个新增 `refine-*` 套件，共 153 个用例） |
 | Lint / 格式 | oxlint、oxfmt 通过 |
-| 本体 | SHACL 校验与 15 条 SPARQL 不变量通过（新增 INV-15） |
+| 本体 | SHACL 校验与 14 条 ASK SPARQL 不变量通过（含新增 INV-15） |
 | 基线 | `test-files.json` 追加 13 个新测试文件下限；analysis LOC 基线 47,573 → 47,714（+141）；`api.json`、V&V 阈值与检测基线未变 |
 | 未执行 | 完整六阶段 V&V 验收、hosted CI / CD / Node 矩阵与完整真实语料 heavy 基准 |
 
@@ -599,7 +660,7 @@
 
 #### 代理上下文、设计文档与本体事实收敛（2026-12-09）
 
-- `.claude/CLAUDE.md` 与 `.github/copilot-instructions.md` 收敛为指向根 [AGENTS.md](../AGENTS.md) 的指针；删除 `.claude/rules/` 与 `.github/instructions/` 下的规则文件；`AGENTS.md` 改为按变更类型路由的判断与证据说明。
+- `.claude/CLAUDE.md` 与 `.github/copilot-instructions.md` 收敛为指向根 [AGENTS.md](AGENTS.md) 的指针；删除 `.claude/rules/` 与 `.github/instructions/` 下的规则文件；`AGENTS.md` 改为按变更类型路由的判断与证据说明。
 - 移除 `.claude/settings.json` 的 `SessionStart` hook 与 `.claude/hooks/cj-tools.sh` 的 `session-start` 分支；`pnpm-workspace.yaml` 关闭 ultracite 项目 skill 并移除 `.claude/skills` 目录声明。
 - 删除已归档设计文档 `docs/call-op.md`、`docs/call-ops.md`、`docs/codebase-95-iteration-plan.md` 与 `src/README.md`；`docs/analysis-ir.md`、`docs/clean-spec.md`、`docs/program-analysis.md` 精简为当前契约并链接到测试 / 阶段 / 本体。
 - 本体事实与形状刷新：各 `cj:Layer` 的 `cj:sourceFile` 改指真实源码入口；移除 `cj:srcReadmeDoc`；更新 `cj:agentsDoc` 与 `cj:checkOntologyLane` 描述。
