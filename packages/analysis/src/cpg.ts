@@ -291,7 +291,9 @@ export function buildCPG(
 
   const limitationsList = [...state.limitations].sort(compareText);
   const sourceHash =
-    typeof options.sourceHash === "string" ? options.sourceHash : null;
+    typeof options.sourceHash === "string" && options.sourceHash.length > 0
+      ? options.sourceHash
+      : null;
   const complete =
     structureComplete &&
     callComplete &&

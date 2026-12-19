@@ -292,9 +292,13 @@ export function normalizeDynamicObservations(
   const input: DynamicObservationSource = value ?? {};
   const limit = positiveInteger(budgets.maxDynamicEvents, DEFAULT_MAX_EVENTS);
   const expectedHash =
-    typeof options.sourceHash === "string" ? options.sourceHash : null;
+    typeof options.sourceHash === "string" && options.sourceHash.length > 0
+      ? options.sourceHash
+      : null;
   const providedHash =
-    typeof input.sourceHash === "string" ? input.sourceHash : null;
+    typeof input.sourceHash === "string" && input.sourceHash.length > 0
+      ? input.sourceHash
+      : null;
   const errors: DynamicError[] = [];
   const limitations: string[] = [];
   const rawSchemaVersion: unknown =
@@ -578,7 +582,16 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
     limitations.push("dynamic-contradiction");
   }
   const coverage = summarizeCoverage(functions, observed);
-  const taint = crossValidateTaint(staticTaintFindings, observations.taint);
+  // 未绑定观察同样不能支持任何污点 / concolic 语义结论：不匹配静态
+  // finding、不产生 dynamic-only 结论，也不与 concolic 路径逐节点比对。
+  const taint = observations.unbound
+    ? {
+        corroborated: 0,
+        dynamicOnly: 0,
+        unobservedStatic: staticTaintFindings.length,
+        findings: [],
+      }
+    : crossValidateTaint(staticTaintFindings, observations.taint);
   findings.push(...taint.findings);
   if (taint.dynamicOnly > 0) {
     limitations.push("dynamic-taint-unexplained");
@@ -592,7 +605,7 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
   }
   const concolic = crossValidateConcolic(
     raw.concolicResults,
-    observed,
+    observations.unbound ? new Map() : observed,
     functions
   );
   findings.push(...concolic.findings);

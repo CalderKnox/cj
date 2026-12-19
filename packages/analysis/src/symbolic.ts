@@ -396,7 +396,9 @@ export function executeSymbolically(
     !hasTry &&
     !indeterminate;
   const sourceHash =
-    typeof options.sourceHash === "string" ? options.sourceHash : null;
+    typeof options.sourceHash === "string" && options.sourceHash.length > 0
+      ? options.sourceHash
+      : null;
   const provenance = provenanceOf({
     sourceHash,
     binding: sourceHash == null ? "not-applicable" : "bound",

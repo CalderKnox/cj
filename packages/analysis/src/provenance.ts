@@ -54,6 +54,11 @@ export function sortedUnique(values: readonly string[] | undefined) {
   return [...new Set(values ?? [])].sort();
 }
 
+/** 空字符串不是源码指纹：按缺失哈希处理，保持 fail-closed。 */
+function nonEmptyHash(value: string | null | undefined) {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
 /** 由证据完整性事实推导统一的 complete / degraded / contradictory 状态。 */
 export const analysisState: (input: ProvenanceInput) => AnalysisState = (
   input
@@ -65,10 +70,15 @@ export const analysisState: (input: ProvenanceInput) => AnalysisState = (
     return "contradictory";
   }
 
+  const binding = resolveBinding(input);
+  const boundWithoutHash =
+    binding === "bound" && nonEmptyHash(input.sourceHash) === null;
+
   if (
     input.complete === true &&
     input.truncated !== true &&
-    input.binding !== "unbound" &&
+    binding !== "unbound" &&
+    !boundWithoutHash &&
     (input.limitations === undefined || input.limitations.length === 0)
   ) {
     return "complete";
@@ -81,17 +91,29 @@ export const analysisState: (input: ProvenanceInput) => AnalysisState = (
 export const provenanceOf: (input: ProvenanceInput) => AnalysisProvenance = (
   input
 ) => {
-  const binding = resolveBinding(input);
+  const sourceHash = nonEmptyHash(input.sourceHash);
+  let binding = resolveBinding(input);
+
+  if (binding === "bound" && sourceHash === null) {
+    binding = "unbound";
+  }
+
   const conflicts = sortedUnique(input.conflicts);
   const limitations = sortedUnique(input.limitations);
 
   return {
-    sourceHash: typeof input.sourceHash === "string" ? input.sourceHash : null,
+    sourceHash,
     binding,
     truncated: input.truncated === true,
     conflicts,
     limitations,
-    state: analysisState({ ...input, binding, conflicts, limitations }),
+    state: analysisState({
+      ...input,
+      sourceHash,
+      binding,
+      conflicts,
+      limitations,
+    }),
   };
 };
 
@@ -119,27 +141,59 @@ export function mergeProvenance(
   const layers = entries.filter(
     (entry): entry is AnalysisProvenance => entry != null
   );
-  const binding = layers.some((entry) => entry.binding === "unbound")
+  let binding: BindingState = layers.some(
+    (entry) => entry.binding === "unbound"
+  )
     ? "unbound"
     : layers.some((entry) => entry.binding === "bound")
       ? "bound"
       : "not-applicable";
-  const conflicts = sortedUnique(layers.flatMap((entry) => entry.conflicts));
-  const limitations = sortedUnique(
-    layers.flatMap((entry) => entry.limitations)
+  const boundHashes = sortedUnique(
+    layers.flatMap((entry) => {
+      if (entry.binding !== "bound") {
+        return [];
+      }
+
+      const hash = nonEmptyHash(entry.sourceHash);
+
+      return hash === null ? [] : [hash];
+    })
   );
+  const invalidBoundLayer = layers.some(
+    (entry) =>
+      entry.binding === "bound" && nonEmptyHash(entry.sourceHash) === null
+  );
+  const explicitHash = nonEmptyHash(options.sourceHash);
+  const singleBoundHash =
+    boundHashes.length === 1 ? (boundHashes[0] ?? null) : null;
+  const hashMismatch =
+    invalidBoundLayer ||
+    boundHashes.length > 1 ||
+    (explicitHash !== null &&
+      singleBoundHash !== null &&
+      explicitHash !== singleBoundHash);
+  const sourceHash = explicitHash ?? (hashMismatch ? null : singleBoundHash);
+
+  if (hashMismatch) {
+    binding = "unbound";
+  }
+
+  const conflicts = sortedUnique(layers.flatMap((entry) => entry.conflicts));
+  const limitations = sortedUnique([
+    ...layers.flatMap((entry) => entry.limitations),
+    ...(hashMismatch ? ["source-hash-mismatch"] : []),
+  ]);
 
   return provenanceOf({
-    sourceHash:
-      typeof options.sourceHash === "string"
-        ? options.sourceHash
-        : (layers.find((entry) => entry.sourceHash != null)?.sourceHash ??
-          null),
+    sourceHash,
     binding,
     truncated: layers.some((entry) => entry.truncated),
-    complete: layers.every(
-      (entry) => entry.state === "complete" && entry.binding !== "unbound"
-    ),
+    complete:
+      !hashMismatch &&
+      layers.length > 0 &&
+      layers.every(
+        (entry) => entry.state === "complete" && entry.binding !== "unbound"
+      ),
     conflicts,
     limitations,
     contradictory: layers.some((entry) => entry.state === "contradictory"),
@@ -167,12 +221,20 @@ export const runProvenance: (
     ...merged.limitations,
     ...(input.limitations ?? []),
   ]);
+  const explicitBinding =
+    input.binding === undefined
+      ? input.bound === true
+        ? "bound"
+        : input.bound === false
+          ? "unbound"
+          : undefined
+      : input.binding;
   const binding =
     merged.binding === "unbound"
       ? "unbound"
-      : (input.binding ?? merged.binding);
+      : (explicitBinding ?? merged.binding);
   const base = provenanceOf({
-    sourceHash: input.sourceHash ?? merged.sourceHash,
+    sourceHash: nonEmptyHash(input.sourceHash) ?? merged.sourceHash,
     binding,
     complete: input.complete === true,
     truncated: merged.truncated || input.truncated === true,

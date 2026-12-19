@@ -174,7 +174,12 @@ const ANALYSIS = path.resolve(
 // library schemaVersion validation for dynamic/trace, unbound dynamic
 // contradiction suppression and trace capability gating; measured +97
 // (47,476 to 47,573) with accept/reject tests and no relaxed analysis gate.
-const BASELINE = 47573;
+// Parallel refinement batch (2026-12-20): provenance empty/conflicting hash
+// binding, unbound dynamic evidence isolation, effect-model decorator calls,
+// empty-finalizer CFG completion, IR coverage validation, normalized dynamic
+// type evidence and CFA callee:null handling; measured +141 (47,573 to 47,714)
+// with acceptance/refusal tests and no relaxed analysis gate.
+const BASELINE = 47714;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));

@@ -638,8 +638,8 @@ export function isSupportedConstraint(
     return (
       typeof min === "number" &&
       typeof max === "number" &&
-      Number.isFinite(min) &&
-      Number.isFinite(max) &&
+      !Number.isNaN(min) &&
+      !Number.isNaN(max) &&
       min <= max &&
       Boolean(constraint.left && isConstraintTerm(constraint.left))
     );
