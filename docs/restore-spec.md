@@ -2,6 +2,14 @@
 
 **`restore` 用封闭重放检查静态重建的候选。先看审计状态，再核对输入、环境与观测面；严格模式下，证据不充分就保留原始输入。降级 / 截断 / 带 limitation 的 reduction 状态一律为 `unverified`；`restoreProgram` 在非完整路径回退原输入或移除 `verified-reduction` 保证；顶层审计始终暴露 `state` / `complete` / `verified`。**
 
+```text
+交付目标：用封闭重放验证静态重建候选，证据不充分就保留原始输入
+│
+├── 1. 分层边界  分析 / 建模 / 等价变换 + 封闭运行时与等价验证的分层编排
+├── 2. 等价证明  固定 seed / 虚拟时钟 / 有界事件面上的多次重放与差分比较
+└── 3. 失败语义  strict 下回退输入；降级 / 截断 / limitation 一律 unverified，非完整路径移除 verified-reduction
+```
+
 本文件是 `packages/restore/src` 的规格（spec-first）。实现与测试必须逐条对应 §4 的验收标准；任何未满足项只能以 `unverified` / `reverted` 显式暴露，
 不能静默通过。
 
@@ -17,7 +25,7 @@
 | --- | --- | --- |
 | 分析 | `packages/analysis/src` | 效果分类、纯度、动态作用域（`packages/core/src/utils/globals.ts`） |
 | 建模 | `packages/restore/src/model` | 结构契约（directives/module/binding）、变换统计与拒绝 |
-| 等价变换 | `packages/restore/src/transformer/{expression,statement,declaration,control-flow,inline,reference}/` | 既有安全 pass + `packages/restore/src/rebuild.ts` 固定点结构变换 |
+| 等价变换 | `packages/restore/src/transformer/{expression,statement,declaration,control-flow,inline,reference,syntax,bundler,async,class,typescript}/` | 既有安全 pass + `packages/restore/src/rebuild.ts` 固定点结构变换 |
 | 封闭运行时 | `packages/engine/src/closed.ts` | 封装 sandbox：quickjs 默认、固定 seed/时间/时钟 |
 | 等价验证 | `packages/engine/src/equivalence.ts` | 闭环境差分、重复重放、指纹比较 |
 | 编排 | `packages/restore/src/restore.ts` | 重建 → 验证 → fail-closed 审计 |

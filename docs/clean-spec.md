@@ -2,7 +2,15 @@
 
 **`clean` 只交付通过严格重放与差分 lint 的变更候选。先核对原始输入与最终输出的绑定，再检查重放证据和新增诊断；预处理成功不代表最终验收通过。**
 
-本文件是**规格先行（spec-first）**文档：实现、测试与验收必须逐条对应 §4 的 R1–R8 与 §5 的 BDD 场景。任何未满足项只能以 `unverified` / `reverted` 显式暴露，不能静默通过，也不能把"已执行"写成"已证明"。
+```text
+交付目标：clean 只交付同时通过严格重放与差分 lint 的候选，否则回退原始输入
+│
+├── 1. 变换边界   I1 变换无副作用；I2 工具无副作用（验证相只在封闭运行时执行）
+├── 2. 验证门禁   封闭运行时差分重放 + I3 pinned oxlint 正确性 profile（输入差分预算）
+└── 3. 失败语义   I4 fail-closed：契约 / 重放 / 截断 / lint 失败一律回退原始输入并显式标记
+```
+
+本文件是**规格先行（spec-first）**文档：实现、测试与验收必须逐条对应 §4 的 R1–R9 与 §5 的 BDD 场景。任何未满足项只能以 `unverified` / `reverted` 显式暴露，不能静默通过，也不能把"已执行"写成"已证明"。
 
 **现状声明（2026-12-01）**：以下能力已落地，并作为本文的验收对象：
 
@@ -41,7 +49,7 @@
 | `restoreProgram()` | 封闭运行时 | 必须（可被关闭） | 固定点 | 需要行为等价证据 |
 | `cleanBundle()` | 封闭运行时 | **不可关闭** | 固定点 | 恶意 bundle 的一站式发布门禁 |
 
-开发流程对应关系：**SDD** 是本文的 R1–R8；**TDD** 要求每条需求先有可失败测试
+开发流程对应关系：**SDD** 是本文的 R1–R9；**TDD** 要求每条需求先有可失败测试
 （单元 / 性质 / 形式化）；**BDD** 是 §5 的 Given/When/Then；**ATDD** 是 §6 中
 场景到 lane 的映射；**V&V** 是六阶段证据链（见 `docs/verification-validation.md`）。
 
@@ -74,7 +82,7 @@ CLI / 库调用
             │    固定点 + 结构变换 + 静态契约
             │    ├─ packages/analysis/src/effect-model.ts   MECE 效果分类与纯度
             │    ├─ packages/restore/src/model/contract.ts  directives/module/binding 契约
-            │    └─ transformer/{expression,statement,declaration,control-flow,inline,reference}
+            │    └─ transformer/{expression,statement,declaration,control-flow,inline,reference,syntax,bundler,async,class,typescript}
             └─ packages/engine/src/index.ts
                  ├─ closed.ts        固定 seed / 虚拟时钟 / 熵流
                  └─ equivalence.ts   重放、差分、inconclusive 判定

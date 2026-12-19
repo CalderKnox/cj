@@ -2,6 +2,14 @@
 
 **验收依据是同一次运行的完整证据链。检测和测试检查实现，验证和评估检查行为与质量，确认和验收核对证据与需求。单独通过测试不能代替最终裁决。**
 
+```text
+交付目标：同一次运行的完整证据链是唯一验收依据，单独通过测试不能代替最终裁决
+│
+├── 1. 阶段契约  detect → test → verify → evaluate → confirm → accept 顺序不可跳，lane 失败即阶段失败
+├── 2. 证据链    config / corpus / worktree 绑定与哈希链；缺失 / 篡改 / 不一致 fail-closed（未签名 SHA-256 仅证明一致性）
+└── 3. 语义裁决  verify.semantic 不可 waiver；声明的分歧必须实际验证原始 / 变换指纹分歧
+```
+
 三条主结论：
 
 - **语义覆盖是硬条件**：`verify.semantic` 不可 waiver；semantic coverage 必须非空（`executed > 0` 且 `coverage.ok === true`）、`semantic.empty === 0`、semantic kind 的 declared differential skip 为零、`matched === executed`，且 `mismatched` / `inconclusive` 均为零；声明式分歧必须实际验证原始 / 变换指纹分歧并匹配 `expected`。
@@ -241,7 +249,7 @@ lane 结果写入 `03-verify.json` 的顶层 `validations`。
 
 - **summary 形状**：`schemaVersion === 1`；`hash` 匹配 `^sha256:[0-9a-f]{64}$`； `summary` 含 `total` / `accept` / `reject` / `defer` / `conflicts` / `suppressed` / `truncated`；计数为非负 integer，`truncated` 为 boolean；`total === accept + reject + defer`；`suppressed > 0` 当且仅当 `truncated === true`。
 - **full 形状**：`adjudication: "full"`（CLI 为 `--decisions`）时 `decisions` 必须是数组，
-  按 `anchorId` 字典序排序，且每条含 `anchorId` / `pass` / `kind` / `nodeType` / `start` / `end` / `ordinal` / `verdict` / `check` / `code`；`anchorId` / `pass` / `kind` / `check` 为非空 string，`code` 为 string 或 `null`，`start` / `end` 为 `null` 或非负 integer，`ordinal` 为 integer，`verdict` ∈ `accept` / `reject` / `defer`。 summary 模式不得带 `decisions` 数组；summary 与 full 模式的 `summary` 和 `hash` 必须完全一致。
+  按 `anchorId` 字典序排序，且每条含 `anchorId` / `pass` / `kind` / `nodeType` / `start` / `end` / `ordinal` / `verdict` / `check` / `code`；`anchorId` / `pass` / `kind` / `check` 为非空 string，`code` 为 string 或 `null`，`start` / `end` 必须同时为 `null` 或同时为有序非负 integer（`end >= start`；非对称、负值、倒置或非整数一律失败关闭且不参与 anchor 重算，见 `packages/verification/src/refine-vv-gates.test.ts`），`ordinal` 为 integer，`verdict` ∈ `accept` / `reject` / `defer`。 summary 模式不得带 `decisions` 数组；summary 与 full 模式的 `summary` 和 `hash` 必须完全一致。
 - **hash 绑定与确定性**：同一 fixture 三次运行，`hash`、`summary` 与排序后的 `anchorId` 列表完全一致。改变 binding 必须改变 `hash`：
   - `validate/restore` 验证不同 `inputHash` 与不同运行时配置（`configHash`）会改变 hash，并断言局部 reject 语义；
   - `validate/rebuild` 验证不同 `inputHash` 与不同 `sourceType` 会改变 hash；
@@ -374,7 +382,7 @@ P0-A 起，`verify.semantic` 成为不可 waiver 的受保护硬条件：semanti
 - 测试清单与逐文件下限：`packages/verification/src/vv/test-lanes/corpus-floor.ts` 按与 `vitest.config.ts` 相同的发现规则（`packages/verification/src/**/*.test.ts`，排除 `node_modules`、`dist`、`.git`、`.claude`、`.orca`、`coverage`）生成实际测试文件集合，并与 `packages/verification/src/vv/baselines/test-files.json` 双向比较。
   - 候选 / 默认模式（本地 `pnpm vv` 与 `vv-candidate`）：要求登记集合与实际发现集合完全一致；未登记的新文件报 `unregistered-test-file`，已登记文件消失报 `missing-test-file`，测试数低于记录下限报 `test-file-budget`。
   - 可信模式（`vv-trusted` 的 `Run six-stage V&V` 步骤显式设置 `CJ_VV_TRUSTED_BASELINE=1`）：按 base 清单继续检查既有登记文件与数量下限；候选新增、base 清单尚未登记的测试文件不视为删除或降额。删除或重命名涉及既有可信下限的文件前，必须先完成基线迁移审查。
-  - 初始清单盘点与更新理由：更新前基线登记 98 个文件，实际发现 240 个（142 个未登记、0 个已登记文件缺失，既有下限均未低于记录）；因此将全部发现文件纳入清单，既有 98 项下限保持不变，新文件按真实 Vitest JSON 报告的已执行测试数登记（包括 WP10 性质测试与 WP11 变异验证测试）。新增的清单正反例测试文件 `packages/verification/src/vv/test-manifest.test.ts` 同样登记后，当前基线共 241 项。
+  - 初始清单盘点与更新理由：更新前基线登记 98 个文件，实际发现 240 个（142 个未登记、0 个已登记文件缺失，既有下限均未低于记录）；因此将全部发现文件纳入清单，既有 98 项下限保持不变，新文件按真实 Vitest JSON 报告的已执行测试数登记（包括 WP10 性质测试与 WP11 变异验证测试）。新增的清单正反例测试文件 `packages/verification/src/vv/test-manifest.test.ts` 同样登记后为 241 项；后续变更（如计划 1）继续刷新清单，当前登记文件与逐文件下限以 `packages/verification/src/vv/baselines/test-files.json` 为准。
   - 刷新流程：新增测试文件后，先运行完整 Vitest JSON 报告，再用 `packages/verification/src/vv/test-manifest-cli.ts` 生成 / 刷新清单（dry-run 去掉 `--write`）。刷新函数 `refreshCorpusFloorManifest` 保留既有逐文件下限、只为新发现文件写入实际计数，并拒绝删除已登记文件、下调既有下限或使用与发现集合不一致的报告；若需下调下限或移除文件，必须在同一次改动中显式调整基线并说明理由。
 
     ```bash

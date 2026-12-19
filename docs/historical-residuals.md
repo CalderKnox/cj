@@ -6,7 +6,7 @@
 
 | 残余项 | 当前边界（不是支持声明） | 重新进入条件 |
 | --- | --- | --- |
-| Span 对称 / 范围校验 | `docs/acceptance-adjudication.md` §8 记录 `isSpan()` 分别允许 `null` 或非负整数，未强制 `start` / `end` 同时为 `null` 或同时存在，也未检查 `end >= start`；生产侧 `normalizeSpan()` 当前拒绝非对称 span，但绕过该序列化路径时 V&V 断言本身不保证对称与范围。 | 在共享裁决断言中同时检查对称性与 `end >= start`，覆盖 `null/null`、非对称、负值、倒置范围等接受 / 拒绝样例；加入定向变异验证；更新规范与本体不变量，并在同一运行中重跑相关 lane 与完整六阶段，回填 runId。 |
+| Span 对称 / 范围校验 | 当前工作树已修复：`packages/verification/src/vv/validate/adjudication.ts` 的 `isSpan(start, end)` 强制 `null/null` 或有序非负整数（`end >= start`），拒绝非对称、负值、倒置与非整数，且 `spanValid` 同时门控 anchor 重算；`packages/verification/src/refine-vv-gates.test.ts` 覆盖接受 / 拒绝样例；尚未加入定向变异用例，也尚未在当前提交运行完整六阶段验收，因此不作为已验收结论。 | 加入 `isSpan` 定向变异用例，运行完整六阶段并记录新的 runId；在验收记录回填前保持本行工作树状态说明，不得引用历史 runId。 |
 | `-1 → null` changelog | Phase 1 把 verified reduction `audit.reduction.attempts[].start/end` 的 `-1` 归一为 `null`；`docs/acceptance-adjudication.md` §8.4 指出该形状变化未在当时 `CHANGELOG.md` 单列，历史验收记录仍保留这一缺口。 | 下次版本化变更记录中显式写出字段形状变化与迁移含义（若仍相关），并在验收记录中标注已补记；在此之前不要把现有 `CHANGELOG.md` 当作该变化的独立说明。 |
 | Synthetic-only 行为比较 | `docs/acceptance-adjudication.md` §8.5 记录行为对比只覆盖 8 个合成 fixture；V&V 语料与单元测试提供额外覆盖，但不能推断真实 bundle 或任意输入的等价性。 | 为目标真实输入建立配对基线或独立 oracle，固定来源、许可、字节哈希、配置、seed 与环境标识；与合成语料分开报告，记录新的 runId；不得把有限样本结论外推为全称等价。 |
 | Real bundle 重放 | `docs/real-bundle-metrics.md` 与 `corpus/real/manifest.json` 提供真实 bundle 的静态 / 输出验证度量；真实语料未配对、无 canonical 真值，`--execute` 只在封闭运行时观测范围内验证，5 份 ESM 单列，不能替代完整行为重放或原文恢复证明。 | 在 manifest 校验字节与哈希后，使用声明的重放次数与环境身份执行封闭运行时重放；分别报告 verified / refused / truncated / incomplete，缺测记 `n/a` 或 `inconclusive`；若要作为验收证据，需增加配对 oracle 与真实 bundle 回归用例并在完整门禁中产生新 runId。 |

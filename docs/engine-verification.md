@@ -2,6 +2,14 @@
 
 **重放能比较给定环境中的可观测行为，不能证明浏览器等价。审查时先确认隔离假设，再核对观测覆盖和截断信号。**
 
+```text
+交付目标：把可证明的工程不变量与不可判定的浏览器等价性严格分开
+│
+├── 1. 威胁与边界  进程内运行时不是敌意代码沙箱；外部隔离须由宿主进程外提供（PO-1..PO-8）
+├── 2. 证明与证据  证明义务声明 / 依据、z3 有限定律、重放确定性、未签名 SHA-256 仅证明一致性
+└── 3. 不承诺      §6 显式排除浏览器不可区分性、暗桩零漏报、vm 隔离与 Web 平台完整性
+```
+
 两条主结论：
 
 - **进程内运行时不是敌意代码沙箱**：`quickjs` 与 `vm` 都运行在宿主进程内，`RuntimeBoundaryContract` 恒为 `hostileCodeSafe: false`、`externalIsolationRequired: true`；`trust: "hostile"` 的 `externalIsolation` 只是 contract / attestation 检查，不会创建进程或容器隔离，必须由外部隔离层提供。
@@ -121,11 +129,11 @@
 
 | 义务 | 探针 | 测试 / lane |
 | --- | --- | --- |
-| PO-1 | `isolation.host-globals`、`isolation.constructor-escape`、`isolation.object-escape`、`isolation.no-host-require` | `packages/verification/src/engine/adversarial.test.ts`、`packages/verification/src/engine/improvement-p0c-runtime-boundary.test.ts` |
+| PO-1 | `isolation.host-globals`、`isolation.constructor-escape`、`isolation.object-escape`、`isolation.no-host-require`、`isolation.global-constructor`、`isolation.function-codegen` | `packages/verification/src/engine/adversarial.test.ts`、`packages/verification/src/engine/improvement-p0c-runtime-boundary.test.ts` |
 | PO-2 | `isolation.bootstrap-traces` | `packages/verification/src/engine/adversarial.test.ts`（guest 伪造 `__cj_serialize` 后引擎仍正常） |
 | PO-3 | `isolation.stack-no-host`、`isolation.stack-v8-shape` | `packages/verification/src/engine/stealth.test.ts` |
 | PO-4 | `clock.*`、`random.deterministic`、`crypto.random`、`crypto.uuid`（`timing` 类别） | `packages/verification/src/engine/property.test.ts`、`packages/verification/src/engine/probes.test.ts`、`packages/verification/src/quickjs-runtime.test.ts`（`prepareReplays` 确定性 / 非确定性）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（F03 重放）；lane 的 `engine/determinism` |
-| PO-5 | `timers.*`（`timing` 类别） | `packages/verification/src/engine/adversarial.test.ts`、`packages/verification/src/engine/formal.test.ts`（§4）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（超时 / 内存耗尽与 Promise 租约释放） |
+| PO-5 | `timers.*`（`timing` 类别） | `packages/verification/src/engine/adversarial.test.ts`、`packages/verification/src/engine/formal.test.ts`（§4）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（超时 / 内存耗尽与 Promise 租约释放）、`packages/verification/src/engine/improvement-p0c-runtime-boundary.test.ts` |
 | PO-6 | `identity.*`、`native.*`、`isolation.native-source` | `packages/verification/src/engine/descriptors.test.ts`、`packages/verification/src/engine/stealth.test.ts` |
 | PO-7 | `dom.*`、`events.*`、`network.*`（`dom` 类别）、`codec.*`（`codec` 类别） | `packages/verification/src/engine/probes.test.ts`（排除 `isolation` 类别后两个运行时的 `digest` 相等）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（异步拒绝归因与截断语义）；lane 的 `engine/differential` 与 `engine/environment-identity` |
 | PO-8 | `isolation.engine-globals`、`identity.intl`、`identity.timezone-consistency`、`identity.browser-apis`、`identity.profile-presence`、`dom.element-classes`、`dom.canvas-surface` | `packages/verification/src/engine/stealth.test.ts` |

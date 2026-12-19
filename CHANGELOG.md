@@ -6,11 +6,78 @@
 
 ## [Unreleased]
 
-**最新条目结论（2026-12-19，计划 1 Wave 1）：默认 API、CLI 默认输出与变换默认开关保持兼容；各工作包已在本地实施并通过同一次连续六阶段 V&V 链（ACCEPTED，16/16 criteria，runId `2026-12-18T20-00-06-498Z`）；hosted CI / CD / Node 矩阵、完整真实语料 heavy 基准与覆盖率依赖 / CI 接线仍未执行，不得视为已在这些环境验证。** 交付证据见下方“计划 1 Wave 1 本地实施与验收”条目；上一条目（2026-12-18，语义可靠性与验证改进集成）的升级影响与历史批次见后续条目。
+**最新条目结论（2026-12-20，并行精修批次）：默认 API、CLI 默认输出与变换默认开关保持兼容；14 个工作包已在本工作树完成精修，本地 5,185 个测试、`tsc -b` 与发布 bundle、oxlint / oxfmt、本体 SHACL 与 15 条 SPARQL 不变量检查通过；完整六阶段 V&V 验收与 hosted CI / CD / Node 矩阵、完整真实语料 heavy 基准尚未运行，不得视为已验收或已在托管环境验证。** 交付证据见下方“并行精修批次（2026-12-20，14 个工作包）”条目。
 
-**上一条目升级结论：默认 API、CLI 默认值与发布契约保持不变；该批收紧的是改写条件、运行时观测、证据链与 CI 门禁。** 升级后若发现改写减少，先检查方法简写与资源声明的拒绝记录；若验证失败，先核对输入字节、工作树摘要与审计证据是否来自同一次运行。
+- **上一条目结论（2026-12-19，计划 1 Wave 1）：** 默认 API、CLI 默认输出与变换默认开关保持兼容；各工作包已在本地实施并通过同一次连续六阶段 V&V 链（ACCEPTED，16/16 criteria，runId `2026-12-18T20-00-06-498Z`）；hosted CI / CD / Node 矩阵、完整真实语料 heavy 基准与覆盖率依赖 / CI 接线仍未执行，不得视为已在这些环境验证。
+- **上一条目升级结论（2026-12-18，语义可靠性与验证改进集成）：** 默认 API、CLI 默认值与发布契约保持不变；该批收紧的是改写条件、运行时观测、证据链与 CI 门禁。升级后若发现改写减少，先检查方法简写与资源声明的拒绝记录；若验证失败，先核对输入字节、工作树摘要与审计证据是否来自同一次运行。
 
 需要复核分支时，按需开启[分支证据与来源追溯](docs/insight-engine.md)。下方先给结论与升级影响，再列交付证据、变更详情与历史批次。
+
+### 并行精修批次（2026-12-20，14 个工作包）
+
+**本批在不改变公开 API、CLI 默认输出与变换默认开关的前提下，对核心原语、引擎运行时、分析、恢复、CLI、V&V 门禁、测试与本体证据做一轮并行精修；所有收紧均按失败关闭处理并附带接受 / 拒绝回归。本条目记录当前工作树状态，完整六阶段 V&V 验收与 hosted CI 尚未运行。**
+
+```text
+交付目标：把核心原语、运行时观测、分析推论、恢复变换与 V&V 门禁收紧为可审查、可回滚的失败关闭边界
+│
+├── 1. 语义与观测    core taint / 别名 / 读取稳定性 · engine VM / QuickJS / shim / 探针 · analysis provenance / CFG / IR / 动态证据
+├── 2. 变换与拒绝    restore 契约 / 可观测性 / 异步 / 类 / inline / 打包 / ES6 / TS helper 守卫全面收紧
+└── 3. 证据与门禁    CLI 错误分类与 prescan · V&V 裁决 / 覆盖率 / 清单 / 引擎 / 重建门禁 · 13 个 refine 测试套件 · 本体 INV-15
+```
+
+**一句话结论：** 14 个工作包在本工作树完成精修并新增 13 个 `refine-*` 测试套件（153 个用例）；本地验证与本体检查通过，完整六阶段验收与托管环境验证仍待执行。规范与残余缺口见[验证与验证规范](docs/verification-validation.md)与[历史残余](docs/historical-residuals.md)。
+
+#### 升级影响
+
+- **无公开 API 迁移。** `cj` 公开 API 与 `api.json` 基线不变，CLI 默认模式与变换默认开关不变；私有 `@cj/*` 包保持 internal/experimental。
+- **改写与推论更保守。** restore 对可变 / 动态 / 未知输入拒绝变换（可变 `.apply` / spread 数组、顶层 `this`、`var arguments`、顶层 `for await` / `await using`、模板字面量键、`globalThis` 成员写等）；分析层将空 / 冲突哈希与未绑定动态观察降级为未绑定，不再据此产生 taint / dynamic-only / concolic 结论。升级后若发现改写减少，先检查对应拒绝裁决与 `source-hash-mismatch` 限制。
+- **CLI 与错误契约更精确。** `--version` 与 `--help` 同时出现按 usage 错误拒绝；输入路径含 “UTF-8” 的读取失败不再误分类为解码失败；分离式选项值遵循同一规则（dash 开头的下一 token 视为选项，字面 `-` 除外）；证据读取 / 非 UTF-8 / 形状错误分类为 `CJ_CLI_EVIDENCE_READ` / `CJ_CLI_EVIDENCE_INVALID`；schema 版本类型错误返回 `CJ_SCHEMA_VERSION_INVALID`。
+- **运行时截断与探针更严格。** VM 遵守调用方 `environmentSource` 并在抛出路径也排空日志；被单错误 API 丢弃的异步错误保留截断信号；仅当日志长度达到 `maxStringLength` 且以省略号结尾才判截断；畸形 / 敌对探针 outcome 失败关闭；计时器 `advance()` 受 `maxTimerCallbacks` 约束。
+- **V&V 门禁更严格。** 裁决 span 必须同时为 `null` 或有序非负整数（`end >= start`），非对称 / 负值 / 倒置 / 非整数失败关闭且不参与 anchor 重算；覆盖率、测试清单、引擎 proof-obligation 元数据与重建契约拒绝畸形、重复与伪造输入。该 span 修复已记入历史残余，尚未完成定向变异与完整六阶段验收。
+- **本地验证边界。** 本批仅完成本地测试、构建与本体检查；完整六阶段 `vv all`、hosted CI / CD / Node 矩阵与完整真实语料 heavy 基准未运行。
+
+#### 交付证据（2026-12-20）
+
+| 门禁 | 结果 |
+| --- | --- |
+| 检查与类型 | `tsc -b` 与发布 bundle 通过 |
+| 完整测试 | 5,185 个测试通过（含 13 个新增 `refine-*` 套件，共 153 个用例） |
+| Lint / 格式 | oxlint、oxfmt 通过 |
+| 本体 | SHACL 校验与 15 条 SPARQL 不变量通过（新增 INV-15） |
+| 基线 | `test-files.json` 追加 13 个新测试文件下限；analysis LOC 基线 47,573 → 47,714（+141）；`api.json`、V&V 阈值与检测基线未变 |
+| 未执行 | 完整六阶段 V&V 验收、hosted CI / CD / Node 矩阵与完整真实语料 heavy 基准 |
+
+#### 变更详情
+
+- **核心共享与错误 / schema 契约**：`packages/core/src/errors.ts` 扩展密钥脱敏以覆盖带引号 / 转义 / scheme 前缀值与 Bearer token，非法 / 非有限资源上限回退默认值，`stableJsonStringify` 对稀疏数组、访问器、循环引用、共享非循环引用与非 JSON 原始值确定性降级且不调用访问器；`packages/core/src/schema-versions.ts` 冻结注册表条目与支持版本数组，类型错误的版本返回 `CJ_SCHEMA_VERSION_INVALID`，非对象文档与读取版本时抛错的敌对 getter 拒绝迁移，未知 kind 先于文档校验报告。
+- **核心全局原语**：`packages/core/src/utils/{globals,globals-alias-sources,globals-alias-values,globals-callables}.ts` 补齐 `__defineGetter__` / `__defineSetter__`（含静态数值 / bigint 键）全局 taint、未绑定逻辑赋值（`||=` / `&&=` / `??=`）别名、解构 / `for-in` / `new` / 标签模板读取稳定性；可变或逃逸的 `.apply` / spread 数组绑定失败关闭；赋值表达式 callable 与命名函数表达式自调用点纳入调用解析。
+- **引擎运行时**：`packages/engine/src/runtime/{vm,serialize,quickjs}.ts` 与 `packages/engine/src/closed.ts` 遵守调用方 `environmentSource`（bootstrap 抛错失败关闭）、在成功与抛出路径都排空捕获日志、转义字面量字符串键以与 `@symbol:` 命名空间区分、按日志长度与省略号区分合法截断与真实截断并将 interrupt 字样拒绝归类为异步截断、保留被 `takeAsyncError` 丢弃的异步错误截断信号。
+- **引擎补环境与探针**：`packages/engine/src/shim/{prelude,prelude-date,prelude-serializer}.ts` 与 `packages/engine/src/shim/installers/core.ts` 修复 `getComputedStyle` / `matchMedia` helper 实参隔离、按 `maxTimerCallbacks` 约束 `advance()`、捕获 timer 内建并仅将已安装包装遮蔽为 native code、提供不触发 guest getter / 改写的描述符安全序列化器、仅 `setFullYear` / `setYear` 可复活无效 Date；`packages/engine/src/verify/runner.ts` 校验全部可选 outcome 字段与 error / asyncError 形状，对畸形或敌对 getter 失败关闭。
+- **分析层**：`packages/analysis/src/provenance.ts` 将空 source hash 与缺失哈希的 bound 状态降级为未绑定、冲突哈希合并且记录 `source-hash-mismatch`，`dynamic.ts` 与 `type-system.ts` 将未绑定动态观察隔离出 taint 佐证、dynamic-only finding 与 concolic 路径比较并只接受规范化动态证据投影，`symbolic.ts` / `cpg.ts` 将空哈希视为未绑定 / 不适用；`constraint-helpers.ts` 接受 `±Infinity` 区间端点同时继续拒绝 `NaN` 与倒置区间；`effect-model.ts` 将类与元素 decorator 归类为调用并遍历表达式效果；`ir-cfg.ts` 修复空 `finally` region 的 `break` / `continue` 完成路由；`ir-verify.ts` 校验未降低覆盖记录（未知 / 原型键类型、非字符串或空 reason、已声明 lowered 的覆盖冲突）；`cfa.ts` 接受合法 `callee: null` 边并拒绝畸形非空 callee。
+- **恢复模型、可观测性与契约**：`packages/restore/src/clean.ts`、`deobfuscate.ts`、`model/contract.ts`、`reduction-observability.ts` 传递 `localConstants` 选项、在 sandbox fuzz 拒绝时保留 runtimeTrace / fuzz 证据并记录裁决、对未知或非法 candidate span / write position 失败关闭、递归展开 internal binding 的初始化器 / 引用 / 常量改写引用以保护导出与 host-observed 函数可达绑定，并在缺少输入事实时按基础输入契约的声明种类回退或拒绝漂移。
+- **恢复变换守卫**：`packages/restore/src/transformer/async/{ast,promise-safety,microtasks,global-aliases}.ts`、`class/{ast,observations}.ts`、`typescript/helpers.ts` 补齐静态模板字面量键、顶层 `this` 全局暴露、解构 / `for-in` / `for-of` 写入目标、顶层模块 `for await` / `await using`、class 严格函数身份观察（逃逸内部函数 `caller` / `arguments` 读取及缺失键 / 动态键 `Reflect.get`）与 TS helper 动态访问拒绝；`expression/{arguments-alias,constant-propagation,fold-hybrid-constants,decoder-safety}.ts` 修正 `var arguments` 不遮蔽隐式映射 arguments 对象（仅参数与词法声明遮蔽）；`syntax/es6/{destructuring,conditional-access,template-literals,shared}.ts` 保留带引号 / 数值解构键并拒绝动态键、将脚本顶层 `var` / `hoisted` 绑定视为宿主外部可观察（顶层 `const` 安全）并统一全局别名风险口径。
+- **恢复 inline 与打包**：`packages/restore/src/transformer/reference/table-analysis.ts` 在提供全程序成员写证据时拒绝可被 `globalThis` 改写的脚本全局工厂 / 别名根绑定；新增 `packages/restore/src/transformer/inline/binding-initialization.ts` 按调用图判定提升函数在字面量表初始化前被调用（含 `globalThis.f()`）的顺序；`inline/{apply-inline,simplify-inlined-expression}.ts` 传递成员写证据；`bundler/webpack/{analyze,emit}.ts` 在返回根同时是更早根模块依赖时保留完成值；修正 async / class / webpack / browserify / inline 中过时的“未注册”注释。
+- **CLI**：`packages/cj/src/cli/options.ts` 与 `cli.ts` 拒绝 `--version` 与 `--help` 的任意组合；仅精确的 UTF-8 解码错误归类为 `CJ_CLI_INPUT_INVALID`，路径含 “UTF-8” 的读取失败保持 `CJ_CLI_INPUT_READ`；`cli/diagnostics.ts` 镜像解析器的分离式选项值规则，使 `--event-log` 缺值后仍能尊重 `--error-format json` prescan；`cli/evidence.ts` 将读取错误归类为 `CJ_CLI_EVIDENCE_READ`，非 UTF-8 / 形状错误 / 禁用 JSON 键归类为 `CJ_CLI_EVIDENCE_INVALID`，并保留显式不支持版本的 schema 版本错误码。
+- **验证与属性测试**：`packages/verification/src/vv/validate/adjudication.ts` 的 `isSpan(start, end)` 强制对称且有序，`spanValid` 门控 anchor 重算；`vv/test-lanes/coverage.ts` 按安全非负整数校验 statement / branch / function 命中、强制 statementMap 完整性与位置范围并改用精确区间并集计算行覆盖；`vv/test-lanes/corpus-floor.ts` 拒绝归一化重复、发现根之外的路径、重复或畸形 Vitest 报告条目；`vv/validate/engine.ts` 精确校验 proof-obligation 元数据与重复报告确定性；`vv/validate/rebuild.ts` 要求 rebuild 契约非空且必需检查项全部为 `pass`；`properties/*` 将拒绝、观测与截断断言改为非真空（显式错误、`truncated=true`、统计与限制一致、生成器保证消息可区分）。新增 13 个 `refine-*.test.ts`（153 个用例）并同步 `test-files.json` 与 analysis LOC 基线 47,573 → 47,714。
+- **本体与文档**：`ontology/facts/cj-facts.ttl` 新增 `webpackPass` / `browserifyPass` / `indirectCallPass` / `indirectJumpPass` / `asyncAwaitPass` / `classReconstructionPass` / `typescriptHelpersPass` 与 `adjudicationSpanInvariant` 事实并绑定 refine 测试证据，`ontology/schema/cj-ontology.ttl` 将检测静态检查计数更新为 13，`ontology/shapes/cj-invariants.sparql` 新增 INV-15；同步更新 `docs/clean-spec.md`（R1–R9 与 transformer 子目录）、`docs/engine-verification.md`（PO-1 / PO-5 探针与证据）、`docs/restore-spec.md`（transformer 子目录）、`docs/verification-validation.md`（裁决 span 对称与 order 契约）与 `docs/historical-residuals.md`（isSpan 修复状态与未完成变异 / 完整六阶段验收的残余缺口）。
+
+#### 原子提交地图
+
+> 本条目记录当前工作树状态；提交哈希在工作树提交后生成，以下按领域列出自包含的提交单元，哈希以本批次后续提交记录为准。
+
+| 领域 | 提交单元 |
+| --- | --- |
+| 核心共享与会话错误 | 密钥脱敏 / 资源上限 / `stableJsonStringify` 与 schema 版本注册表加固 |
+| 核心全局原语 | `__defineGetter__` / `__defineSetter__` taint、逻辑赋值别名、apply / spread 读取稳定性、赋值表达式与命名函数表达式 callable |
+| 引擎运行时 | VM `environmentSource` / 日志排空、序列化键转义、截断分类与异步错误保留 |
+| 引擎补环境与探针 | shim helper / timer 捕获与遮蔽、描述符安全序列化器、Date setter、探针 outcome 校验 |
+| 分析层 | provenance 绑定与未绑定隔离、区间端点、decorator 效果、CFG / IR 覆盖、动态证据形状与 CFA 边 |
+| 恢复模型与契约 | `localConstants` 传播、可观测性失败关闭、fuzz 证据保留、传递 internal-binding 与声明种类回退 |
+| 恢复变换 | async / class / TS helper / `var arguments` / 解构键 / 脚本全局可观察性 |
+| 恢复 inline 与打包 | 字面量表成员写拒绝、初始化顺序、webpack 完成值、过时注释 |
+| CLI | `--version` / `--help` 互斥、UTF-8 错误分类、诊断 prescan、证据错误码 |
+| 验证与属性测试 | 裁决 / 覆盖率 / 清单 / 引擎 / 重建门禁、性质断言与 13 个 refine 套件、基线更新 |
+| 本体与文档 | TransformPass / INV-15 事实、规范与残余文档同步 |
 
 ### 计划 1 Wave 1 本地实施与验收（2026-12-19；证据 runId `2026-12-18T20-00-06-498Z`）
 
