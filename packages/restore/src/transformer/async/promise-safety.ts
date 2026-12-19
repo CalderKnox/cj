@@ -86,10 +86,16 @@ function detectPromiseTampering(
 
   programPath.traverse({
     AssignmentExpression(path) {
-      found ??= classifyPromiseWrite(path.node.left, path.scope, aliases);
+      found ??= classifyPromiseWriteTarget(path.node.left, path.scope, aliases);
     },
     UpdateExpression(path) {
       found ??= classifyPromiseWrite(path.node.argument, path.scope, aliases);
+    },
+    ForInStatement(path) {
+      found ??= classifyPromiseWriteTarget(path.node.left, path.scope, aliases);
+    },
+    ForOfStatement(path) {
+      found ??= classifyPromiseWriteTarget(path.node.left, path.scope, aliases);
     },
     UnaryExpression(path) {
       if (path.node.operator === "delete") {
@@ -122,6 +128,76 @@ function classifyPromiseWrite(
   return kind === "prototype"
     ? "promise-prototype-rewritten"
     : "promise-static-rewritten";
+}
+
+/** 解构 / `for-in` / `for-of` 写入模式中的每个叶子目标都检查。 */
+function classifyPromiseWriteTarget(
+  target: t.Node | null | undefined,
+  scope: Scope,
+  aliases: PromiseAliases
+) {
+  for (const leaf of collectWriteTargetNodes(target)) {
+    const reason = classifyPromiseWrite(leaf, scope, aliases);
+
+    if (reason) {
+      return reason;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * 展开赋值模式，返回实际写入的叶子目标节点。
+ *
+ * 解构赋值（`[Promise.resolve] = [fn]`）与 `for-in/of` 左值可以写成员
+ * 表达式，只看顶层节点会漏掉 Promise / thenable 改写。
+ */
+function collectWriteTargetNodes(
+  node: t.Node | null | undefined,
+  targets: t.Node[] = []
+) {
+  const current = unwrapNode(node);
+
+  if (!current) {
+    return targets;
+  }
+
+  if (t.isAssignmentPattern(current)) {
+    collectWriteTargetNodes(current.left, targets);
+    return targets;
+  }
+
+  if (t.isRestElement(current)) {
+    collectWriteTargetNodes(current.argument, targets);
+    return targets;
+  }
+
+  if (t.isArrayPattern(current)) {
+    for (const element of current.elements) {
+      if (element) {
+        collectWriteTargetNodes(element, targets);
+      }
+    }
+
+    return targets;
+  }
+
+  if (t.isObjectPattern(current)) {
+    for (const property of current.properties) {
+      if (t.isRestElement(property)) {
+        collectWriteTargetNodes(property.argument, targets);
+      } else if (t.isObjectProperty(property)) {
+        collectWriteTargetNodes(property.value, targets);
+      }
+    }
+
+    return targets;
+  }
+
+  targets.push(current);
+
+  return targets;
 }
 
 /**
@@ -1035,6 +1111,19 @@ function isThenDefineCall(
   return false;
 }
 
+function writesThenTarget(target: t.Node | null | undefined) {
+  for (const leaf of collectWriteTargetNodes(target)) {
+    if (
+      (t.isMemberExpression(leaf) || t.isOptionalMemberExpression(leaf)) &&
+      memberName(leaf) === "then"
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /** 检测自定义 thenable 定义（对象 / class / 写 `then` / defineProperty）。 */
 function detectCustomThenable(
   programPath: NodePath<t.Program>,
@@ -1064,9 +1153,17 @@ function detectCustomThenable(
       }
     },
     AssignmentExpression(path) {
-      const target = unwrapNode(path.node.left);
-
-      if (t.isMemberExpression(target) && memberName(target) === "then") {
+      if (writesThenTarget(path.node.left)) {
+        found = true;
+      }
+    },
+    ForInStatement(path) {
+      if (writesThenTarget(path.node.left)) {
+        found = true;
+      }
+    },
+    ForOfStatement(path) {
+      if (writesThenTarget(path.node.left)) {
         found = true;
       }
     },

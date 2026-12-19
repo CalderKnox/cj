@@ -56,7 +56,7 @@ import { evaluateCandidate } from "./evaluate.js";
  *   `classReconstruction`，`check` 是守卫族，`code` 是稳定拒绝码。
  * - 裁决是纯 JSON：不写入 AST / NodePath / 函数等非数据值。
  *
- * 本 pass 暂不注册到 `rebuild.js`（由 P3-J 统一接线）。
+ * 本 pass 由 `rebuild.js` 的 `REBUILD_PASSES` 注册。
  */
 
 /**

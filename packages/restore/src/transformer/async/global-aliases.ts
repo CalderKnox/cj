@@ -90,6 +90,12 @@ export const isGlobalObjectExpression: IsGlobalObjectExpression = (
     return false;
   }
 
+  // 与 core `globals-alias-sources` 保持一致：无法区分函数内 `this` 时
+  // 保守视为全局对象（顶层脚本的 `this` 也是全局对象，可作为别名来源）。
+  if (t.isThisExpression(value)) {
+    return true;
+  }
+
   if (t.isIdentifier(value)) {
     if (GLOBAL_OBJECT_NAMES.has(value.name) && !scope.getBinding(value.name)) {
       return true;

@@ -29,10 +29,8 @@ export function staticKeyName(node: t.Node | null | undefined) {
     return String(key.value);
   }
 
-  if (t.isTemplateLiteral(key) && key.expressions.length === 0) {
-    const quasi = key.quasis[0];
-
-    return quasi?.value.cooked ?? quasi?.value.raw ?? null;
+  if (t.isTemplateLiteral(key)) {
+    return templateKeyName(key);
   }
 
   return null;
@@ -62,11 +60,28 @@ export function memberName(member: t.Node | null | undefined) {
     return member.property.name;
   }
 
-  if (member.computed && t.isStringLiteral(member.property)) {
-    return member.property.value;
+  if (member.computed) {
+    if (t.isStringLiteral(member.property)) {
+      return member.property.value;
+    }
+
+    if (t.isTemplateLiteral(member.property)) {
+      return templateKeyName(member.property);
+    }
   }
 
   return null;
+}
+
+/** 无插值模板字面量键；含插值返回 null。 */
+function templateKeyName(node: t.TemplateLiteral) {
+  if (node.expressions.length !== 0) {
+    return null;
+  }
+
+  const quasi = node.quasis[0];
+
+  return quasi?.value.cooked ?? quasi?.value.raw ?? null;
 }
 
 /** 对象成员节点。 */
@@ -88,6 +103,10 @@ export function propertyKeyName(node: KeyedMemberNode | null | undefined) {
 
   if (t.isStringLiteral(node.key)) {
     return node.key.value;
+  }
+
+  if (t.isTemplateLiteral(node.key)) {
+    return templateKeyName(node.key);
   }
 
   return null;

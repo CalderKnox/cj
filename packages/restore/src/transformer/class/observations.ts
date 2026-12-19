@@ -110,6 +110,9 @@ export function findScopeObservations(
     const keyArg = args[offset + 1];
 
     if (!keyArg) {
+      // 缺失键会被 ToPropertyKey(undefined) 隐式转换成 "undefined"，无法
+      // 排除命中同名方法，按动态键失败关闭。
+      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
       return;
     }
 
@@ -119,6 +122,11 @@ export function findScopeObservations(
 
     if (key === null) {
       issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
+      return;
+    }
+
+    if (key === "caller" || key === "arguments") {
+      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
       return;
     }
 
@@ -171,6 +179,26 @@ export function findScopeObservations(
       issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
 
       return;
+    }
+
+    // class body 是 strict：函数体内创建的函数对象访问 `.caller` /
+    // `.arguments` 会从 sloppy 的 null 变成抛 TypeError；内部函数可能
+    // 逃逸到任意位置再被观察，因此在整程序范围内拒绝。
+    if (property === "caller" || property === "arguments") {
+      const parentPath = path.parentPath;
+      const invoked =
+        (parentPath?.isCallExpression?.() ||
+          parentPath?.isOptionalCallExpression?.()) &&
+        parentPath.node.callee === node;
+
+      if (
+        !allowedMemberNodes.has(node) &&
+        !(invoked && methodNames.has(property))
+      ) {
+        issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
+
+        return;
+      }
     }
 
     // 除已吸收的 `Foo.prototype` 方法赋值外，任何原型读取都拒绝：
@@ -270,6 +298,11 @@ export function findScopeObservations(
 
         if (key === "constructor") {
           issue = reject(GUARD_CONSTRUCTOR_IDENTITY, CODE_CONSTRUCTOR_ESCAPE);
+          return;
+        }
+
+        if (key === "caller" || key === "arguments") {
+          issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
           return;
         }
 

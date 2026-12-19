@@ -25,6 +25,15 @@ export function memberPropertyName(node: t.Node | null | undefined) {
     return String(node.property.value);
   }
 
+  if (
+    t.isTemplateLiteral(node.property) &&
+    node.property.expressions.length === 0
+  ) {
+    const quasi = node.property.quasis[0];
+
+    return quasi?.value.cooked ?? quasi?.value.raw ?? null;
+  }
+
   return null;
 }
 

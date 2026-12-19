@@ -31,7 +31,7 @@ export {
 } from "./helpers-fingerprint.js";
 
 /**
- * TypeScript helper recovery（P3-I，受限子集，暂未注册到 `rebuild.js`）。
+ * TypeScript helper recovery（P3-I，受限子集，已由 `rebuild.js` 的 `REBUILD_PASSES` 注册）。
  *
  * 目标：识别 TypeScript 发射器生成的运行时 helper，并在**可证明安全**时把它
  * 从函数 / IIFE 作用域中删除（消除脚手架）。本 pass 刻意不实现 helper 调用点
@@ -831,7 +831,20 @@ function memberAccessName(node: t.Node | null | undefined) {
     return t.isIdentifier(node.property) ? node.property.name : null;
   }
 
-  return t.isStringLiteral(node.property) ? node.property.value : null;
+  if (t.isStringLiteral(node.property)) {
+    return node.property.value;
+  }
+
+  if (
+    t.isTemplateLiteral(node.property) &&
+    node.property.expressions.length === 0
+  ) {
+    const quasi = node.property.quasis[0];
+
+    return quasi?.value.cooked ?? quasi?.value.raw ?? null;
+  }
+
+  return null;
 }
 
 /** 收集规范化 emitter 指纹匹配的 helper 函数体（其内部良性 `__proto__` 写不算外部污染）。 */

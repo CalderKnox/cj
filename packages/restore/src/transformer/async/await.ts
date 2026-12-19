@@ -31,7 +31,7 @@
  *
  * 每个候选记录一条纯 JSON 裁决：pass `"asyncAwait"`，`check` 是守卫族，
  * `code` 是具体原因。未命中候选时不做任何修改；任何守卫失败都保持原样
- * （fail-closed）。本文件不注册到 `rebuild.js`，接线由 P3-J 负责。
+ * （fail-closed）。本 pass 由 `rebuild.js` 的 `REBUILD_PASSES` 注册。
  *
  * 实现按职责拆分在 `async/` 下：
  * - `constants.js`：pass / check / 守卫常量；

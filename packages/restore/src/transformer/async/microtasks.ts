@@ -58,6 +58,19 @@ export function validateMicrotask(
         foreign ??= "tick-sensitive";
       }
     },
+    ForOfStatement(path) {
+      // 顶层模块 `for await` 没有 AwaitExpression，但同样驱动异步迭代 /
+      // Promise 微任务，会与链的结算顺序交错。
+      if (path.node.await) {
+        foreign ??= "tick-sensitive";
+      }
+    },
+    VariableDeclaration(path) {
+      // `await using` 在作用域退出时异步等待 dispose，等价于额外的 await。
+      if (isAwaitUsingDeclaration(path.node)) {
+        foreign ??= "tick-sensitive";
+      }
+    },
     NewExpression(path) {
       if (
         isUnshadowedPromiseExpression(path.node.callee, path.scope, aliases)
@@ -152,6 +165,14 @@ export function validateMicrotask(
   });
 
   return foreign;
+}
+
+function isAwaitUsingDeclaration(node: t.VariableDeclaration) {
+  if (String(node.kind) === "await using") {
+    return true;
+  }
+
+  return Reflect.get(node, "await") === true;
 }
 
 function markRootChain(allowed: Set<t.Node>, node: t.Node) {
