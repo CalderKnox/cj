@@ -396,6 +396,15 @@ with tempfile.TemporaryDirectory() as raw:
         raise AssertionError("accepted non-boolean probe pass")
     except ValueError:
         pass
+    assert len(grade.parse_automated(json.dumps([
+        {"pass": True}, {"pass": False}, {"pass": 0}, {"pass": 1}
+    ]))) == 4
+    for bad_pass in [2, -1, 1.0, None]:
+        try:
+            grade.parse_automated(json.dumps([{"pass": bad_pass}]))
+            raise AssertionError(f"accepted non-binary probe pass {bad_pass!r}")
+        except ValueError:
+            pass
 
     gwork = base / "gwork"
     for run_id in ("r1", "r2"):
@@ -482,6 +491,24 @@ with tempfile.TemporaryDirectory() as raw:
         assert worker.main([str(bad_work)]) == 2
 
     # audit: malformed transcript records become structured per-run failures.
+    assignments = {
+        "r1": {"condition": "B", "task": "cli-delimiter"},
+        "r2": {"condition": "C", "task": "cli-delimiter"},
+    }
+    material_only = {
+        "r1": {"AGENTS.md": "a", "docs/guide.md": "text-b"},
+        "r2": {"AGENTS.md": "a", "docs/guide.md": "text-c"},
+    }
+    assert audit.manipulation(material_only, assignments) == (True, [])
+    removed = {
+        "r1": {"AGENTS.md": "a", "packages/cj/src/cli.ts": "blob"},
+        "r2": {"AGENTS.md": "a"},
+    }
+    consistent, problems = audit.manipulation(removed, assignments)
+    assert consistent is False and any(
+        "packages/cj/src/cli.ts" in problem for problem in problems
+    ), problems
+
     for bad_text in [
         "[]\n",
         '"x"\n',

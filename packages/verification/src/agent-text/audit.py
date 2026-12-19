@@ -562,8 +562,9 @@ def manipulation(trees, assignments):
             problems.append(f"starting trees differ within condition {condition}")
     reference = next(iter(by_condition.values()))[0]
     for condition, members in by_condition.items():
-        for path, blob in members[0].items():
-            if reference.get(path) != blob and not MATERIAL.fullmatch(path):
+        tree = members[0]
+        for path in sorted(set(reference) | set(tree)):
+            if reference.get(path) != tree.get(path) and not MATERIAL.fullmatch(path):
                 problems.append(f"non-text file differs in {condition}: {path}")
     return not problems, problems
 

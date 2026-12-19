@@ -142,9 +142,9 @@ def parse_automated(stdout):
         if not isinstance(entry, dict):
             raise ValueError(f"probe output[{index}]: expected an object")
         passed = entry.get("pass")
-        if type(passed) not in (bool, int):
+        if type(passed) not in (bool, int) or passed not in (0, 1):
             raise ValueError(
-                f"probe output[{index}].pass: expected a boolean or integer"
+                f"probe output[{index}].pass: expected a boolean or integer 0/1"
             )
     return automated
 
