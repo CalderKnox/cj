@@ -397,6 +397,211 @@ describe("contract safety · aliased global object routes", () => {
   });
 });
 
+describe("contract safety · destructured global aliases", () => {
+  it("refuses removing a binding read by a destructured eval alias", () => {
+    const result = checkRemoved(
+      `let hidden = 1;
+       const { eval: e } = globalThis;
+       e("hidden");`,
+      `const { eval: e } = globalThis;
+       e("hidden");`,
+      ["hidden"]
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatchObject({
+      check: "internalBindings",
+      reason: "internal-binding-dynamic-read",
+    });
+  });
+
+  it("refuses removing a binding read by a destructured assignment eval alias", () => {
+    const result = checkRemoved(
+      `let hidden = 1;
+       let e;
+       ({ eval: e } = globalThis);
+       e("hidden");`,
+      `let e;
+       ({ eval: e } = globalThis);
+       e("hidden");`,
+      ["hidden"]
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatchObject({
+      check: "internalBindings",
+      reason: "internal-binding-dynamic-read",
+    });
+  });
+
+  it("refuses exporting an added binding through a destructured Object alias", () => {
+    const options = { internalBindings: { added: ["__x"] } };
+    const result = checkContract(
+      buildContract(
+        contractAst(`const { Object: O } = globalThis;
+                     var keep = 1;`),
+        options
+      ),
+      contractAst(`const { Object: O } = globalThis;
+                   var keep = 1;
+                   let __x = 1;
+                   O.defineProperty(module.exports, "leak", { value: __x });`),
+      null,
+      options
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatchObject({
+      check: "internalBindings",
+      reason: "internal-binding-exported",
+    });
+  });
+
+  it("refuses exporting an added binding through destructured assignment and rest receivers", () => {
+    for (const [before, after] of [
+      [
+        `let O;
+         ({ Object: O } = globalThis);
+         var keep = 1;`,
+        `let O;
+         ({ Object: O } = globalThis);
+         var keep = 1;
+         let __x = 1;
+         O.defineProperty(module.exports, "leak", { value: __x });`,
+      ],
+      [
+        `const { ...g } = globalThis;
+         var keep = 1;`,
+        `const { ...g } = globalThis;
+         var keep = 1;
+         let __x = 1;
+         g.defineProperty(module.exports, "leak", { value: __x });`,
+      ],
+    ] as const) {
+      const options = { internalBindings: { added: ["__x"] } };
+      const result = checkContract(
+        buildContract(contractAst(before), options),
+        contractAst(after),
+        null,
+        options
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.failure).toMatchObject({
+        check: "internalBindings",
+        reason: "internal-binding-exported",
+      });
+    }
+  });
+
+  it("accepts removing a binding unrelated to a destructured global property", () => {
+    const result = checkRemoved(
+      `let hidden = 1;
+       const { other } = globalThis;
+       other;`,
+      `const { other } = globalThis;
+       other;`,
+      ["hidden"]
+    );
+
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe("contract safety · reflection reads and dynamic export methods", () => {
+  it("refuses removing a binding read through global reflection", () => {
+    for (const statement of [
+      'Reflect.get(globalThis, "eval")("hidden");',
+      'Object.getOwnPropertyDescriptor(globalThis, "eval").value("hidden");',
+      'const R = Reflect; R.get(globalThis, "eval")("hidden");',
+      'const { get: getGlobal } = Reflect; getGlobal(globalThis, "eval")("hidden");',
+      'Reflect.get.call(Reflect, globalThis, "eval")("hidden");',
+      'Object.getOwnPropertyDescriptor.apply(Object, [globalThis, "eval"]).value("hidden");',
+      'const key = "eval"; Reflect.get(globalThis, key)("hidden");',
+      "Object.getOwnPropertyDescriptors(globalThis);",
+    ]) {
+      const result = checkRemoved(`let hidden = 1;\n${statement}`, statement, [
+        "hidden",
+      ]);
+
+      expect(result.ok, statement).toBe(false);
+      expect(result.failure, statement).toMatchObject({
+        check: "internalBindings",
+        reason: "internal-binding-dynamic-read",
+      });
+    }
+  });
+
+  it("refuses removing a binding read by static global reflection", () => {
+    const result = checkRemoved(
+      `let hidden = 1; Reflect.get(globalThis, "hidden");`,
+      `Reflect.get(globalThis, "hidden");`,
+      ["hidden"]
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatchObject({
+      check: "internalBindings",
+      reason: "internal-binding-host-observed",
+    });
+  });
+
+  it("accepts removing a binding not read by global reflection", () => {
+    for (const statement of [
+      'Reflect.get(globalThis, "unrelated");',
+      'Object.getOwnPropertyDescriptor(globalThis, "unrelated");',
+    ]) {
+      const result = checkRemoved(`let hidden = 1;\n${statement}`, statement, [
+        "hidden",
+      ]);
+
+      expect(result.ok, statement).toBe(true);
+    }
+  });
+
+  it("refuses exporting an added binding through a dynamic export method", () => {
+    for (const [before, call] of [
+      [
+        `const m = "defineProperty";
+         var keep = 1;`,
+        'Object[m](module.exports, "leak", { value: __x });',
+      ],
+      [
+        `const m = "defineProperty";
+         const O = globalThis.Object;
+         var keep = 1;`,
+        'O[m](module.exports, "leak", { value: __x });',
+      ],
+      [
+        `const m = "defineProperty";
+         var keep = 1;`,
+        'Reflect[m](module.exports, "leak", __x);',
+      ],
+      [
+        `const m = "defineProperty";
+         var keep = 1;`,
+        'module.exports[m]("leak", __x);',
+      ],
+    ] as const) {
+      const options = { internalBindings: { added: ["__x"] } };
+      const result = checkContract(
+        buildContract(contractAst(before), options),
+        contractAst(`${before}
+                     let __x = 1;
+                     ${call}`),
+        null,
+        options
+      );
+
+      expect(result.ok, call).toBe(false);
+      expect(result.failure, call).toMatchObject({
+        check: "internalBindings",
+        reason: "internal-binding-exported",
+      });
+    }
+  });
+});
+
 describe("clean option overrides · dynamicConstants", () => {
   it("records dynamicConstants as not applied on the non-sandbox path", async () => {
     const result = await cleanBundle("(function () { return 1; })();", {

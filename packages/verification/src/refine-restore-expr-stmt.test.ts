@@ -408,4 +408,55 @@ describe("reduction observability computed static keys", () => {
     expect(starts).toEqual([]);
     expect(unresolvedStarts).toEqual([]);
   });
+
+  it("tracks hidden accessors through dynamic computed member keys", () => {
+    const code = [
+      "var sink = {};",
+      "var holder = {",
+      "  get trap() {",
+      '    Object.defineProperty(sink, "secret", { value: 1 });',
+      "    return 2;",
+      "  },",
+      "};",
+      'var k = "trap";',
+      "function wrapper() { return holder[k]; }",
+      "wrapper();",
+      '"done";',
+    ].join("\n");
+    const ast = parseProgram(code);
+    const { starts } = collectUnobservableEffectStarts(ast);
+    const accessStart = code.indexOf("holder[k]");
+    const callStart = code.indexOf("wrapper();");
+
+    expect(accessStart).toBeGreaterThan(-1);
+    expect(callStart).toBeGreaterThan(-1);
+    expect(starts).toContain(accessStart);
+    expect(starts).toContain(callStart);
+  });
+
+  it("keeps dynamic computed keys on objects without accessors unaffected", () => {
+    const code = [
+      "var sink = {};",
+      "var holder = {",
+      "  get trap() {",
+      '    Object.defineProperty(sink, "secret", { value: 1 });',
+      "    return 2;",
+      "  },",
+      "};",
+      "var plain = { value: 1 };",
+      'var k = "value";',
+      "function wrapper() { return plain[k]; }",
+      "wrapper();",
+      '"done";',
+    ].join("\n");
+    const ast = parseProgram(code);
+    const { starts } = collectUnobservableEffectStarts(ast);
+    const accessStart = code.indexOf("plain[k]");
+    const callStart = code.indexOf("wrapper();");
+
+    expect(accessStart).toBeGreaterThan(-1);
+    expect(callStart).toBeGreaterThan(-1);
+    expect(starts).not.toContain(accessStart);
+    expect(starts).not.toContain(callStart);
+  });
 });

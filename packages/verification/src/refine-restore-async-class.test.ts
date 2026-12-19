@@ -467,4 +467,41 @@ ${ASYNC_CHAIN}`;
       })
     );
   });
+
+  it("rejects custom thenables keyed by arbitrary Symbol properties", () => {
+    for (const statement of [
+      'Symbol.x = "then"; var o = { [Symbol.x]() {} };',
+      'Symbol.x = "then"; var o = { [Symbol.x]: function () {} };',
+      'Symbol.x = "then"; class C { [Symbol.x]() {} }',
+    ]) {
+      const code = `${statement}
+${ASYNC_CHAIN}`;
+      const { output, stats } = runAsync(code);
+
+      expect(output, statement).toBe(baseline(code));
+      expect(firstDecision(decisions(stats)), statement).toMatchObject({
+        verdict: "reject",
+        check: "native-promise",
+        code: "custom-thenable",
+      });
+    }
+  });
+
+  it("still accepts well-known Symbol and Symbol.for / Symbol() keys", () => {
+    const code = `var iterable = { [Symbol.iterator]() {} };
+var tagged = { [Symbol.toStringTag]: "x" };
+var registered = { [Symbol.for("then")]: 1 };
+var constructed = { [Symbol()]: 2 };
+var computed = { [Symbol["asyncIterator"]]: 3 };
+${ASYNC_CHAIN}`;
+    const { output, stats } = runAsync(code);
+
+    expect(output).toContain("async function f");
+    expect(decisions(stats)).toContainEqual(
+      expect.objectContaining({
+        verdict: "accept",
+        check: "native-promise-chain",
+      })
+    );
+  });
 });

@@ -394,12 +394,16 @@ function recordMemberAccess(
 ) {
   const node = path.node;
   const key = staticMemberKey(node);
-  const kind = key == null ? "none" : memberAccessKind(path);
-  if (key == null || kind === "none") {
+  const kind = memberAccessKind(path);
+  if (kind === "none") {
     return;
   }
   const target = resolveAccessorTarget(node.object, path.scope);
   if (!target) {
+    return;
+  }
+  if (key == null) {
+    pushAllAccessorKeys(context, target, node.start, kind);
     return;
   }
   context.accesses.push({

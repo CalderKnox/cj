@@ -3,6 +3,25 @@ import * as t from "@babel/types";
 
 import { memberName, propertyKeyName, unwrapNode } from "./ast.js";
 
+/** 标准 well-known Symbol 属性名；任意 Symbol.foo 可能被改写为 `then`。 */
+const WELL_KNOWN_SYMBOL_PROPERTIES = new Set([
+  "asyncDispose",
+  "asyncIterator",
+  "dispose",
+  "hasInstance",
+  "isConcatSpreadable",
+  "iterator",
+  "match",
+  "matchAll",
+  "replace",
+  "search",
+  "species",
+  "split",
+  "toPrimitive",
+  "toStringTag",
+  "unscopables",
+]);
+
 /** 计算键表达式是否静态为 Symbol（Symbol 键永远不会等于字符串 `then`）。 */
 function isStaticSymbolKey(node: t.Node | null | undefined, scope: Scope) {
   const value = unwrapNode(node);
@@ -13,9 +32,13 @@ function isStaticSymbolKey(node: t.Node | null | undefined, scope: Scope) {
 
   if (t.isMemberExpression(value) || t.isOptionalMemberExpression(value)) {
     const object = unwrapNode(value.object);
+    const property = memberName(value);
 
     return (
-      t.isIdentifier(object, { name: "Symbol" }) && !scope.getBinding("Symbol")
+      t.isIdentifier(object, { name: "Symbol" }) &&
+      !scope.getBinding("Symbol") &&
+      property !== null &&
+      WELL_KNOWN_SYMBOL_PROPERTIES.has(property)
     );
   }
 

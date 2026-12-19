@@ -1,6 +1,12 @@
+import traverseModule from "@babel/traverse";
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
+import { collectGlobalObjectAliases } from "../transformer/async/global-aliases.js";
+import { classifyGlobalReflectionRead } from "../transformer/async/usage.js";
+import { collectReflectionAliases } from "../transformer/class/reflection-aliases.js";
+
+const traverse = traverseModule;
 const GLOBAL_OBJECT_NAMES = new Set(["globalThis", "window", "self", "global"]);
 
 /** Resolve an assignment violation targeting the given binding. */
@@ -65,22 +71,216 @@ function lookupForScope(scope: Scope) {
 }
 
 interface AliasValue {
-  node: t.Node;
+  node: t.Node | null;
   path: NodePath;
+  wildcardRoot?: t.Expression;
+}
+
+function staticPatternKey(property: t.ObjectProperty) {
+  const { key } = property;
+  if (!property.computed && t.isIdentifier(key)) {
+    return key.name;
+  }
+  if (t.isStringLiteral(key)) {
+    return key.value;
+  }
+  if (t.isNumericLiteral(key)) {
+    return String(key.value);
+  }
+  if (t.isTemplateLiteral(key) && key.expressions.length === 0) {
+    return key.quasis[0]?.value.cooked ?? key.quasis[0]?.value.raw ?? null;
+  }
+  return null;
+}
+
+function collectPatternAliasValues(
+  pattern: t.Node,
+  name: string,
+  source: t.Expression | null,
+  root: t.Expression,
+  path: NodePath,
+  values: AliasValue[]
+) {
+  if (t.isIdentifier(pattern)) {
+    if (pattern.name === name) {
+      values.push(
+        source
+          ? { node: source, path }
+          : { node: null, path, wildcardRoot: root }
+      );
+    }
+    return;
+  }
+  if (t.isAssignmentPattern(pattern)) {
+    collectPatternAliasValues(pattern.left, name, source, root, path, values);
+    return;
+  }
+  if (t.isRestElement(pattern)) {
+    collectPatternAliasValues(pattern.argument, name, null, root, path, values);
+    return;
+  }
+  if (t.isObjectPattern(pattern)) {
+    for (const property of pattern.properties) {
+      if (t.isRestElement(property)) {
+        collectPatternAliasValues(
+          property.argument,
+          name,
+          null,
+          root,
+          path,
+          values
+        );
+        continue;
+      }
+      if (!t.isObjectProperty(property)) {
+        continue;
+      }
+      const key = staticPatternKey(property);
+      const member =
+        source && key !== null
+          ? t.memberExpression(source, t.stringLiteral(key), true)
+          : null;
+      collectPatternAliasValues(
+        property.value,
+        name,
+        member,
+        root,
+        path,
+        values
+      );
+    }
+    return;
+  }
+  if (t.isArrayPattern(pattern)) {
+    pattern.elements.forEach((element, index) => {
+      if (!element) {
+        return;
+      }
+      if (t.isRestElement(element)) {
+        collectPatternAliasValues(
+          element.argument,
+          name,
+          null,
+          root,
+          path,
+          values
+        );
+        return;
+      }
+      const member = source
+        ? t.memberExpression(source, t.stringLiteral(String(index)), true)
+        : null;
+      collectPatternAliasValues(element, name, member, root, path, values);
+    });
+  }
 }
 
 function bindingAliasValues(binding: Binding) {
   const values: AliasValue[] = [];
-  if (binding.path.isVariableDeclarator() && binding.path.node.init) {
-    values.push({ node: binding.path.node.init, path: binding.path });
+  const name = binding.identifier?.name;
+  const { path } = binding;
+  if (!name) {
+    return values;
+  }
+  if (path.isVariableDeclarator() && path.node.init) {
+    const { id, init } = path.node;
+    if (t.isIdentifier(id)) {
+      if (id.name === name) {
+        values.push({ node: init, path });
+      }
+    } else {
+      collectPatternAliasValues(id, name, init, init, path, values);
+    }
   }
   for (const violation of binding.constantViolations) {
     const assignment = violationAssignmentForBinding(violation, binding);
-    if (assignment?.node.right) {
-      values.push({ node: assignment.node.right, path: assignment });
+    if (!assignment?.node.right) {
+      continue;
+    }
+    const { left, right } = assignment.node;
+    if (t.isIdentifier(left)) {
+      if (left.name === name) {
+        values.push({ node: right, path: assignment });
+      }
+    } else {
+      collectPatternAliasValues(left, name, right, right, assignment, values);
     }
   }
   return values;
+}
+
+function isGlobalRootedExpression(
+  node: t.Node | null | undefined,
+  lookup: GlobalAliasLookup,
+  seen: Set<Binding>
+): boolean {
+  const value = unwrapExpression(node);
+  if (!value) {
+    return false;
+  }
+  if (t.isIdentifier(value)) {
+    if (
+      GLOBAL_OBJECT_NAMES.has(value.name) &&
+      !lookup.scope.getBinding(value.name)
+    ) {
+      return true;
+    }
+    const binding = lookup.scope.getBinding(value.name);
+    if (!binding || seen.has(binding)) {
+      return false;
+    }
+    seen.add(binding);
+    return bindingRootedInGlobal(binding, seen);
+  }
+  if (t.isThisExpression(value)) {
+    return lookup.isTopLevelThis();
+  }
+  if (t.isMemberExpression(value) || t.isOptionalMemberExpression(value)) {
+    return isGlobalRootedExpression(value.object, lookup, new Set(seen));
+  }
+  if (t.isLogicalExpression(value)) {
+    return (
+      isGlobalRootedExpression(value.left, lookup, new Set(seen)) ||
+      isGlobalRootedExpression(value.right, lookup, new Set(seen))
+    );
+  }
+  if (t.isConditionalExpression(value)) {
+    return (
+      isGlobalRootedExpression(value.consequent, lookup, new Set(seen)) ||
+      isGlobalRootedExpression(value.alternate, lookup, new Set(seen))
+    );
+  }
+  if (t.isSequenceExpression(value)) {
+    return isGlobalRootedExpression(value.expressions.at(-1), lookup, seen);
+  }
+  if (t.isAssignmentExpression(value)) {
+    return isGlobalRootedExpression(value.right, lookup, seen);
+  }
+  return false;
+}
+
+function bindingRootedInGlobal(binding: Binding, seen: Set<Binding>) {
+  for (const value of bindingAliasValues(binding)) {
+    const root = value.node ?? value.wildcardRoot;
+    if (
+      root &&
+      isGlobalRootedExpression(root, lookupForPath(value.path), new Set(seen))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function wildcardIsGlobalReceiver(value: AliasValue, seen: Set<Binding>) {
+  return Boolean(
+    value.wildcardRoot &&
+    isGlobalRootedExpression(
+      value.wildcardRoot,
+      lookupForPath(value.path),
+      new Set(seen)
+    )
+  );
 }
 
 function isGlobalObjectExpression(
@@ -141,6 +341,7 @@ function isGlobalObjectExpression(
 function bindingAliasesGlobalObject(binding: Binding, seen: Set<Binding>) {
   for (const value of bindingAliasValues(binding)) {
     if (
+      value.node &&
       isGlobalObjectExpression(
         value.node,
         lookupForPath(value.path),
@@ -240,18 +441,16 @@ const isCjsExportExpression: (
       return false;
     }
     seen.add(binding);
-    if (
-      binding.path.isVariableDeclarator() &&
-      binding.path.node.init &&
-      isCjsExportExpression(binding.path.node.init, binding.path.scope, seen)
-    ) {
-      return true;
-    }
-    for (const violation of binding.constantViolations) {
-      const assignment = violationAssignmentForBinding(violation, binding);
+    for (const value of bindingAliasValues(binding)) {
       if (
-        assignment?.node.right &&
-        isCjsExportExpression(assignment.node.right, assignment.scope, seen)
+        value.node
+          ? isCjsExportExpression(value.node, value.path.scope, new Set(seen))
+          : value.wildcardRoot &&
+            isCjsExportExpression(
+              value.wildcardRoot,
+              value.path.scope,
+              new Set(seen)
+            )
       ) {
         return true;
       }
@@ -292,12 +491,14 @@ function bindingAliasesReceiver(
 ) {
   for (const value of bindingAliasValues(binding)) {
     if (
-      isGlobalReceiverExpression(
-        value.node,
-        lookupForPath(value.path),
-        name,
-        new Set(seen)
-      )
+      value.node
+        ? isGlobalReceiverExpression(
+            value.node,
+            lookupForPath(value.path),
+            name,
+            new Set(seen)
+          )
+        : wildcardIsGlobalReceiver(value, seen)
     ) {
       return true;
     }
@@ -371,3 +572,97 @@ export const isGlobalReceiver: (
   seen?: Set<Binding>
 ) => boolean = (node, scope, name, seen = new Set()) =>
   isGlobalReceiverExpression(node, lookupForScope(scope), name, new Set(seen));
+
+/** 结果形状与 async 反射读取分类保持一致。 */
+export interface ContractReflectionRead {
+  key: string | null;
+}
+
+/** 分类读取全局对象属性的静态 / 动态反射调用。 */
+export type ReflectionReadClassifier = (
+  path: NodePath<t.CallExpression | t.OptionalCallExpression>
+) => ContractReflectionRead | null;
+
+/** 为整棵 AST 收集别名表并返回反射读取分类器。 */
+export function createReflectionReadClassifier(ast: t.File) {
+  let programPath: NodePath<t.Program> | null = null;
+  traverse(ast, {
+    Program(path) {
+      programPath = path;
+      path.stop();
+    },
+  });
+  const globals = collectGlobalObjectAliases(programPath);
+  const reflectionAliases = collectReflectionAliases(programPath);
+  return (path: NodePath<t.CallExpression | t.OptionalCallExpression>) =>
+    classifyGlobalReflectionRead(path, path.scope, globals, reflectionAliases);
+}
+
+/** 输出是否仍包含未绑定的目标引用（含赋值 / 循环目标）。 */
+export function hasDanglingReference(ast: t.File, name: string) {
+  let dangling = false;
+  const markIfDangling = (path: NodePath) => {
+    if (dangling || path.scope.getBinding(name)) {
+      return;
+    }
+    dangling = true;
+    path.stop();
+  };
+  const checkTarget = (path: NodePath, target: t.Node | null | undefined) => {
+    if (!target || t.isVariableDeclaration(target)) {
+      return;
+    }
+    for (const identifier of targetIdentifiers(target)) {
+      if (identifier.name === name) {
+        markIfDangling(path);
+        return;
+      }
+    }
+  };
+  traverse(ast, {
+    ReferencedIdentifier(path) {
+      if (path.node.name === name) {
+        markIfDangling(path);
+      }
+    },
+    AssignmentExpression(path) {
+      checkTarget(path, path.node.left);
+    },
+    ForInStatement(path) {
+      checkTarget(path, path.node.left);
+    },
+    ForOfStatement(path) {
+      checkTarget(path, path.node.left);
+    },
+  });
+  return dangling;
+}
+
+function targetIdentifiers(node: t.Node, out: t.Identifier[] = []) {
+  if (t.isIdentifier(node)) {
+    out.push(node);
+    return out;
+  }
+  if (t.isAssignmentPattern(node)) {
+    return targetIdentifiers(node.left, out);
+  }
+  if (t.isRestElement(node)) {
+    return targetIdentifiers(node.argument, out);
+  }
+  if (t.isArrayPattern(node)) {
+    for (const element of node.elements) {
+      if (element) targetIdentifiers(element, out);
+    }
+    return out;
+  }
+  if (t.isObjectPattern(node)) {
+    for (const property of node.properties) {
+      if (t.isRestElement(property)) {
+        targetIdentifiers(property.argument, out);
+      } else if (t.isObjectProperty(property)) {
+        targetIdentifiers(property.value, out);
+      }
+    }
+  }
+  return out;
+}
