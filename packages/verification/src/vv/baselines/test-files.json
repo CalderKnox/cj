@@ -242,6 +242,7 @@
     "packages/verification/src/wave8-vv-acceptance.test.ts": 26,
     "packages/verification/src/wave8-vv-harness-residual.test.ts": 15,
     "packages/verification/src/wave8-vv-orchestration.test.ts": 20,
-    "packages/verification/src/engine/improvement-p0c-runtime-boundary.test.ts": 13
+    "packages/verification/src/engine/improvement-p0c-runtime-boundary.test.ts": 13,
+    "packages/verification/src/engine/improvement-p0c-proof-obligations.test.ts": 4
   }
 }

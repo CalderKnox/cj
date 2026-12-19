@@ -12,6 +12,11 @@ import type {
   ProbeStep,
   ProbeValue,
 } from "./probes/types.js";
+import {
+  PROOF_OBLIGATIONS,
+  validateProofObligationMapping,
+} from "./proof-obligations.js";
+import type { ProofObligationIssue } from "./proof-obligations.js";
 
 const BUILT_IN_PROBES: readonly Probe[] = PROBES;
 
@@ -96,6 +101,23 @@ export function runProbes(
     }
   }
 
+  // 只有完整内置探针套件（无显式 filter / 自定义 probes）才声明
+  // proofObligations；诊断过滤与自定义探针返回 null，避免用部分执行
+  // 冒充完整证明义务通过。
+  const fullBuiltInRun =
+    options.probes === undefined && options.filter === undefined;
+  const mappingIssues = fullBuiltInRun
+    ? validateProofObligationMapping(PROBES, results)
+    : [];
+
+  for (let index = 0; index < mappingIssues.length; index++) {
+    const mappingIssue = mappingIssues[index];
+
+    if (mappingIssue) {
+      results.push(mappingFailureResult(mappingIssue, index));
+    }
+  }
+
   const passed = results.filter((entry) => entry.status === "pass").length;
   const failed = results.length - passed;
   const groups: Record<string, ProbeGroup> = {};
@@ -128,6 +150,24 @@ export function runProbes(
     durationMs: Date.now() - started,
     groups,
     results,
+    proofObligations: fullBuiltInRun
+      ? {
+          status: mappingIssues.length === 0 ? "pass" : "fail",
+          obligations: PROOF_OBLIGATIONS.map(
+            ({ id, title, probes, testFiles, lanes }) => ({
+              id,
+              title,
+              probes: probes.map(({ id: probeId, category }) => ({
+                id: probeId,
+                category,
+              })),
+              testFiles: [...testFiles],
+              lanes: [...lanes],
+            })
+          ),
+          issues: mappingIssues,
+        }
+      : null,
     digest: hashJson(
       results.map(
         ({
@@ -152,6 +192,26 @@ export function runProbes(
       )
     ),
   };
+}
+
+function mappingFailureResult(issue: ProofObligationIssue, index: number) {
+  const label = issue.probeId ?? issue.obligationId ?? "global";
+  const detail = issue.detail;
+
+  return {
+    id: `proof-obligation.${issue.code}.${label}.${index}`,
+    category: "proof-obligation",
+    description: detail,
+    status: "fail",
+    expected: "proof obligation mapping satisfied",
+    actual: `${issue.code}:${label}`,
+    valuesHash: hashJson([issue.code, issue.obligationId, issue.probeId]),
+    reason: detail,
+    durationMs: 0,
+    truncated: false,
+    timedOut: false,
+    asyncError: null,
+  } satisfies ProbeResult;
 }
 
 function restorationFailureResult(probe: Probe, base: ProbeResult | null) {

@@ -1,4 +1,10 @@
-import { createSandbox, hashJson, runProbes } from "@cj/engine";
+import { createSandbox, hashJson } from "@cj/engine";
+import {
+  PINNED_PROBE_IDS,
+  PINNED_PROBE_SET_HASH,
+  PROOF_OBLIGATIONS,
+  runProbes,
+} from "@cj/engine/verify/index.js";
 
 import { truncate } from "../harness/stable.js";
 import { messageOf } from "../lanes.js";
@@ -9,7 +15,12 @@ const RUNTIMES = ["quickjs", "vm"] as const;
 
 type Runtime = (typeof RUNTIMES)[number];
 /** engine lane 单个运行时的探针报告。 */
-export type EngineProbeReport = ReturnType<typeof runProbes>;
+export type EngineProbeReport = Omit<
+  ReturnType<typeof runProbes>,
+  "proofObligations"
+> & {
+  readonly proofObligations?: ReturnType<typeof runProbes>["proofObligations"];
+};
 /** engine lane 的探针报告映射。 */
 export type EngineReports = Partial<Record<Runtime, EngineProbeReport>>;
 type ProbeResult = EngineProbeReport["results"][number];
@@ -66,6 +77,8 @@ export const engineLane = {
           environmentHash: report.environmentHash,
         });
 
+        checkEngineProofObligations(runtime, report, findings, checks);
+
         for (const result of report.results.filter(
           (entry) => entry.status !== "pass"
         )) {
@@ -120,6 +133,79 @@ export const engineLane = {
   },
 };
 
+/**
+ * Engine lane 的 proof-obligation 门禁：完整内置套件必须给出 pass 的
+ * `proofObligations`、空问题列表、固定探针数量与固定探针集合哈希。
+ * 缺失 / 部分结果 / 哈希漂移都失败关闭。
+ */
+export function checkEngineProofObligations(
+  runtime: Runtime,
+  report: EngineProbeReport,
+  findings: LaneFinding[],
+  checks: EngineCheck[]
+) {
+  const problems: string[] = [];
+  const proof = report.proofObligations;
+
+  if (!proof || typeof proof !== "object") {
+    problems.push("proofObligations is missing");
+  } else {
+    if (proof.status !== "pass") {
+      problems.push(`proofObligations.status is ${String(proof.status)}`);
+    }
+
+    if (!Array.isArray(proof.issues) || proof.issues.length > 0) {
+      const count = Array.isArray(proof.issues) ? proof.issues.length : "?";
+      problems.push(`proofObligations.issues has ${String(count)} entries`);
+    }
+
+    if (
+      !Array.isArray(proof.obligations) ||
+      proof.obligations.length !== PROOF_OBLIGATIONS.length
+    ) {
+      const count = Array.isArray(proof.obligations)
+        ? proof.obligations.length
+        : "?";
+      problems.push(
+        `proofObligations.obligations has ${String(count)} entries (expected ${PROOF_OBLIGATIONS.length})`
+      );
+    }
+  }
+
+  if (report.probeSetHash !== PINNED_PROBE_SET_HASH) {
+    problems.push(
+      `probeSetHash ${report.probeSetHash} does not match pinned ${PINNED_PROBE_SET_HASH}`
+    );
+  }
+
+  if (report.total !== PINNED_PROBE_IDS.length) {
+    problems.push(
+      `probe count ${report.total} does not match pinned ${PINNED_PROBE_IDS.length}`
+    );
+  }
+
+  const status = problems.length === 0 ? "pass" : "fail";
+
+  checks.push({
+    id: `engine/${runtime}/proof-obligations`,
+    kind: "proof-obligations",
+    status,
+    expected: "pass",
+    actual: problems.length === 0 ? "pass" : problems.join("; "),
+  });
+
+  for (const problem of problems) {
+    findings.push({
+      severity: "error",
+      code: "engine-proof-obligation-failed",
+      file: `${runtime}:proofObligations`,
+      message: truncate(problem, 1000),
+    });
+  }
+
+  return status === "pass";
+}
+
 async function checkDeterminism(
   timeoutMs: number,
   reports: EngineReports,
@@ -146,6 +232,8 @@ async function checkDeterminism(
       const stable =
         repeat.digest === baseline.digest &&
         repeat.probeSetHash === baseline.probeSetHash &&
+        repeat.probeSetHash === PINNED_PROBE_SET_HASH &&
+        repeat.proofObligations?.status === "pass" &&
         repeat.environmentHash === baseline.environmentHash;
       checks.push({
         id:
