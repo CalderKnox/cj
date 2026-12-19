@@ -151,7 +151,13 @@ jobs:
             echo "::error::Trusted harness checkout is not clean; refusing to continue." >&2
             exit 1
           fi
-          if git -C .trusted ls-files -v | grep -qv '^H '; then
+          # Materialize ls-files first: the previous
+          # `git -C .trusted ls-files -v | grep -qv '^H '` form can fail open
+          # via SIGPIPE (141) under pipefail when grep exits on a matching line.
+          ls_files_tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/trusted-ls-files.$$.txt"
+          trap 'rm -f -- "$ls_files_tmp"' EXIT
+          git -C .trusted ls-files -v > "$ls_files_tmp"
+          if grep -qv '^H ' "$ls_files_tmp"; then
             echo "::error::Trusted harness checkout has assume-unchanged or skip-worktree entries; refusing to continue." >&2
             exit 1
           fi
