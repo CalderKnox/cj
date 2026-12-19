@@ -6,7 +6,7 @@
 
 ## [Unreleased]
 
-**最新条目结论（2026-12-20，第三轮并行精修批次）：公开 API、CLI 默认输出与变换默认开关保持兼容；26 项分析 IR / taint / 引擎运行时与序列化 / 恢复契约 / V&V 门禁 / 测试质量 / CI 工作流失败关闭修正已落地，本地 270 个测试文件 / 5,282 个测试、`tsc -b`、oxlint / oxfmt 与本体 SHACL + 14 条 ASK SPARQL 不变量通过；hosted CI / CodeQL / CD 结果待本批推送 `main` 后记录。** 交付证据见下方“并行精修批次（2026-12-20，第三轮：26 项失败关闭修正）”条目。
+**最新条目结论（2026-12-20，第三轮并行精修批次）：公开 API、CLI 默认输出与变换默认开关保持兼容；26 项分析 IR / taint / 引擎运行时与序列化 / 恢复契约 / V&V 门禁 / 测试质量 / CI 工作流失败关闭修正已落地，本地 270 个测试文件 / 5,282 个测试、`tsc -b`、oxlint / oxfmt 与本体 SHACL + 14 条 ASK SPARQL 不变量通过；推送 `main` 后 hosted CI（含可信六阶段 V&V 与 Node 矩阵）run `50542960357`、CodeQL run `50542960314` 与 CD run `50544251191` 均成功。** 交付证据见下方“并行精修批次（2026-12-20，第三轮：26 项失败关闭修正）”条目。
 
 - **上一条目结论（2026-12-20，第二轮并行精修批次）：** 公开 API、CLI 默认输出与变换默认开关保持兼容；22 项分析 / 运行时 / 恢复 / V&V / CI / 本体失败关闭修正已落地，本地 270 个测试文件 / 5,239 个测试、`tsc -b`、oxlint / oxfmt 与本体 SHACL + 14 条 ASK SPARQL 不变量通过；推送 `main` 后 hosted CI（含可信六阶段 V&V）run `50536127514`、CodeQL run `50536127509` 与 CD run `50537042883` 均成功。** 交付证据见下方“并行精修批次（2026-12-20，第二轮：22 项失败关闭修正）”条目。
 
@@ -51,7 +51,7 @@
 | 本体 | `open-ontologies` 合并图 validate / lint / SHACL 与 14 条 ASK 不变量通过；`ontology-facts.test.ts` 与 `docs-sync.test.ts` 21 个用例通过 |
 | 基线 | analysis LOC 47,715 → 47,974（+259，其中 IR 批次 +253、taint +6，`loc-budget.test.ts` 同步）；`test-files.json` 无需新增文件条目；`api.json`、检测基线与 V&V 阈值未变 |
 | 文档 | 同步 `program-analysis` / `analysis-ir` / `engine-verification` / `restore-spec` / `verification-validation` / `vv-runbook` / `status-registry` / `historical-residuals` 与 `.github/GITHUB.md`；移除两项已修复残余并登记两项新残余 |
-| Hosted 验证 | hosted CI / CodeQL / CD 待推送 `main` 后记录；完整真实语料 heavy 基准本地未运行 |
+| Hosted 验证 | 推送 `main` 后 CI（含可信六阶段 V&V 与 Node 22.18.0 / 24.11.0 / 24 / 26 矩阵）run `50542960357` 成功（13m05s）；CodeQL run `50542960314` 成功；CD run `50544251191` 成功；完整真实语料 heavy 基准本地未运行 |
 
 #### 变更详情
 
