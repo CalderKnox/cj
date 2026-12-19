@@ -237,10 +237,9 @@ export const TARGETED_MUTATIONS: readonly TargetedMutation[] = [
     edits: [
       {
         file: "packages/analysis/src/constraints.ts",
-        find: `  if (!collectionTruncated) {
-    for (const key of [...globalFacts.keys()].sort(compareText)) {`,
-        replace: `  if (collectionTruncated || !collectionTruncated) {
-    for (const key of [...globalFacts.keys()].sort(compareText)) {`,
+        find: `  const deductionBlocked =
+    collectionTruncated || opaque > 0 || contradictions.length > 0;`,
+        replace: `  const deductionBlocked = opaque > 0 || contradictions.length > 0;`,
       },
     ],
     targetedTests: [
@@ -249,7 +248,7 @@ export const TARGETED_MUTATIONS: readonly TargetedMutation[] = [
     expectedFailure: {
       file: "packages/verification/src/analysis/constraints-completeness.test.ts",
       testName:
-        /refuses every global deduction when collection is truncated while retaining evidence/,
+        /refuses global deductions when truncation drops later unknown observations/,
       message: /expected .* to deeply equal \[\]|deeply equal/,
     },
     rationale:

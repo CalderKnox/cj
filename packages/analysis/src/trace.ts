@@ -9,14 +9,18 @@
  * - 未观察到的静态调用 / sink 只记为 unobserved，不构成反证。
  */
 
+import { checkSchemaVersion } from "@cj/core/schema-versions.js";
 import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import { compareText } from "./cpg-graph.js";
+import { provenanceOf } from "./provenance.js";
+import type { AnalysisProvenance, AnalysisState } from "./provenance.js";
 
 const MAX_EVENTS = 20_000;
 
 /** Untrusted runtime trace input; every nested collection is normalized separately. */
 export interface TraceRecord {
+  readonly schemaVersion?: unknown;
   readonly sourceHash?: string | null;
   readonly complete?: boolean;
   readonly truncated?: boolean;
@@ -88,6 +92,8 @@ export interface NormalizedTrace {
   readonly taint: NormalizedTaintEvent[];
   readonly complete: boolean;
   readonly truncated: boolean;
+  readonly state: AnalysisState;
+  readonly provenance: AnalysisProvenance;
   readonly limitations: string[];
   readonly stats: {
     readonly calls: number;
@@ -191,12 +197,15 @@ interface TaintValidation {
 export interface TraceCrossValidation {
   readonly schemaVersion: 1;
   readonly engine: "cj-trace";
+  readonly sourceHash: string | null;
   readonly bound: boolean;
   readonly calls: CallValidation;
   readonly values: ValueValidation;
   readonly taint: TaintValidation;
   readonly findings: TraceFinding[];
   readonly complete: boolean;
+  readonly state: AnalysisState;
+  readonly provenance: AnalysisProvenance;
   readonly truncated: boolean;
   readonly limitations: string[];
 }
@@ -231,11 +240,27 @@ export function normalizeTrace(
   const validInput = isTraceRecord(value);
   const input: TraceRecord = validInput ? value : {};
   const budget = { remaining: positiveInteger(options.maxEvents, MAX_EVENTS) };
-  const expected = options.sourceHash ?? null;
+  const rawExpected: unknown = options.sourceHash;
+  const expected =
+    typeof rawExpected === "string" && rawExpected.length > 0
+      ? rawExpected
+      : null;
   const rawSourceHash: unknown = Reflect.get(input, "sourceHash");
-  const provided = typeof rawSourceHash === "string" ? rawSourceHash : null;
+  const provided =
+    typeof rawSourceHash === "string" && rawSourceHash.length > 0
+      ? rawSourceHash
+      : null;
   const limitations = new Set<string>();
-  const bound = expected == null || provided === expected;
+  // 失败关闭：缺少 / 空 / 不匹配的期望哈希都不能把外部 trace 绑定到当前源码。
+  const bound = expected !== null && provided !== null && provided === expected;
+  const rawSchemaVersion: unknown = Object.hasOwn(input, "schemaVersion")
+    ? Reflect.get(input, "schemaVersion")
+    : undefined;
+  const schemaCheck = checkSchemaVersion("analysis.trace", rawSchemaVersion);
+
+  if (!schemaCheck.ok) {
+    limitations.add("trace-schema-version");
+  }
 
   if (value != null && !validInput) {
     limitations.add("trace-malformed");
@@ -287,6 +312,20 @@ export function normalizeTrace(
     limitations
   );
   const truncated = input.truncated === true || limitations.has("trace-budget");
+  const limitationsList = [...limitations].sort();
+  const complete =
+    bound &&
+    input.complete === true &&
+    schemaCheck.ok &&
+    !truncated &&
+    !limitations.has("trace-malformed");
+  const provenance = provenanceOf({
+    sourceHash: provided,
+    binding: bound ? "bound" : "unbound",
+    complete,
+    truncated,
+    limitations: limitationsList,
+  });
   const result: NormalizedTrace = {
     schemaVersion: 1,
     engine: "cj-trace",
@@ -295,13 +334,11 @@ export function normalizeTrace(
     calls: calls.entries,
     values: values.entries,
     taint: taint.entries,
-    complete:
-      bound &&
-      input.complete === true &&
-      !truncated &&
-      !limitations.has("trace-malformed"),
+    complete,
     truncated,
-    limitations: [...limitations].sort(),
+    state: provenance.state,
+    provenance,
+    limitations: limitationsList,
     stats: {
       calls: calls.entries.length,
       values: values.entries.length,
@@ -362,24 +399,42 @@ export function crossValidateTrace(context: TraceValidationContext = {}) {
     limitations.add("trace-taint-unexplained");
   }
 
+  const limitationsList = [...limitations].sort();
+  const complete =
+    trace.bound === true &&
+    trace.complete === true &&
+    !limitations.has("trace-malformed") &&
+    calls.unmatched === 0 &&
+    calls.ambiguous === 0 &&
+    values.contradicted === 0 &&
+    taint.dynamicOnly === 0;
+  const provenance = provenanceOf({
+    sourceHash: trace.sourceHash,
+    binding: trace.bound === true ? "bound" : "unbound",
+    complete,
+    truncated: trace.truncated === true,
+    conflicts:
+      trace.bound === true
+        ? findings
+            .filter((entry) => entry.code === "trace/value-contradiction")
+            .map((entry) => entry.code)
+        : [],
+    limitations: limitationsList,
+  });
   const result: TraceCrossValidation = {
     schemaVersion: 1,
     engine: "cj-trace",
+    sourceHash: trace.sourceHash,
     bound: trace.bound === true,
     calls,
     values,
     taint,
     findings,
-    complete:
-      trace.bound === true &&
-      trace.complete === true &&
-      !limitations.has("trace-malformed") &&
-      calls.unmatched === 0 &&
-      calls.ambiguous === 0 &&
-      values.contradicted === 0 &&
-      taint.dynamicOnly === 0,
+    complete,
+    state: provenance.state,
+    provenance,
     truncated: trace.truncated === true,
-    limitations: [...limitations].sort(),
+    limitations: limitationsList,
   };
 
   return result;
@@ -898,12 +953,22 @@ function validatePreNormalizedTrace(value: NormalizedTrace | null | undefined) {
 
   if (!isTraceRecord(value)) {
     const fallback = normalizeTrace(null);
+    const limitationsList = [
+      ...new Set([...fallback.limitations, "trace-malformed"]),
+    ].sort();
+    const provenance = provenanceOf({
+      sourceHash: fallback.sourceHash,
+      binding: fallback.bound ? "bound" : "unbound",
+      complete: false,
+      truncated: fallback.truncated,
+      limitations: limitationsList,
+    });
     const malformed: NormalizedTrace = {
       ...fallback,
       complete: false,
-      limitations: [
-        ...new Set([...fallback.limitations, "trace-malformed"]),
-      ].sort(),
+      state: provenance.state,
+      provenance,
+      limitations: limitationsList,
     };
 
     return malformed;
@@ -911,6 +976,13 @@ function validatePreNormalizedTrace(value: NormalizedTrace | null | undefined) {
 
   const input: TraceRecord = value;
   const limitations = new Set<string>();
+  const rawSchemaVersion: unknown = Object.hasOwn(input, "schemaVersion")
+    ? Reflect.get(input, "schemaVersion")
+    : undefined;
+  const schemaCheck = checkSchemaVersion("analysis.trace", rawSchemaVersion);
+  if (!schemaCheck.ok) {
+    limitations.add("trace-schema-version");
+  }
   const rawLimitations: unknown = Reflect.get(input, "limitations");
 
   if (Array.isArray(rawLimitations)) {
@@ -977,22 +1049,63 @@ function validatePreNormalizedTrace(value: NormalizedTrace | null | undefined) {
   );
   const truncated =
     Reflect.get(input, "truncated") === true || limitations.has("trace-budget");
+  const sourceHash = stringField(input, "sourceHash");
+  const nonEmptyHash =
+    typeof sourceHash === "string" && sourceHash.length > 0 ? sourceHash : null;
+  const provenance = recordField(input, "provenance");
+  let provenanceBound = true;
 
+  if (provenance) {
+    const provenanceBinding = stringField(provenance, "binding");
+    const rawProvenanceHash: unknown = Reflect.get(provenance, "sourceHash");
+    const provenanceHash =
+      typeof rawProvenanceHash === "string" && rawProvenanceHash.length > 0
+        ? rawProvenanceHash
+        : null;
+
+    provenanceBound =
+      provenanceBinding === "bound" &&
+      provenanceHash !== null &&
+      provenanceHash === nonEmptyHash;
+  }
+
+  if (!provenanceBound) {
+    limitations.add("trace-unbound");
+  }
+
+  // 失败关闭：预归一化对象自报的 bound 只有在携带非空且一致的 sourceHash
+  // 时才能成立；伪造 bound:true + sourceHash:null 一律视为未绑定。
+  const bound =
+    Reflect.get(input, "bound") === true &&
+    nonEmptyHash !== null &&
+    provenanceBound;
+  const limitationsList = [...limitations].sort();
+  const complete =
+    Reflect.get(input, "complete") === true &&
+    bound &&
+    schemaCheck.ok &&
+    !truncated &&
+    !limitations.has("trace-malformed");
+  const normalizedProvenance = provenanceOf({
+    sourceHash: nonEmptyHash,
+    binding: bound ? "bound" : "unbound",
+    complete,
+    truncated,
+    limitations: limitationsList,
+  });
   const result: NormalizedTrace = {
     schemaVersion: 1,
     engine: "cj-trace",
-    sourceHash: stringField(input, "sourceHash"),
-    bound: Reflect.get(input, "bound") === true,
+    sourceHash: nonEmptyHash,
+    bound,
     calls: calls.entries,
     values: values.entries,
     taint: taint.entries,
-    complete:
-      Reflect.get(input, "complete") === true &&
-      Reflect.get(input, "bound") === true &&
-      !truncated &&
-      !limitations.has("trace-malformed"),
+    complete,
     truncated,
-    limitations: [...limitations].sort(),
+    state: normalizedProvenance.state,
+    provenance: normalizedProvenance,
+    limitations: limitationsList,
     stats: {
       calls: calls.entries.length,
       values: values.entries.length,

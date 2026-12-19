@@ -62,6 +62,7 @@ import { buildUnderstanding } from "./insight-understanding.js";
 import { scanPatterns } from "./patterns.js";
 import { createProbePlan } from "./probe-plan.js";
 import type { ProbeFinding } from "./probe-plan.js";
+import { mergeProvenance, provenanceOf, runProvenance } from "./provenance.js";
 import { uniqueSorted } from "./report.js";
 import { crossValidateTrace, normalizeTrace } from "./trace.js";
 import { inferTypes } from "./type-system.js";
@@ -259,11 +260,58 @@ export const investigate: Investigate = (input, options = {}) => {
     ...fuzz.limitations,
     ...(traceReport?.limitations ?? []),
   ]);
+  const sourceHash = internals.resolved.sourceHash ?? null;
+  const symbolicLayers = [...internals.symbolicResults.values()];
+  const symbolicProvenance =
+    report.analyses.includes("symbolic") && symbolicLayers.length > 0
+      ? mergeProvenance(
+          symbolicLayers.map((entry) => entry.provenance),
+          { sourceHash }
+        )
+      : null;
+  const constraintsProvenance = provenanceOf({
+    sourceHash,
+    binding: "not-applicable",
+    complete: collected.state === "complete" && solved.state === "complete",
+    truncated: collected.truncated || solved.truncated,
+    conflicts: solved.contradictions.map((entry) => entry.code),
+    limitations: [...collected.limitations, ...solved.limitations],
+  });
+  const dynamicReport = internals.dynamic ?? null;
+  const baseComplete =
+    judgement.complete && report.complete && understanding?.complete !== false;
+  const provenance = runProvenance(
+    {
+      dynamic: dynamicReport?.provenance ?? null,
+      trace: traceReport?.provenance ?? null,
+      cpg: cpg?.provenance ?? null,
+      symbolic: symbolicProvenance,
+      constraints: constraintsProvenance,
+    },
+    {
+      sourceHash,
+      complete: baseComplete,
+      truncated:
+        collected.truncated ||
+        solved.truncated ||
+        cpg?.truncated === true ||
+        traceReport?.truncated === true ||
+        dynamicReport?.provenance.truncated === true,
+      conflicts: [
+        ...judgement.reasons.filter(
+          (reason) => reason === "cross-layer-contradiction"
+        ),
+        ...(report.provenance?.conflicts ?? []),
+      ],
+      limitations,
+    }
+  );
+  const state = provenance.state;
 
   return {
     schemaVersion: INSIGHT_SCHEMA_VERSION,
     engine: "cj-insight",
-    sourceHash: internals.resolved.sourceHash ?? null,
+    sourceHash,
     verbs: INSIGHT_VERBS,
     capabilities,
     model: {
@@ -272,6 +320,9 @@ export const investigate: Investigate = (input, options = {}) => {
         ? {
             stats: cpg.stats,
             complete: cpg.complete,
+            state: cpg.state,
+            sourceHash: cpg.sourceHash,
+            provenance: cpg.provenance,
             structureComplete: cpg.structureComplete,
             callComplete: cpg.callComplete,
             dugComplete: cpg.dugComplete,
@@ -282,7 +333,7 @@ export const investigate: Investigate = (input, options = {}) => {
       mlir: tuning.mlir === true && cpg ? renderCPG(cpg) : null,
       controlFlow: { stats: cfa.stats, calls: cfa.calls },
       types: { stats: types.stats, complete: types.complete },
-      constraints: solved.stats,
+      constraints: { ...solved.stats, state: solved.state },
       patterns: {
         stats: patterns.stats,
         complete: patterns.complete,
@@ -299,6 +350,11 @@ export const investigate: Investigate = (input, options = {}) => {
             values: traceReport.values,
             taint: traceReport.taint,
             complete: traceReport.complete,
+            state: traceReport.state,
+            sourceHash: traceReport.sourceHash,
+            bound: traceReport.bound,
+            truncated: traceReport.truncated,
+            provenance: traceReport.provenance,
           }
         : null,
     },
@@ -318,10 +374,9 @@ export const investigate: Investigate = (input, options = {}) => {
       limitations: report.limitations.length,
     },
     ...(tuning.includeReport === true ? { report } : {}),
-    complete:
-      judgement.complete &&
-      report.complete &&
-      understanding?.complete !== false,
+    complete: state === "complete" && baseComplete,
+    state,
+    provenance,
     errors: report.errors,
     limitations,
   } satisfies InvestigationResult;
@@ -464,6 +519,8 @@ function insightsFromFindings(
     const cfgId = integerOrNull(finding.cfgId);
     const sinkNodeId = finding.sink?.nodeId;
     const nodeId = integerOrNull(finding.nodeId) ?? integerOrNull(sinkNodeId);
+    const dynamicFinding = code.startsWith("dynamic-");
+    const unboundDynamic = dynamicFinding && dynamicEvidenceUnbound(report);
     const evidence: InsightEvidence[] = [
       {
         kind: "finding",
@@ -503,25 +560,64 @@ function insightsFromFindings(
       });
     }
 
+    const explanation = explainFinding(finding, code, report, slice);
+    const dynamicProvenance = dynamicFinding
+      ? dynamicFindingProvenance(report)
+      : undefined;
+
     return {
       code,
       verb: verbOfFinding(code),
       severity: severityOfFinding(code),
-      confidence: finding.confidence ?? confidenceOfVerdict(code, report),
-      verdict: verdictOfFinding(code, report),
+      confidence: unboundDynamic
+        ? ("low" as const)
+        : (finding.confidence ?? confidenceOfVerdict(code, report)),
+      verdict: unboundDynamic
+        ? ("inconclusive" as const)
+        : verdictOfFinding(code, report),
       title: titleOfFinding(code),
-      explanation: explainFinding(finding, code, report, slice),
+      explanation: unboundDynamic
+        ? `Unbound runtime evidence cannot support a semantic conclusion: ${explanation}`
+        : explanation,
       location: locationOf(finding, cfgId, nodeId),
       subject: {
         bindingKey: finding.bindingKey ?? finding.sink?.bindingKey ?? null,
         accessPath: finding.source?.accessPath ?? finding.sink?.name ?? null,
       },
       evidence,
-      contradictory: isContradictory(code),
+      contradictory: unboundDynamic ? false : isContradictory(code),
+      ...(dynamicProvenance ? { provenance: dynamicProvenance } : {}),
     };
   });
 
   return insights;
+}
+
+function dynamicEvidenceUnbound(report: InvestigationReport) {
+  return dynamicFindingProvenance(report)?.binding === "unbound";
+}
+
+function dynamicFindingProvenance(report: InvestigationReport) {
+  const dynamic = report.dynamic ?? null;
+
+  if (!dynamic) {
+    return null;
+  }
+
+  const binding =
+    dynamic.provenance?.binding === "unbound" ||
+    dynamic.observations?.unbound === true
+      ? ("unbound" as const)
+      : dynamic.provenance?.binding === "bound"
+        ? ("bound" as const)
+        : ("not-applicable" as const);
+
+  return {
+    sources: ["dynamic"],
+    binding,
+    truncated: dynamic.provenance?.truncated === true,
+    conflicts: [...(dynamic.provenance?.conflicts ?? [])],
+  };
 }
 
 function insightsFromControlFlow(cfa: CFAResult) {
@@ -671,17 +767,20 @@ function insightsFromPatterns(patterns: PatternResult) {
 }
 
 function insightsFromTrace(trace: TraceReport) {
+  const bound = trace.bound === true;
   const insights: Insight[] = (trace.findings ?? []).map((finding) => ({
     code: finding.code,
     verb: "verify",
     severity: finding.severity,
-    confidence: "medium",
+    confidence: bound ? ("medium" as const) : ("low" as const),
     verdict:
-      finding.code === "trace/value-contradiction"
-        ? "inconclusive"
-        : "probable",
+      !bound || finding.code === "trace/value-contradiction"
+        ? ("inconclusive" as const)
+        : ("probable" as const),
     title: traceTitle(finding.code),
-    explanation: finding.message,
+    explanation: bound
+      ? finding.message
+      : `Unbound runtime trace cannot support a semantic conclusion: ${finding.message}`,
     location: {
       cfgId: null,
       nodeId: finding.nodeId ?? null,
@@ -693,7 +792,16 @@ function insightsFromTrace(trace: TraceReport) {
       accessPath: finding.name ?? null,
     },
     evidence: [{ kind: "trace", ref: finding.code, detail: finding.message }],
-    contradictory: finding.code === "trace/value-contradiction",
+    contradictory: bound && finding.code === "trace/value-contradiction",
+    provenance: {
+      sources: ["trace"],
+      binding: bound ? ("bound" as const) : ("unbound" as const),
+      truncated: trace.truncated === true,
+      conflicts:
+        bound && finding.code === "trace/value-contradiction"
+          ? [finding.code]
+          : [],
+    },
   }));
 
   return insights;
@@ -757,6 +865,12 @@ function insightsFromConstraints(
         detail: contradiction.code,
       })),
       contradictory: true,
+      provenance: {
+        sources: ["constraints"],
+        binding: "not-applicable" as const,
+        truncated: solved.truncated,
+        conflicts: [contradiction.code],
+      },
     });
   }
 
@@ -765,7 +879,14 @@ function insightsFromConstraints(
   // 停止生成全局 deductions，这里同样不输出 proven-*，只保留 constraint-budget
   // 说明证据不完整。仅推论输出上限触顶时仍输出已可靠建立的子集，截断通过
   // constraints-deduction-budget limitation 与降级的 complete/judgement 披露。
-  if (collected.complete && !solved.collectionTruncated) {
+  if (
+    collected.complete &&
+    collected.state === "complete" &&
+    !solved.collectionTruncated &&
+    solved.stats.opaque === 0 &&
+    solved.contradictions.length === 0 &&
+    solved.state !== "contradictory"
+  ) {
     for (const deduction of solved.deductions) {
       insights.push({
         code: `proven-${deduction.kind}`,
@@ -791,6 +912,12 @@ function insightsFromConstraints(
           detail: deduction.kind,
         })),
         contradictory: false,
+        provenance: {
+          sources: ["constraints"],
+          binding: "not-applicable" as const,
+          truncated: solved.truncated,
+          conflicts: [],
+        },
       });
     }
   } else {
@@ -812,6 +939,12 @@ function insightsFromConstraints(
       subject: { bindingKey: null, accessPath: null },
       evidence: [{ kind: "constraint", ref: "budget", detail: null }],
       contradictory: false,
+      provenance: {
+        sources: ["constraints"],
+        binding: "not-applicable" as const,
+        truncated: solved.truncated,
+        conflicts: solved.contradictions.map((entry) => entry.code),
+      },
     });
   }
 
@@ -865,6 +998,30 @@ function insightsFromCpg(report: InvestigationReport) {
     return [];
   }
 
+  const provenance = cpg.provenance
+    ? {
+        sources: ["cpg"],
+        binding: cpg.provenance.binding,
+        truncated: cpg.provenance.truncated,
+        conflicts: cpg.provenance.conflicts,
+      }
+    : (() => {
+        const derived = provenanceOf({
+          sourceHash: cpg.sourceHash ?? null,
+          binding: cpg.sourceHash == null ? "not-applicable" : "bound",
+          complete: cpg.complete,
+          truncated: cpg.truncated,
+          conflicts: (cpg.diagnostics ?? []).map((entry) => entry.code),
+          limitations: cpg.limitations,
+        });
+        return {
+          sources: ["cpg"],
+          binding: derived.binding,
+          truncated: derived.truncated,
+          conflicts: derived.conflicts,
+        };
+      })();
+
   const insights: Insight[] = (cpg.diagnostics ?? [])
     .slice(0, MAX_CPG_DIAGNOSTIC_INSIGHTS)
     .map((diagnostic) => ({
@@ -890,6 +1047,7 @@ function insightsFromCpg(report: InvestigationReport) {
         },
       ],
       contradictory: true,
+      provenance,
     }));
 
   if (cpg.complete === false && insights.length === 0) {
@@ -906,6 +1064,7 @@ function insightsFromCpg(report: InvestigationReport) {
       subject: { bindingKey: null, accessPath: null },
       evidence: [{ kind: "cpg", ref: "incomplete", detail: null }],
       contradictory: false,
+      provenance,
     });
   }
 

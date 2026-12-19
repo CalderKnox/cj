@@ -19,7 +19,6 @@ import type {
   DataflowFunctionSummary,
   DynamicLayerContext,
   DynamicLayerResult,
-  DynamicObservations,
   EmptyCpgReport,
   EmptyDynamicReport,
   FunctionAnalysesContext,
@@ -50,13 +49,14 @@ import {
 } from "./dynamic.js";
 import { classifyStatement, EFFECT_CATEGORIES } from "./effect-model.js";
 import { buildProgramIR } from "./ir.js";
+import { mergeProvenance, provenanceOf, runProvenance } from "./provenance.js";
 import {
   createAnalysisSummary,
   sortFindings,
   toSerializable,
   uniqueSorted,
 } from "./report.js";
-import { executeConcolically } from "./symbolic-concolic.js";
+import { runConcolicAnalyses } from "./symbolic-concolic-orchestration.js";
 import { executeSymbolically } from "./symbolic.js";
 import { analyzeTaint, createTaintSpec, summarizeTaint } from "./taint.js";
 import { ANALYSIS_LAYERS } from "./taxonomy.js";
@@ -71,6 +71,15 @@ const BUDGET_KEYS = [
   "maxDynamicEvents",
   "maxIterations",
 ] as const;
+
+const CONTRADICTION_CODES: ReadonlySet<string> = new Set([
+  "layer-disagreement",
+  "dynamic-contradiction",
+  "concolic-disagreement",
+  "symbolic-inconsistent",
+  "cpg-structure",
+  "constraint-contradiction",
+]);
 
 const parserPluginConfigs: (
   values: readonly string[] | undefined
@@ -218,6 +227,7 @@ export const runAnalysis: RunAnalysis = (input, options = {}) => {
     nodeOwners,
     budgets,
     errors,
+    sourceHash: resolved.sourceHash,
   });
 
   const taintFunctions: TaintFunctionSummary[] = [];
@@ -270,6 +280,7 @@ export const runAnalysis: RunAnalysis = (input, options = {}) => {
     callgraph,
     dataflowResults,
     errors,
+    sourceHash: resolved.sourceHash,
   });
   const cpgReport = cpg.report;
   limitations.push(...cpg.limitations);
@@ -325,6 +336,7 @@ export const runAnalysis: RunAnalysis = (input, options = {}) => {
 
   const report = assembleReport({
     resolved,
+    sourceHash: resolved.sourceHash,
     analyses,
     programCFG,
     callgraph,
@@ -385,6 +397,7 @@ export function analyzeProgram(
 function assembleReport(context: AssembleReportContext) {
   const {
     resolved,
+    sourceHash,
     analyses,
     programCFG,
     callgraph,
@@ -404,6 +417,43 @@ function assembleReport(context: AssembleReportContext) {
     errors,
     budgets,
   } = context;
+  const symbolicProvenance = mergeProvenance(
+    symbolicFunctions.map((entry) => entry.provenance),
+    { sourceHash }
+  );
+  const dynamicProvenance = dynamicRequested
+    ? (dynamicReport?.provenance ?? null)
+    : null;
+  const cpgProvenance = cpgRequested ? (cpgReport?.provenance ?? null) : null;
+  const dynamicUnbound = dynamicProvenance?.binding === "unbound";
+  const layerConflicts = [
+    ...mergedFindings
+      .filter(
+        (finding) =>
+          CONTRADICTION_CODES.has(finding.code ?? "") &&
+          !(dynamicUnbound && String(finding.code ?? "").startsWith("dynamic-"))
+      )
+      .map((finding) => String(finding.code)),
+    ...(hybrid?.disagreements.map((entry) => entry.code) ?? []),
+    ...(cpgReport?.diagnostics.map((entry) => entry.code) ?? []),
+  ];
+  const provenance = runProvenance(
+    {
+      symbolic: analyses.includes("symbolic") ? symbolicProvenance : null,
+      cpg: cpgProvenance,
+      dynamic: dynamicProvenance,
+    },
+    {
+      sourceHash,
+      complete: analysisComplete,
+      truncated:
+        symbolicFunctions.some((entry) => entry.truncated) ||
+        cpgReport?.truncated === true ||
+        dynamicReport?.provenance.truncated === true,
+      conflicts: layerConflicts,
+      limitations: uniqueSorted(mergedLimitations),
+    }
+  );
   const report = {
     schemaVersion: 1,
     engine: "cj-analysis",
@@ -489,6 +539,8 @@ function assembleReport(context: AssembleReportContext) {
     findings: mergedFindings,
     limitations: mergedLimitations,
     complete: analysisComplete,
+    state: provenance.state,
+    provenance,
     errors,
     budgets,
   };
@@ -506,6 +558,7 @@ function buildCpgReport(context: CpgReportContext) {
     callgraph,
     dataflowResults,
     errors,
+    sourceHash,
   } = context;
 
   if (!cpgRequested) {
@@ -518,6 +571,7 @@ function buildCpgReport(context: CpgReportContext) {
       ir: programIR,
       callgraph: callgraph ?? undefined,
       dataflowById: dataflowResults,
+      sourceHash,
     })
   );
 
@@ -525,7 +579,7 @@ function buildCpgReport(context: CpgReportContext) {
     return { report, limitations: report.limitations };
   }
 
-  return { report: emptyCpgReport(), limitations: ["cpg-failed"] };
+  return { report: emptyCpgReport(sourceHash), limitations: ["cpg-failed"] };
 }
 
 /** 动态证据层：只消费注入的观察，不执行输入。 */
@@ -556,7 +610,13 @@ function analyzeDynamicLayer(context: DynamicLayerContext) {
     // 未通过源码指纹 / 完整性校验的观察不能驱动 concolic 预测。
     const concolicResults =
       normalized.complete === true
-        ? runConcolicAnalyses(programCFG, normalized, budgets, errors)
+        ? runConcolicAnalyses(
+            programCFG,
+            normalized,
+            budgets,
+            errors,
+            runSafely
+          )
         : new Map<number, ConcolicResult>();
 
     // 归一化后的证据同时交给洞察引擎的类型层复用：指纹校验、去重、
@@ -580,11 +640,11 @@ function analyzeDynamicLayer(context: DynamicLayerContext) {
       findings.push(...report.findings);
       limitations.push(...report.limitations);
     } else {
-      report = emptyDynamicReport("dynamic-failed");
+      report = emptyDynamicReport("dynamic-failed", sourceHash);
       limitations.push("dynamic-failed");
     }
   } else if (dynamicRequested) {
-    report = emptyDynamicReport("dynamic-no-observations");
+    report = emptyDynamicReport("dynamic-no-observations", sourceHash);
     limitations.push("dynamic-no-observations");
   }
 
@@ -607,7 +667,7 @@ function runFunctionAnalyses(
   analyses: readonly string[],
   context: FunctionAnalysesContext
 ) {
-  const { referencesById, nodeOwners, budgets, errors } = context;
+  const { referencesById, nodeOwners, budgets, errors, sourceHash } = context;
   const dataflowFunctions: DataflowFunctionSummary[] = [];
   const abstractFunctions: AbstractFunctionSummary[] = [];
   const symbolicFunctions: SymbolicFunctionSummary[] = [];
@@ -693,6 +753,7 @@ function runFunctionAnalyses(
       const result = runSafely("symbolic", errors, () =>
         executeSymbolically(cfg, {
           budgets,
+          sourceHash,
         })
       );
 
@@ -710,6 +771,8 @@ function runFunctionAnalyses(
           prunedBranches: result.prunedBranches.length,
           truncated: result.truncated,
           complete: result.complete,
+          state: result.state,
+          provenance: result.provenance,
           findings: layerFindings,
           limitations: result.limitations,
         });
@@ -740,7 +803,9 @@ function isProgramPath(input: AnalysisInput): input is NodePath<t.Program> {
 }
 
 function optionSourceHash(options: RunAnalysisOptions) {
-  return typeof options.sourceHash === "string" ? options.sourceHash : null;
+  return typeof options.sourceHash === "string" && options.sourceHash.length > 0
+    ? options.sourceHash
+    : null;
 }
 
 function resolveProgram(input: AnalysisInput, options: RunAnalysisOptions) {
@@ -962,6 +1027,7 @@ function compactCallGraph(callgraph: CallGraph) {
       resolved: [...entry.resolved],
       resolution: entry.resolution,
       reason: entry.reason ?? null,
+      reasonCode: entry.reasonCode ?? null,
     })),
     edges: callgraph.edges.map((entry) => ({ ...entry })),
     unresolvedCalls: callgraph.unresolvedCalls.map((entry) => ({
@@ -971,6 +1037,7 @@ function compactCallGraph(callgraph: CallGraph) {
       name: entry.name,
       resolution: entry.resolution,
       reason: entry.reason ?? null,
+      reasonCode: entry.reasonCode ?? null,
     })),
     summaries: toSerializable(callgraph.summaries),
   };
@@ -1033,94 +1100,17 @@ function requestedComplete(
   return true;
 }
 
-/**
- * 用观察到的具体输入运行 concolic 路径预测。
- *
- * 只对显式提供了输入的 Program / 函数运行；没有输入时不产生证据，避免把
- * “没有具体值”误当作“已经验证”。
- */
-function runConcolicAnalyses(
-  programCFG: ProgramCFGResult,
-  observations: DynamicObservations | null,
-  budgets: ResolvedAnalysisBudgets,
-  errors: AnalysisError[]
-) {
-  const results = new Map<number, ConcolicResult>();
-  const inputs = observations?.inputs;
+function emptyCpgReport(sourceHash: string | null = null) {
+  const limitations = ["cpg-failed"];
+  const provenance = provenanceOf({
+    sourceHash,
+    binding: sourceHash == null ? "not-applicable" : "bound",
+    complete: false,
+    truncated: false,
+    conflicts: ["cpg-failed"],
+    limitations,
+  });
 
-  if (!inputs) {
-    return results;
-  }
-
-  if (Object.keys(inputs.globals ?? {}).length > 0) {
-    const result = runSafely("concolic", errors, () =>
-      executeConcolically(programCFG.program, {
-        inputs: { globals: inputs.globals },
-        budgets,
-      })
-    );
-
-    if (result) {
-      results.set(programCFG.program.id, result);
-    }
-  }
-
-  for (const cfg of programCFG.functions) {
-    if (cfg.kind !== "function") {
-      continue;
-    }
-
-    const entry =
-      ownFunctionInput(inputs.functions, cfg.id) ??
-      (cfg.name ? ownFunctionInput(inputs.functions, cfg.name) : undefined);
-
-    if (!entry) {
-      continue;
-    }
-
-    const args = Array.isArray(entry)
-      ? entry
-      : typeof entry === "object" && entry !== null
-        ? Object.hasOwn(entry, "args")
-          ? Reflect.get(entry, "args")
-          : undefined
-        : undefined;
-
-    if (!Array.isArray(args)) {
-      continue;
-    }
-
-    const result = runSafely("concolic", errors, () =>
-      executeConcolically(cfg, { inputs: { args }, budgets })
-    );
-
-    if (result) {
-      results.set(cfg.id, result);
-    }
-  }
-
-  return results;
-}
-
-type DynamicFunctionInputs = NonNullable<
-  DynamicObservations["inputs"]
->["functions"];
-
-function ownFunctionInput(
-  functions: DynamicFunctionInputs | null | undefined,
-  key: string | number
-) {
-  const property = String(key);
-
-  return functions &&
-    typeof functions === "object" &&
-    !Array.isArray(functions) &&
-    Object.hasOwn(functions, property)
-    ? Reflect.get(functions, property)
-    : undefined;
-}
-
-function emptyCpgReport() {
   return {
     schemaVersion: 1,
     version: CPG_VERSION,
@@ -1145,12 +1135,27 @@ function emptyCpgReport() {
     cdgComplete: false,
     diagnostics: [],
     complete: false,
+    state: provenance.state,
+    sourceHash,
+    provenance,
     truncated: false,
-    limitations: ["cpg-failed"],
+    limitations,
   } satisfies EmptyCpgReport;
 }
 
-function emptyDynamicReport(limitation: string) {
+function emptyDynamicReport(
+  limitation: string,
+  sourceHash: string | null = null
+) {
+  const limitations = [limitation];
+  const provenance = provenanceOf({
+    sourceHash,
+    binding: "unbound",
+    complete: false,
+    truncated: false,
+    limitations,
+  });
+
   return {
     schemaVersion: 1,
     observations: null,
@@ -1178,8 +1183,10 @@ function emptyDynamicReport(limitation: string) {
       limitations: [],
     },
     findings: [],
-    limitations: [limitation],
+    limitations,
     complete: false,
+    state: provenance.state,
+    provenance,
   } satisfies EmptyDynamicReport;
 }
 

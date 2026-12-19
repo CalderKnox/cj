@@ -13,6 +13,7 @@ import type {
   NormalizedDynamicObservations,
 } from "./dynamic.js";
 import type { buildProgramIR } from "./ir.js";
+import type { AnalysisProvenance, AnalysisState } from "./provenance.js";
 import type { executeConcolically } from "./symbolic-concolic.js";
 import type { executeSymbolically } from "./symbolic.js";
 import type { TaintAnalysisOptions } from "./taint-types.js";
@@ -151,6 +152,8 @@ export interface SymbolicFunctionSummary {
   readonly prunedBranches: number;
   readonly truncated: boolean;
   readonly complete: boolean;
+  readonly state: AnalysisState;
+  readonly provenance: AnalysisProvenance;
   readonly findings: AnalysisFinding[];
   readonly limitations: AnalysisLimitation[];
 }
@@ -204,6 +207,7 @@ export interface FunctionAnalysesContext {
   readonly nodeOwners: ReadonlyMap<number, ProgramCFG>;
   readonly budgets: ResolvedAnalysisBudgets;
   readonly errors: AnalysisError[];
+  readonly sourceHash: string | null;
 }
 
 /** Aggregated outputs of per-function layers. */
@@ -252,6 +256,8 @@ export interface EmptyDynamicReport {
   readonly findings: never[];
   readonly limitations: string[];
   readonly complete: false;
+  readonly state: AnalysisState;
+  readonly provenance: AnalysisProvenance;
 }
 
 /** Dynamic report, including fail-closed stubs. */
@@ -304,6 +310,9 @@ export interface EmptyCpgReport {
   readonly cdgComplete: false;
   readonly diagnostics: never[];
   readonly complete: false;
+  readonly state: AnalysisState;
+  readonly sourceHash: string | null;
+  readonly provenance: AnalysisProvenance;
   readonly truncated: false;
   readonly limitations: string[];
 }
@@ -320,11 +329,13 @@ export interface CpgReportContext {
   readonly callgraph: CallGraph | null;
   readonly dataflowResults: ReadonlyMap<number, DataflowResult>;
   readonly errors: AnalysisError[];
+  readonly sourceHash: string | null;
 }
 
 /** Inputs for stable final report assembly. */
 export interface AssembleReportContext {
   readonly resolved: ResolvedProgram;
+  readonly sourceHash: string | null;
   readonly analyses: readonly string[];
   readonly programCFG: ProgramCFGResult;
   readonly callgraph: CallGraph | null;

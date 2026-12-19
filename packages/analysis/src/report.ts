@@ -10,6 +10,8 @@
  * 摘要**不参与** pass 的删除决定，只作为可审计证据。
  */
 
+import type { AnalysisProvenance, AnalysisState } from "./provenance.js";
+
 /**
  * 把可能含 Map / Set / NodePath 的值转换为 JSON 安全结构。
  */
@@ -300,6 +302,8 @@ interface AnalysisSummaryInput {
   readonly dynamic: DynamicSummary | null;
   readonly budgets: Readonly<Record<string, number | undefined>>;
   readonly cpg?: CpgSummary | null;
+  readonly state?: AnalysisState;
+  readonly provenance?: AnalysisProvenance;
 }
 
 /** 按 cfg / node / layer / code 稳定排序 findings。 */
@@ -412,6 +416,8 @@ export function createAnalysisSummary(report: AnalysisSummaryInput) {
     schemaVersion: 1,
     engine: "cj-analysis",
     complete: report.complete,
+    state: report.state ?? (report.complete ? "complete" : "degraded"),
+    provenance: report.provenance ?? null,
     analyses: [...report.analyses],
     functions: report.functions.length,
     effects: report.effects

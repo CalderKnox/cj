@@ -164,7 +164,8 @@
             "accessPath": "o#b0.m",
             "resolved": ["fn1"],
             "resolution": "method",
-            "reason": null
+            "reason": null,
+            "reasonCode": null
           }
         ],
         "edges": [
@@ -245,6 +246,20 @@
       "findings": [],
       "limitations": ["unresolved-calls"],
       "complete": false,
+      "state": "degraded",
+      "provenance": {
+        "sourceHash": "fbcbe6fe71e0efb9",
+        "binding": "not-applicable",
+        "truncated": false,
+        "conflicts": [],
+        "limitations": ["unresolved-calls"],
+        "state": "degraded",
+        "layers": {
+          "symbolic": null,
+          "cpg": null,
+          "dynamic": null
+        }
+      },
       "errors": [],
       "budgets": {
         "maxPaths": 64,
@@ -257,6 +272,20 @@
         "schemaVersion": 1,
         "engine": "cj-analysis",
         "complete": false,
+        "state": "degraded",
+        "provenance": {
+          "sourceHash": "fbcbe6fe71e0efb9",
+          "binding": "not-applicable",
+          "truncated": false,
+          "conflicts": [],
+          "limitations": ["unresolved-calls"],
+          "state": "degraded",
+          "layers": {
+            "symbolic": null,
+            "cpg": null,
+            "dynamic": null
+          }
+        },
         "analyses": ["abstract", "callgraph"],
         "functions": 2,
         "effects": {
@@ -472,7 +501,8 @@
             "accessPath": "f#b0",
             "resolved": ["fn1"],
             "resolution": "direct",
-            "reason": null
+            "reason": null,
+            "reasonCode": null
           }
         ],
         "edges": [
@@ -576,6 +606,15 @@
             "prunedBranches": 0,
             "truncated": false,
             "complete": false,
+            "state": "degraded",
+            "provenance": {
+              "sourceHash": "9a90576e57d01ee8",
+              "binding": "bound",
+              "truncated": false,
+              "conflicts": [],
+              "limitations": ["unresolved-call"],
+              "state": "degraded"
+            },
             "findings": [],
             "limitations": ["unresolved-call"]
           },
@@ -588,6 +627,15 @@
             "prunedBranches": 0,
             "truncated": false,
             "complete": true,
+            "state": "complete",
+            "provenance": {
+              "sourceHash": "9a90576e57d01ee8",
+              "binding": "bound",
+              "truncated": false,
+              "conflicts": [],
+              "limitations": [],
+              "state": "complete"
+            },
             "findings": [],
             "limitations": []
           }
@@ -614,6 +662,30 @@
         "函数声明提升按入口单一定义建模，重复声明不区分"
       ],
       "complete": false,
+      "state": "degraded",
+      "provenance": {
+        "sourceHash": "9a90576e57d01ee8",
+        "binding": "bound",
+        "truncated": false,
+        "conflicts": [],
+        "limitations": [
+          "unresolved-call",
+          "函数声明提升按入口单一定义建模，重复声明不区分"
+        ],
+        "state": "degraded",
+        "layers": {
+          "symbolic": {
+            "sourceHash": "9a90576e57d01ee8",
+            "binding": "bound",
+            "truncated": false,
+            "conflicts": [],
+            "limitations": ["unresolved-call"],
+            "state": "degraded"
+          },
+          "cpg": null,
+          "dynamic": null
+        }
+      },
       "errors": [],
       "budgets": {
         "maxPaths": 64,
@@ -626,6 +698,30 @@
         "schemaVersion": 1,
         "engine": "cj-analysis",
         "complete": false,
+        "state": "degraded",
+        "provenance": {
+          "sourceHash": "9a90576e57d01ee8",
+          "binding": "bound",
+          "truncated": false,
+          "conflicts": [],
+          "limitations": [
+            "unresolved-call",
+            "函数声明提升按入口单一定义建模，重复声明不区分"
+          ],
+          "state": "degraded",
+          "layers": {
+            "symbolic": {
+              "sourceHash": "9a90576e57d01ee8",
+              "binding": "bound",
+              "truncated": false,
+              "conflicts": [],
+              "limitations": ["unresolved-call"],
+              "state": "degraded"
+            },
+            "cpg": null,
+            "dynamic": null
+          }
+        },
         "analyses": ["dataflow", "abstract", "symbolic", "callgraph"],
         "functions": 2,
         "effects": {
@@ -844,7 +940,8 @@
             "accessPath": "global:document.write",
             "resolved": [],
             "resolution": "unresolved",
-            "reason": "non-literal-object"
+            "reason": "non-literal-object",
+            "reasonCode": "call/unbound"
           }
         ],
         "edges": [
@@ -862,7 +959,8 @@
             "nodeId": 3,
             "name": "write",
             "resolution": "unresolved",
-            "reason": "non-literal-object"
+            "reason": "non-literal-object",
+            "reasonCode": "call/unbound"
           }
         ],
         "summaries": [
@@ -1057,6 +1155,20 @@
       ],
       "limitations": ["interprocedural-incomplete", "unresolved-calls"],
       "complete": false,
+      "state": "degraded",
+      "provenance": {
+        "sourceHash": "a16fe3866fd0b57b",
+        "binding": "not-applicable",
+        "truncated": false,
+        "conflicts": [],
+        "limitations": ["interprocedural-incomplete", "unresolved-calls"],
+        "state": "degraded",
+        "layers": {
+          "symbolic": null,
+          "cpg": null,
+          "dynamic": null
+        }
+      },
       "errors": [],
       "budgets": {
         "maxPaths": 64,
@@ -1069,6 +1181,20 @@
         "schemaVersion": 1,
         "engine": "cj-analysis",
         "complete": false,
+        "state": "degraded",
+        "provenance": {
+          "sourceHash": "a16fe3866fd0b57b",
+          "binding": "not-applicable",
+          "truncated": false,
+          "conflicts": [],
+          "limitations": ["interprocedural-incomplete", "unresolved-calls"],
+          "state": "degraded",
+          "layers": {
+            "symbolic": null,
+            "cpg": null,
+            "dynamic": null
+          }
+        },
         "analyses": ["callgraph", "taint"],
         "functions": 1,
         "effects": {
@@ -1296,6 +1422,15 @@
             "prunedBranches": 1,
             "truncated": false,
             "complete": true,
+            "state": "complete",
+            "provenance": {
+              "sourceHash": "fecccb8e84feb1ab",
+              "binding": "bound",
+              "truncated": false,
+              "conflicts": [],
+              "limitations": [],
+              "state": "complete"
+            },
             "findings": [
               {
                 "code": "pruned-branch",
@@ -1362,6 +1497,27 @@
       ],
       "limitations": [],
       "complete": true,
+      "state": "complete",
+      "provenance": {
+        "sourceHash": "fecccb8e84feb1ab",
+        "binding": "bound",
+        "truncated": false,
+        "conflicts": [],
+        "limitations": [],
+        "state": "complete",
+        "layers": {
+          "symbolic": {
+            "sourceHash": "fecccb8e84feb1ab",
+            "binding": "bound",
+            "truncated": false,
+            "conflicts": [],
+            "limitations": [],
+            "state": "complete"
+          },
+          "cpg": null,
+          "dynamic": null
+        }
+      },
       "errors": [],
       "budgets": {
         "maxPaths": 64,
@@ -1374,6 +1530,27 @@
         "schemaVersion": 1,
         "engine": "cj-analysis",
         "complete": true,
+        "state": "complete",
+        "provenance": {
+          "sourceHash": "fecccb8e84feb1ab",
+          "binding": "bound",
+          "truncated": false,
+          "conflicts": [],
+          "limitations": [],
+          "state": "complete",
+          "layers": {
+            "symbolic": {
+              "sourceHash": "fecccb8e84feb1ab",
+              "binding": "bound",
+              "truncated": false,
+              "conflicts": [],
+              "limitations": [],
+              "state": "complete"
+            },
+            "cpg": null,
+            "dynamic": null
+          }
+        },
         "analyses": ["abstract", "symbolic"],
         "functions": 1,
         "effects": {

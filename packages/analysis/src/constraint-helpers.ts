@@ -85,9 +85,9 @@ export function proposeDeductions(
 ) {
   const deductions: ConstraintDeduction[] = [];
 
-  // 至少一个程序点上值是 unknown：不能把“唯一记录到的常量”当成
-  // “所有观察一致”。
-  if (fact.unknownObservations > 0) {
+  // 至少一个程序点上值是 unknown，或该事实发生过矛盾：不能把“唯一记录到的
+  // 常量”当成“所有观察一致”。
+  if (fact.unknownObservations > 0 || fact.contradicted) {
     return deductions;
   }
 

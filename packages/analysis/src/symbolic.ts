@@ -2,6 +2,8 @@ import * as t from "@babel/types";
 import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import type { FunctionCFG, CFGNode } from "./cfg.js";
+import { provenanceOf } from "./provenance.js";
+import type { AnalysisProvenance, AnalysisState } from "./provenance.js";
 import { collectClosureWriteKeys } from "./references.js";
 import { evaluateSymbolic } from "./symbolic-evaluate.js";
 import { isFeasible } from "./symbolic-feasibility.js";
@@ -63,6 +65,7 @@ export interface SymbolicOptions {
   readonly includeObservations?: boolean;
   readonly seed?: SymbolicSeed | null;
   readonly capturedKeys?: readonly string[];
+  readonly sourceHash?: string | null;
 }
 
 /** 路径分支。 */
@@ -128,6 +131,9 @@ export interface SymbolicResult {
   readonly explorations: number;
   readonly limitations: string[];
   readonly complete: boolean;
+  readonly state: AnalysisState;
+  readonly sourceHash: string | null;
+  readonly provenance: AnalysisProvenance;
 }
 
 interface RunState {
@@ -382,6 +388,22 @@ export function executeSymbolically(
   if (indeterminate) {
     limitations.add("indeterminate-path");
   }
+  const limitationsList = [...limitations].sort();
+  const complete =
+    !truncated &&
+    !ctx.sawCall &&
+    !ctx.sawImplicitEffect &&
+    !hasTry &&
+    !indeterminate;
+  const sourceHash =
+    typeof options.sourceHash === "string" ? options.sourceHash : null;
+  const provenance = provenanceOf({
+    sourceHash,
+    binding: sourceHash == null ? "not-applicable" : "bound",
+    complete,
+    truncated,
+    limitations: limitationsList,
+  });
   const result: SymbolicResult = {
     cfg,
     paths,
@@ -389,13 +411,11 @@ export function executeSymbolically(
     infeasiblePaths,
     truncated,
     explorations: steps,
-    limitations: [...limitations].sort(),
-    complete:
-      !truncated &&
-      !ctx.sawCall &&
-      !ctx.sawImplicitEffect &&
-      !hasTry &&
-      !indeterminate,
+    limitations: limitationsList,
+    complete,
+    state: provenance.state,
+    sourceHash,
+    provenance,
   };
   return result;
 }

@@ -161,7 +161,20 @@ const ANALYSIS = path.resolve(
 // WP05 constraint collection completeness (2026-12-18): solver stops global
 // deductions when collectionTruncated and documents output-cap semantics;
 // measured +11 lines (46,417 to 46,428).
-const BASELINE = 46428;
+// Improvement plan 1 P1-E (2026-12-19): unified complete/degraded/contradictory
+// analysis state and provenance, conservative call/jump reason codes, reduction
+// effect matrix wiring and opt-in parse-cache metrics; measured 47,436
+// (46,428 to 47,436) with acceptance/refusal tests and no relaxed analysis gate.
+// Improvement plan 1 gate split (2026-12-19): moved dynamic-scope, constraint
+// collection and concolic orchestration helpers to dedicated helper modules to
+// satisfy the 1,300-line file gate; measured +40 (47,436 to 47,476) with
+// identical behavior and hashes.
+// Improvement plan 1 adversarial review (2026-12-19): fail-closed trace binding
+// (non-empty expected/matching hash, forged pre-normalized rejection), analysis
+// library schemaVersion validation for dynamic/trace, unbound dynamic
+// contradiction suppression and trace capability gating; measured +97
+// (47,476 to 47,573) with accept/reject tests and no relaxed analysis gate.
+const BASELINE = 47573;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));

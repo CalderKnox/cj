@@ -1,8 +1,11 @@
+import { checkSchemaVersion } from "@cj/core/schema-versions.js";
 import type { DynamicValue } from "@cj/core/shared/boundary-values.js";
 import { positiveInteger } from "@cj/core/shared/budgets.js";
 
 import type { AbstractInterpretationResult } from "./abstract-interpretation.js";
 import type { FunctionCFG, CFGNode } from "./cfg.js";
+import { provenanceOf } from "./provenance.js";
+import type { AnalysisProvenance, AnalysisState } from "./provenance.js";
 import { toSerializable, uniqueSorted } from "./report.js";
 import type { ConcolicResult } from "./symbolic-concolic.js";
 import type { SymbolicResult } from "./symbolic.js";
@@ -98,7 +101,14 @@ export interface DynamicInputProjection {
 
 /** 动态观察错误。 */
 export interface DynamicError {
-  readonly code: "dynamic-stale" | "invalid-branch" | "invalid-taint";
+  readonly code:
+    // oxlint-disable-next-line sonarjs/max-union-size -- stable parsing + registry schema error codes
+    | "dynamic-stale"
+    | "invalid-branch"
+    | "invalid-taint"
+    | "CJ_SCHEMA_KIND_UNKNOWN"
+    | "CJ_SCHEMA_VERSION_INVALID"
+    | "CJ_SCHEMA_VERSION_UNSUPPORTED";
   readonly message: string;
 }
 
@@ -114,6 +124,8 @@ export interface NormalizedDynamicObservations {
   readonly complete: boolean;
   readonly truncated: boolean;
   readonly unbound: boolean;
+  readonly state: AnalysisState;
+  readonly provenance: AnalysisProvenance;
   readonly errors: DynamicError[];
   readonly limitations: string[];
 }
@@ -254,6 +266,8 @@ export interface DynamicValidationResult {
   readonly findings: DynamicFinding[];
   readonly limitations: string[];
   readonly complete: boolean;
+  readonly state: AnalysisState;
+  readonly provenance: AnalysisProvenance;
 }
 
 /** 源码指纹：FNV-1a 64 位，纯函数、跨平台稳定。 */
@@ -283,6 +297,17 @@ export function normalizeDynamicObservations(
     typeof input.sourceHash === "string" ? input.sourceHash : null;
   const errors: DynamicError[] = [];
   const limitations: string[] = [];
+  const rawSchemaVersion: unknown =
+    input !== null &&
+    typeof input === "object" &&
+    Object.hasOwn(input, "schemaVersion")
+      ? Reflect.get(input, "schemaVersion")
+      : undefined;
+  const schemaCheck = checkSchemaVersion("analysis.dynamic", rawSchemaVersion);
+  if (!schemaCheck.ok) {
+    errors.push({ code: schemaCheck.code, message: schemaCheck.message });
+    limitations.push("dynamic-schema-version");
+  }
   let truncated = input.truncated === true;
   const unbound =
     !providedHash || !expectedHash || providedHash !== expectedHash;
@@ -328,10 +353,19 @@ export function normalizeDynamicObservations(
   // complete 必须由观察者显式声明为 true；缺省 / 伪值一律视为不完整。
   const complete =
     input.complete === true && !truncated && !unbound && errors.length === 0;
+  const limitationsList = uniqueSorted(limitations);
+  const provenance = provenanceOf({
+    sourceHash: providedHash,
+    binding: unbound ? "unbound" : "bound",
+    complete,
+    truncated,
+    limitations: limitationsList,
+  });
   const result: NormalizedDynamicObservations = {
-    schemaVersion: Number.isInteger(input.schemaVersion)
-      ? (input.schemaVersion ?? 1)
-      : 1,
+    schemaVersion:
+      schemaCheck.ok && typeof schemaCheck.value === "number"
+        ? schemaCheck.value
+        : 1,
     runtime: typeof input.runtime === "string" ? input.runtime : null,
     seed: toSerializable(input.seed),
     sourceHash: providedHash,
@@ -341,8 +375,10 @@ export function normalizeDynamicObservations(
     complete,
     truncated,
     unbound,
+    state: provenance.state,
+    provenance,
     errors,
-    limitations: uniqueSorted(limitations),
+    limitations: limitationsList,
   };
   return result;
 }
@@ -503,33 +539,38 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
   let refined = 0;
   let contradicted = 0;
   const contradictions: DynamicContradiction[] = [];
-  for (const key of [...observed.keys()].sort(compareNodeKeys)) {
-    const entry = observed.get(key);
-    if (!entry) {
-      continue;
-    }
-    const abstractEntry = abstractResults.get(entry.cfg.id);
-    const abstractVerdict =
-      abstractEntry?.branchFeasibility instanceof Map
-        ? abstractEntry.branchFeasibility.get(entry.node.id)
-        : undefined;
-    const symbolicInfeasible = infeasibleDirections(
-      symbolicResults.get(entry.cfg.id),
-      entry.node.id
-    );
-    const comparison = compareObservedEntry(
-      entry,
-      abstractVerdict,
-      symbolicInfeasible
-    );
-    compared += 1;
-    if (comparison.contradiction) {
-      contradicted += 1;
-      contradictions.push(comparison.contradiction);
-    } else if (comparison.outcome === "confirmed") {
-      confirmed += 1;
-    } else if (comparison.outcome === "refined") {
-      refined += 1;
+  // 未绑定观察不能支持任何语义结论（尤其是矛盾裁决）：跳过与静态证明的
+  // 比较，让 findings / counts / summary 保持一致，同时保留 provenance
+  // 的 unbound + degraded 披露。
+  if (!observations.unbound) {
+    for (const key of [...observed.keys()].sort(compareNodeKeys)) {
+      const entry = observed.get(key);
+      if (!entry) {
+        continue;
+      }
+      const abstractEntry = abstractResults.get(entry.cfg.id);
+      const abstractVerdict =
+        abstractEntry?.branchFeasibility instanceof Map
+          ? abstractEntry.branchFeasibility.get(entry.node.id)
+          : undefined;
+      const symbolicInfeasible = infeasibleDirections(
+        symbolicResults.get(entry.cfg.id),
+        entry.node.id
+      );
+      const comparison = compareObservedEntry(
+        entry,
+        abstractVerdict,
+        symbolicInfeasible
+      );
+      compared += 1;
+      if (comparison.contradiction) {
+        contradicted += 1;
+        contradictions.push(comparison.contradiction);
+      } else if (comparison.outcome === "confirmed") {
+        confirmed += 1;
+      } else if (comparison.outcome === "refined") {
+        refined += 1;
+      }
     }
   }
   findings.push(...contradictions);
@@ -568,6 +609,17 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
     observations.errors.length === 0 &&
     !limitations.includes("dynamic-no-events") &&
     !limitations.includes("concolic-unobserved");
+  const limitationsList = uniqueSorted(limitations);
+  const provenance = provenanceOf({
+    sourceHash: observations.sourceHash,
+    binding: observations.unbound ? "unbound" : "bound",
+    complete,
+    truncated: observations.truncated,
+    conflicts: observations.unbound
+      ? []
+      : contradictions.map((entry) => entry.code),
+    limitations: limitationsList,
+  });
   const result: DynamicValidationResult = {
     schemaVersion: 1,
     observations: {
@@ -598,8 +650,10 @@ export function crossValidateDynamic(options: DynamicValidationOptions = {}) {
     },
     concolic,
     findings,
-    limitations: uniqueSorted(limitations),
+    limitations: limitationsList,
     complete,
+    state: provenance.state,
+    provenance,
   };
   return result;
 }

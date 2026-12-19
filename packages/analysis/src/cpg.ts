@@ -34,6 +34,7 @@ import {
 import { buildProgramIR } from "./ir.js";
 import { isFunctionNode } from "./op-ast.js";
 import { rootSymbolOf } from "./op-symbol.js";
+import { provenanceOf } from "./provenance.js";
 
 /**
  * 代码属性图（CPG）：把已有的结构层、引用层、数据流层与过程间层投影成
@@ -120,6 +121,16 @@ export interface CPGGraph {
 export interface CPGResult extends CPGGraph {
   readonly diagnostics: CpgDiagnostic[];
   readonly complete: boolean;
+  readonly state: "complete" | "degraded" | "contradictory";
+  readonly sourceHash: string | null;
+  readonly provenance: {
+    readonly sourceHash: string | null;
+    readonly binding: "bound" | "unbound" | "not-applicable";
+    readonly truncated: boolean;
+    readonly conflicts: readonly string[];
+    readonly limitations: readonly string[];
+    readonly state: "complete" | "degraded" | "contradictory";
+  };
   readonly truncated: boolean;
   readonly limitations: string[];
 }
@@ -137,6 +148,7 @@ export interface BuildCPGOptions {
   readonly maxCaptureEdges?: number;
   readonly cdg?: boolean;
   readonly flow?: boolean;
+  readonly sourceHash?: string | null;
 }
 
 /**
@@ -277,18 +289,33 @@ export function buildCPG(
     state.limitations.add(diagnostic.code);
   }
 
+  const limitationsList = [...state.limitations].sort(compareText);
+  const sourceHash =
+    typeof options.sourceHash === "string" ? options.sourceHash : null;
+  const complete =
+    structureComplete &&
+    callComplete &&
+    dugComplete &&
+    cdgFinalComplete !== false &&
+    verification.complete &&
+    state.limitations.size === 0;
+  const provenance = provenanceOf({
+    sourceHash,
+    binding: sourceHash == null ? "not-applicable" : "bound",
+    complete,
+    truncated: state.truncated,
+    conflicts: verification.diagnostics.map((entry) => entry.code),
+    limitations: limitationsList,
+  });
   const result: CPGResult = {
     ...graph,
     diagnostics: verification.diagnostics,
-    complete:
-      structureComplete &&
-      callComplete &&
-      dugComplete &&
-      cdgFinalComplete !== false &&
-      verification.complete &&
-      state.limitations.size === 0,
+    complete,
+    state: provenance.state,
+    sourceHash,
+    provenance,
     truncated: state.truncated,
-    limitations: [...state.limitations].sort(compareText),
+    limitations: limitationsList,
   };
 
   return result;

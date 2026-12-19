@@ -11,6 +11,7 @@ import type {
   InsightVerdict,
   InvestigationReport,
   JudgementContext,
+  InsightProvenance,
 } from "./insight-types.js";
 
 const SEVERITY_RANK: Readonly<Record<InsightSeverity, number>> = {
@@ -90,6 +91,7 @@ function mergePair(left: Insight, right: Insight) {
 
   const leftEvidence = Array.isArray(left.evidence) ? left.evidence : [];
   const rightEvidence = Array.isArray(right.evidence) ? right.evidence : [];
+  const provenance = mergeProvenance(left.provenance, right.provenance);
 
   return {
     ...winner,
@@ -98,7 +100,38 @@ function mergePair(left: Insight, right: Insight) {
     confidence,
     contradictory: left.contradictory === true || right.contradictory === true,
     evidence: dedupeEvidence([...leftEvidence, ...rightEvidence]),
+    ...(provenance ? { provenance } : {}),
   };
+}
+
+function mergeProvenance(
+  left: InsightProvenance | undefined,
+  right: InsightProvenance | undefined
+) {
+  if (!left && !right) {
+    return null;
+  }
+
+  const entries = [left, right].filter(
+    (entry): entry is InsightProvenance => entry != null
+  );
+  const binding = entries.some((entry) => entry.binding === "unbound")
+    ? "unbound"
+    : entries.some((entry) => entry.binding === "bound")
+      ? "bound"
+      : "not-applicable";
+  const merged: InsightProvenance = {
+    sources: [...new Set(entries.flatMap((entry) => entry.sources))].sort(
+      compareText
+    ),
+    binding,
+    truncated: entries.some((entry) => entry.truncated),
+    conflicts: [...new Set(entries.flatMap((entry) => entry.conflicts))].sort(
+      compareText
+    ),
+  };
+
+  return merged;
 }
 
 function compareMergeIdentity(left: Insight, right: Insight) {
@@ -242,6 +275,7 @@ export function judgeInsights(
 
   return {
     assessment,
+    state: contradictory ? "contradictory" : degraded ? "degraded" : "complete",
     risk,
     counts,
     complete: !contradictory && !degraded,

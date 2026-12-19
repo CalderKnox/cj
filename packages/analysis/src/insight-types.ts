@@ -18,6 +18,12 @@ import type {
 import type { buildUnderstanding } from "./insight-understanding.js";
 import type { PatternScanResult } from "./patterns.js";
 import type { createProbePlan } from "./probe-plan.js";
+import type {
+  AnalysisProvenance,
+  AnalysisState,
+  BindingState,
+  RunProvenance,
+} from "./provenance.js";
 import type { TraceCrossValidation, TraceRecord } from "./trace.js";
 import type { inferTypes } from "./type-system.js";
 
@@ -58,6 +64,14 @@ export interface InsightSubject {
   readonly accessPath: string | null;
 }
 
+/** 单条洞察的来源证明（合并时保留）。 */
+export interface InsightProvenance {
+  readonly sources: readonly string[];
+  readonly binding: BindingState;
+  readonly truncated: boolean;
+  readonly conflicts: readonly string[];
+}
+
 /** One interpreted insight emitted by the engine. */
 export interface Insight {
   readonly id?: string;
@@ -72,6 +86,7 @@ export interface Insight {
   readonly subject: InsightSubject;
   readonly evidence: InsightEvidence[];
   readonly contradictory: boolean;
+  readonly provenance?: InsightProvenance;
 }
 
 /** Per-verdict and per-severity counts. */
@@ -89,6 +104,7 @@ export interface InsightCounts {
 /** Final bounded judgement for one investigation. */
 export interface InsightJudgement {
   readonly assessment: "sound-within-bounds" | "degraded" | "contradictory";
+  readonly state: AnalysisState;
   readonly risk: "low" | "medium" | "high";
   readonly counts: InsightCounts;
   readonly complete: boolean;
@@ -197,6 +213,9 @@ export interface InsightModel {
   readonly cpg: {
     readonly stats: CpgReportView["stats"];
     readonly complete: boolean;
+    readonly state: AnalysisState;
+    readonly sourceHash: string | null;
+    readonly provenance: AnalysisProvenance;
     readonly structureComplete: boolean;
     readonly callComplete: boolean;
     readonly dugComplete: boolean;
@@ -212,7 +231,9 @@ export interface InsightModel {
     readonly stats: TypeSystemResult["stats"];
     readonly complete: boolean;
   };
-  readonly constraints: ConstraintSolution["stats"];
+  readonly constraints: ConstraintSolution["stats"] & {
+    readonly state: AnalysisState;
+  };
   readonly patterns: {
     readonly stats: PatternResult["stats"];
     readonly complete: boolean;
@@ -228,6 +249,11 @@ export interface InsightModel {
     readonly values: TraceReport["values"];
     readonly taint: TraceReport["taint"];
     readonly complete: boolean;
+    readonly state: AnalysisState;
+    readonly sourceHash: string | null;
+    readonly bound: boolean;
+    readonly truncated: boolean;
+    readonly provenance: AnalysisProvenance;
   } | null;
 }
 
@@ -256,6 +282,8 @@ export interface InvestigationResult {
   };
   readonly report?: InvestigationReport;
   readonly complete: boolean;
+  readonly state: AnalysisState;
+  readonly provenance: RunProvenance;
   readonly errors: readonly AnalysisError[];
   readonly limitations: string[];
 }

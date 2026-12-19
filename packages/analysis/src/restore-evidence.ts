@@ -23,6 +23,7 @@ import type {
   InvestigateOptions,
 } from "./insight-types.js";
 import { investigate } from "./insight.js";
+import { provenanceOf } from "./provenance.js";
 
 /** 证据 schema 版本。 */
 export const RESTORE_EVIDENCE_VERSION = 1;
@@ -191,6 +192,26 @@ export function createRestoreEvidence(
       : assessment === "sound-within-bounds"
         ? "low"
         : "medium";
+  const limitations = [
+    ...new Set([
+      ...(result.limitations ?? []),
+      ...(truncatedAny ? ["restore-evidence-truncated"] : []),
+    ]),
+  ].sort();
+  const baseComplete =
+    result.complete === true &&
+    !truncatedAny &&
+    assessment === "sound-within-bounds";
+  const provenance = provenanceOf({
+    sourceHash: result.sourceHash ?? null,
+    binding: result.provenance?.binding ?? "not-applicable",
+    complete: baseComplete,
+    truncated: truncatedAny || result.provenance?.truncated === true,
+    conflicts: result.provenance?.conflicts ?? [],
+    limitations,
+    contradictory: assessment === "contradictory",
+  });
+  const state = provenance.state;
 
   return {
     schemaVersion: 1,
@@ -198,13 +219,16 @@ export function createRestoreEvidence(
     engine: "cj-restore-evidence",
     sourceHash: result.sourceHash ?? null,
     assessment,
+    state,
+    provenance,
     risk,
     // 截断的只读证据不能声明 complete：下游 audit 依赖该标志判断
     // “是否已经看完证据”，静默截断会把它提升成完整证明。
-    complete: result.complete === true && !truncatedAny,
+    complete: state === "complete" && baseComplete,
     truncated,
     judgement: {
       assessment,
+      state: result.judgement?.state ?? state,
       risk,
       complete: judgementComplete,
       counts: { ...result.judgement?.counts },
@@ -256,16 +280,15 @@ export function createRestoreEvidence(
           values: { ...result.trace.values },
           taint: { ...result.trace.taint },
           complete: result.trace.complete === true,
+          bound: result.trace.bound === true,
+          state: result.trace.state,
+          sourceHash: result.trace.sourceHash ?? null,
+          provenance: result.trace.provenance,
         }
       : null,
     probes: probes.map(compactProbe),
     seeds: seeds.map(compactSeed),
-    limitations: [
-      ...new Set([
-        ...(result.limitations ?? []),
-        ...(truncatedAny ? ["restore-evidence-truncated"] : []),
-      ]),
-    ].sort(),
+    limitations,
   };
 }
 

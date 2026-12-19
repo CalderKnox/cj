@@ -1,5 +1,7 @@
 import { dependencyCycles } from "@cj/core/shared/graph-traversal.js";
 
+import type { AnalysisState } from "./provenance.js";
+
 /**
  * 洞察引擎的能力分类：按“回答什么问题”而不是“用了什么算法”划分。
  *
@@ -46,6 +48,7 @@ export interface CapabilitySummary {
   status: CapabilityStatus;
   available: boolean;
   complete: boolean | null | undefined;
+  state: AnalysisState;
 }
 
 /** 分类清单的结构问题。 */
@@ -73,6 +76,8 @@ interface ReportView {
 
 interface TraceView extends LayerStateView {
   taint: LayerStateView;
+  bound?: boolean;
+  provenance?: { readonly binding?: string } | null;
 }
 
 /** 推导能力状态所需的各层结果视图。 */
@@ -446,7 +451,12 @@ export function summarizeCapabilities(context: CapabilityContext) {
     [
       "investigate/dynamic-taint",
       context.trace
-        ? { available: true, complete: context.trace.taint.complete === true }
+        ? {
+            available: true,
+            complete:
+              traceIsBound(context.trace) &&
+              context.trace.taint.complete === true,
+          }
         : stateOf(context.report.dynamic),
     ],
     [
@@ -478,15 +488,18 @@ export function summarizeCapabilities(context: CapabilityContext) {
       available: true,
       complete: null,
     };
-
-    return {
+    const summary: CapabilitySummary = {
       id: capability.id,
       verb: capability.verb,
       question: capability.question,
       status: capability.status,
       available: state.available,
       complete: state.complete,
+      state:
+        state.available && state.complete === true ? "complete" : "degraded",
     };
+
+    return summary;
   });
 }
 
@@ -496,4 +509,12 @@ function stateOf(layer: LayerStateView | null | undefined) {
   }
 
   return { available: true, complete: layer.complete === true };
+}
+
+function traceIsBound(trace: TraceView) {
+  if (trace.provenance != null) {
+    return trace.provenance.binding === "bound" && trace.bound !== false;
+  }
+
+  return trace.bound === true;
 }

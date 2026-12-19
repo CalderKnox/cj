@@ -100,6 +100,7 @@ export interface CallOp extends CallOpView {
   readonly resolution: string;
   readonly targets: readonly string[];
   readonly reason: string | null;
+  readonly reasonCode: string | null;
   readonly inputs: {
     readonly callee: string | null;
     readonly receiver: string | null;
@@ -409,7 +410,7 @@ function buildCallOp(
   const attributes: IRAttributes = { ...identity };
   const outcome = context
     ? resolveCall(identity, callPath, context)
-    : { resolution: "none", resolved: [], reason: null };
+    : { resolution: "none", resolved: [], reason: null, reasonCode: null };
   return freezeOp({
     opName: JS_CALL,
     id,
@@ -425,6 +426,7 @@ function buildCallOp(
     resolution: outcome.resolution,
     targets: outcome.resolved,
     reason: outcome.reason,
+    reasonCode: outcome.reasonCode,
     inputs: {
       callee: identity.accessPath,
       receiver: identity.receiverPath,
@@ -473,6 +475,7 @@ function buildTaggedTemplateOp(
     resolution: "unresolved",
     targets: [],
     reason: "unsupported-callee",
+    reasonCode: "call/unsupported",
     inputs: {
       callee: tagged.tagAccessPath,
       receiver: null,

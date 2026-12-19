@@ -1,5 +1,6 @@
 import type { AbstractInterpretationResult } from "./abstract-interpretation.js";
 import type { ProgramCFGResult } from "./cfg.js";
+import type { AnalysisState } from "./provenance.js";
 import type { SymbolicConstant, SymbolicValue } from "./symbolic-shared.js";
 import type { SymbolicResult } from "./symbolic.js";
 import type { TypeSystemResult } from "./type-system.js";
@@ -81,6 +82,7 @@ export interface ConstraintCollectionResult {
   readonly constraints: CollectedConstraint[];
   readonly truncated: boolean;
   readonly complete: boolean;
+  readonly state: AnalysisState;
   readonly limitations: string[];
   readonly stats: ConstraintCollectionStats;
 }
@@ -145,6 +147,7 @@ export interface ConstraintSolveResult {
   readonly contradictions: ConstraintContradiction[];
   readonly stats: ConstraintSolveStats;
   readonly complete: boolean;
+  readonly state: AnalysisState;
   readonly truncated: boolean;
   readonly collectionTruncated: boolean;
   readonly limitations: string[];
@@ -183,6 +186,7 @@ export interface ConstraintFact {
   readonly mayTruthiness: Set<Truthiness>;
   readonly ranges: RangeEntry[];
   unknownObservations: number;
+  contradicted: boolean;
   nullish: boolean;
   lower: NumericBound | null;
   upper: NumericBound | null;

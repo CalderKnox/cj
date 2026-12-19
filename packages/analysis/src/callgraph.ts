@@ -54,6 +54,7 @@ export interface CallGraphCall {
   readonly resolved: readonly string[];
   readonly resolution: CallResolutionKind;
   readonly reason: string | null;
+  readonly reasonCode: string | null;
   readonly argumentAccessPaths: readonly (string | null)[];
   readonly loc: SourceLocation | null;
 }
@@ -210,6 +211,7 @@ export function buildCallGraph(
       resolved: targetResult.targets,
       resolution,
       reason: op.reason,
+      reasonCode: op.reasonCode ?? null,
       argumentAccessPaths: [...fields.argumentAccessPaths],
       loc: fields.loc,
     };

@@ -84,12 +84,13 @@ describe(normalizeTrace, () => {
   it("does not truncate when the shared budget is exactly exhausted", () => {
     const trace = normalizeTrace(
       {
+        sourceHash: "abc",
         complete: true,
         calls: [{ name: "a", line: 1 }],
         values: [{ name: "x", type: "number", line: 2 }],
         taint: [{ sink: { name: "eval", line: 3 } }],
       },
-      { maxEvents: 3 }
+      { sourceHash: "abc", maxEvents: 3 }
     );
 
     expect(trace.calls).toHaveLength(1);
@@ -114,10 +115,16 @@ describe(crossValidateTrace, () => {
       throw new Error("fixture has no call to g");
     }
 
-    const trace = normalizeTrace({
-      complete: true,
-      calls: [{ name: "g", nodeId: call.nodeId, line: call.loc?.start?.line }],
-    });
+    const trace = normalizeTrace(
+      {
+        sourceHash: "abc",
+        complete: true,
+        calls: [
+          { name: "g", nodeId: call.nodeId, line: call.loc?.start?.line },
+        ],
+      },
+      { sourceHash: "abc" }
+    );
     const report = crossValidateTrace({ trace, callgraph });
 
     expect(report.calls.matched).toBe(1);
@@ -126,11 +133,15 @@ describe(crossValidateTrace, () => {
   });
 
   it("flags unmatched calls and type contradictions", () => {
-    const trace = normalizeTrace({
-      complete: true,
-      calls: [{ name: "notStatic", line: 9 }],
-      values: [{ name: "x", type: "string", line: 3 }],
-    });
+    const trace = normalizeTrace(
+      {
+        sourceHash: "abc",
+        complete: true,
+        calls: [{ name: "notStatic", line: 9 }],
+        values: [{ name: "x", type: "string", line: 3 }],
+      },
+      { sourceHash: "abc" }
+    );
     const report = crossValidateTrace({
       trace,
       callgraph: { calls: [] },
@@ -155,10 +166,14 @@ describe(crossValidateTrace, () => {
   });
 
   it("corroborates runtime taint against static findings", () => {
-    const trace = normalizeTrace({
-      complete: true,
-      taint: [{ sink: { name: "eval", line: 4 } }],
-    });
+    const trace = normalizeTrace(
+      {
+        sourceHash: "abc",
+        complete: true,
+        taint: [{ sink: { name: "eval", line: 4 } }],
+      },
+      { sourceHash: "abc" }
+    );
     const report = crossValidateTrace({
       trace,
       taintFindings: [{ sink: { name: "eval", loc: { start: { line: 4 } } } }],
@@ -209,13 +224,17 @@ describe(crossValidateTrace, () => {
   });
 
   it("counts unobserved static sinks by finding, not by event", () => {
-    const trace = normalizeTrace({
-      complete: true,
-      taint: [
-        { sink: { name: "eval", line: 4 } },
-        { sink: { name: "eval", line: 5 } },
-      ],
-    });
+    const trace = normalizeTrace(
+      {
+        sourceHash: "abc",
+        complete: true,
+        taint: [
+          { sink: { name: "eval", line: 4 } },
+          { sink: { name: "eval", line: 5 } },
+        ],
+      },
+      { sourceHash: "abc" }
+    );
     const first = { sink: { name: "eval", loc: { start: { line: 4 } } } };
     const second = {
       sink: { name: "innerHTML", loc: { start: { line: 9 } } },
