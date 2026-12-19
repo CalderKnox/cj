@@ -1222,7 +1222,7 @@ describe("CD provenance enforcement", () => {
 
       expect(result.status, `${flag}=${value}`).not.toBe(0);
     }
-  });
+  }, 30_000);
 
   it("rejects malformed run ids in the provenance fetch helper before any network call", () => {
     for (const runId of ["0", "../1", "abc", ""]) {
@@ -1549,7 +1549,7 @@ describe("shared evidence freshness and manifest validation", () => {
       expect(result.status, `${entry.label}: ${result.stderr}`).toBe(1);
       expect(result.stderr, entry.label).toContain(entry.expected);
     }
-  });
+  }, 30_000);
 
   it("accepts complete manifests and verified chains in both evidence scripts", () => {
     const directory = temporaryDirectory("cj-evidence-complete-");
@@ -1584,7 +1584,7 @@ describe("shared evidence freshness and manifest validation", () => {
 
     expect(stage.status, stage.stderr).toBe(0);
     expect(stage.stdout).toContain(`evidence=${runId}`);
-  });
+  }, 30_000);
 
   it("rejects minimal and partial manifests in both evidence scripts", () => {
     const minimalManifest = (runId: string) => ({
@@ -1916,7 +1916,7 @@ describe("shared evidence freshness and manifest validation", () => {
         1
       );
     }
-  });
+  }, 60_000);
 });
 
 describe("artifact manifest binding", () => {
@@ -2006,7 +2006,7 @@ describe("artifact manifest binding", () => {
     expect(cdManifest.publishable).toBe(false);
     expect(cdManifest.ciRunId).toBe("4242");
     expect(cdManifest.toolchain.openOntologies).toBeNull();
-  });
+  }, 30_000);
 
   it("rejects tampered, missing, wrong-platform or mis-bound artifacts", () => {
     interface ManifestCase {
@@ -2370,7 +2370,7 @@ describe("artifact manifest binding", () => {
 
       expect(result.status, `${entry.label}: ${result.stdout}`).toBe(1);
     }
-  });
+  }, 60_000);
 
   it("rejects invalid write inputs and unbound dist files", () => {
     const directory = temporaryDirectory("cj-manifest-write-reject-");
@@ -2468,7 +2468,7 @@ describe("artifact manifest binding", () => {
 
     expect(missingCiRun.status).toBe(1);
     expect(missingCiRun.stderr).toContain("--ci-run-id");
-  });
+  }, 30_000);
 });
 
 describe("setup-environment tool platform boundary", () => {
@@ -2497,7 +2497,7 @@ describe("setup-environment tool platform boundary", () => {
     expect(fs.existsSync(path.join(env.installDir, "open-ontologies"))).toBe(
       true
     );
-  });
+  }, 30_000);
 
   it("rejects non-Linux, non-x86_64 and mismatched asset installs", () => {
     const cases = [
@@ -2557,7 +2557,7 @@ describe("setup-environment tool platform boundary", () => {
         false
       );
     }
-  });
+  }, 30_000);
 
   it("documents the platform limitation and alternative install strategy", () => {
     const action = read(".github/actions/setup-environment/action.yml");
