@@ -139,13 +139,74 @@ function buildOp(context: LowerContext, layout: OpLayout, path: LowerPath) {
 
   op.segments = {};
 
-  for (const field of layout.fields) {
+  for (const field of loweringFields(layout, node)) {
     op.segments[field.field] = fillField(context, op, path, field);
   }
 
   op.operands = flattenSegments(op.segments, layout.fields);
 
   return registerOp(context.module, op);
+}
+
+/** 运行期求值顺序与布局字段顺序不一致时的字段顺序。 */
+function loweringFields(layout: OpLayout, node: t.Node | null) {
+  if (
+    layout.name === "jsir.variable_declarator" &&
+    t.isVariableDeclarator(node)
+  ) {
+    return reorderFields(layout.fields, ["init", "id"]);
+  }
+
+  if (layout.name === "jsir.assignment_pattern_ref") {
+    return reorderFields(layout.fields, ["right", "left"]);
+  }
+
+  if (
+    layout.name === "jsir.assignment_expression" &&
+    t.isAssignmentExpression(node) &&
+    isDestructuringTarget(node.left)
+  ) {
+    return reorderFields(layout.fields, ["right", "left"]);
+  }
+
+  return layout.fields;
+}
+
+/** 把指定字段提前，其余字段保持相对顺序。 */
+function reorderFields(
+  fields: readonly LayoutField[],
+  leading: readonly string[]
+) {
+  const ordered: LayoutField[] = [];
+
+  for (const name of leading) {
+    const field = fields.find((entry) => entry.field === name);
+
+    if (field) {
+      ordered.push(field);
+    }
+  }
+
+  for (const field of fields) {
+    if (!leading.includes(field.field)) {
+      ordered.push(field);
+    }
+  }
+
+  return ordered;
+}
+
+/** 解构赋值目标（对象 / 数组模式）先求值右侧。 */
+function isDestructuringTarget(node: t.Node | null | undefined): boolean {
+  if (!node) {
+    return false;
+  }
+
+  if (t.isParenthesizedExpression(node)) {
+    return isDestructuringTarget(node.expression);
+  }
+
+  return t.isObjectPattern(node) || t.isArrayPattern(node);
 }
 
 /** 读取 op 的结构属性。 */
@@ -194,14 +255,23 @@ function fillField(
         : (field.role ?? field.kind);
 
     if (field.variadic) {
-      return childrenOf(path, field.field).map((child) =>
-        lowerElement(context, child, role)
-      );
+      return childrenOf(path, field.field).map((child) => {
+        const lowered = lowerElement(context, child, role);
+
+        emitCoercionBoundary(context, op, path, field, child, lowered);
+
+        return lowered;
+      });
     }
 
     const child = childOf(path, field.field);
+    const lowered = child ? lowerExpression(context, child, role) : null;
 
-    return child ? lowerExpression(context, child, role) : null;
+    if (child) {
+      emitCoercionBoundary(context, op, path, field, child, lowered);
+    }
+
+    return lowered;
   }
 
   if (field.kind === "stmt_or_expr" || field.kind === "stmt_or_ref") {
@@ -358,6 +428,63 @@ function fillExprRegion(
   });
 
   context.block = saved;
+}
+
+/** 计算键与模板插值的 ToPropertyKey / ToString 强制转换边界。 */
+function emitCoercionBoundary(
+  context: LowerContext,
+  op: ReturnType<typeof createOp>,
+  path: LowerPath,
+  field: LayoutField,
+  child: LowerPath,
+  value: IRValue | null
+) {
+  if (!value || !needsCoercionBoundary(op.name, path, field)) {
+    return;
+  }
+
+  addOp(context.module, {
+    name: "jsir.coercion_boundary",
+    block: context.block,
+    operands: [value],
+    segments: { value },
+    span: spanOf(child.node),
+    result: false,
+  });
+}
+
+/** 判断字段求值后是否需要紧邻的强制转换边界。 */
+function needsCoercionBoundary(
+  parentName: string,
+  path: LowerPath,
+  field: LayoutField
+) {
+  if (parentName === "jsir.template_literal" && field.field === "expressions") {
+    return !isTaggedTemplateQuasi(path);
+  }
+
+  return (
+    isComputed(path) && (field.field === "key" || field.role === "property")
+  );
+}
+
+/** 标签模板的替换值不做字符串强制转换。 */
+function isTaggedTemplateQuasi(path: LowerPath) {
+  const parentPath: unknown = Reflect.get(path, "parentPath");
+
+  if (!parentPath || typeof parentPath !== "object") {
+    return false;
+  }
+
+  const parentNode: unknown = Reflect.get(parentPath, "node");
+
+  if (!t.isNode(parentNode)) {
+    return false;
+  }
+
+  return (
+    t.isTaggedTemplateExpression(parentNode) && parentNode.quasi === path.node
+  );
 }
 
 /** 判断节点类型是否只有语句角色。 */

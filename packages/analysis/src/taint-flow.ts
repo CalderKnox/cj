@@ -462,6 +462,7 @@ function evaluateMemberChainSideEffects(
   ctx: TaintEvaluationContext
 ) {
   let current: NodePath<t.Node | null> | null | undefined = path;
+  const computedKeys: NodePath<t.Node | null>[] = [];
 
   while (
     current?.node &&
@@ -469,10 +470,15 @@ function evaluateMemberChainSideEffects(
       current.node.type === "OptionalMemberExpression")
   ) {
     if (current.node.computed) {
-      evalExpr(current.get("property"), state, ctx);
+      computedKeys.push(current.get("property"));
     }
 
     current = current.get("object");
+  }
+
+  // 对象链由内向外求值：内层计算键先于外层。
+  for (let index = computedKeys.length - 1; index >= 0; index -= 1) {
+    evalExpr(computedKeys[index], state, ctx);
   }
 }
 
@@ -563,10 +569,6 @@ function evaluateTargetEffects(
     return;
   }
 
-  if (node.computed) {
-    evalExpr(path.get("property"), state, ctx);
-  }
-
   const objectPath = path.get("object");
 
   if (
@@ -575,6 +577,10 @@ function evaluateTargetEffects(
     objectPath.node.type !== "ThisExpression"
   ) {
     evalExpr(objectPath, state, ctx);
+  }
+
+  if (node.computed) {
+    evalExpr(path.get("property"), state, ctx);
   }
 }
 

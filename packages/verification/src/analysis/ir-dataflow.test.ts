@@ -650,3 +650,143 @@ describe("CJIR v2 may-invoke-user-code boundaries", () => {
     );
   });
 });
+
+/** 找出所有指定名字的标识符读取。 */
+function readsOf(module: ReturnType<typeof buildModuleIR>, name: string) {
+  return module.ops.filter(
+    (op) => op.name === "jsir.identifier" && op.attributes.name === name
+  );
+}
+
+describe("CJIR v2 coercion boundary ordering", () => {
+  it("invalidates computed-key and template coercion before sibling reads", () => {
+    const cases = [
+      `let x=1; const k={toString(){x=2;return "k"}}; const o={[k]: x}; x;`,
+      'let x=1; const k={toString(){x=2;return "k"}}; const s=`${k}${x}`; x;',
+      `let x=1; const k={toString(){x=2;return "k"}}; const { [k]: v = x } = {}; v;`,
+    ];
+
+    for (const code of cases) {
+      const { module, flow } = analyze(code);
+
+      expect(flow.converged, code).toBe(true);
+      expect(
+        module.ops.some((op) => op.name === "jsir.coercion_boundary"),
+        code
+      ).toBe(true);
+
+      for (const read of readsOf(module, "x")) {
+        expect(constantAt(flow, read).ok, code).toBe(false);
+      }
+    }
+  });
+
+  it("keeps captured bindings across provably primitive keys and interpolations", () => {
+    const cases = [
+      `let x=1; function g(){x=9}; const k=2; const o={[k]: x}; x;`,
+      "let x=1; function g(){x=9}; const a=2; const s=`${a}${x}`; x;",
+      `let x=1; function g(){x=9}; const k="m"; const o={[k]: x}; x;`,
+    ];
+
+    for (const code of cases) {
+      const { module, flow } = analyze(code);
+      const reads = readsOf(module, "x");
+
+      expect(reads, code).toHaveLength(2);
+
+      for (const read of reads) {
+        expect(constantAt(flow, read), code).toEqual({ ok: true, value: 1 });
+      }
+    }
+  });
+});
+
+describe("CJIR v2 destructuring evaluation order", () => {
+  it("evaluates the initializer or right side before destructuring patterns", () => {
+    const cases = [
+      ["let k=0; const { [(k=1)]: v } = (k=2, {}); k;", "k", 1],
+      [
+        "let x=1, y=0; const { a = (y = x) } = (x=2, { a: undefined }); y;",
+        "y",
+        2,
+      ],
+      ["let k=0, v; ({ [(k=1)]: v } = (k=2, {})); k;", "k", 1],
+      ["let k=0; const { [(k=1)]: v = (k=2) } = {}; k;", "k", 2],
+      ["let k=0; const { a: v } = (k=5, {}); k;", "k", 5],
+      [
+        "let x=1, y=0; const { a: { b = (y = x) } = (x=2) } = { a: undefined }; y;",
+        "y",
+        2,
+      ],
+    ] as const;
+
+    for (const [code, name, value] of cases) {
+      const { module, flow } = analyze(code);
+
+      expect(constantAt(flow, lastRead(module, name)), code).toEqual({
+        ok: true,
+        value,
+      });
+    }
+  });
+
+  it("keeps member assignment target evaluation before the right side", () => {
+    const { module, flow } = analyze("let k=0, o={}; o[(k=1)] = (k=2); k;");
+
+    expect(constantAt(flow, lastRead(module, "k"))).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  it("keeps unrelated locals across simple destructuring declarations", () => {
+    const { module, flow } = analyze("let y=1; const { a } = { a: 2 }; y;");
+
+    expect(constantAt(flow, lastRead(module, "y"))).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+});
+
+describe("CJIR v2 IteratorClose abrupt completion boundaries", () => {
+  const iterable = `const it={[Symbol.iterator](){return {next(){return {done:false,value:1}}, return(){x=2; return {}}}}};`;
+
+  it("invalidates captured bindings on abrupt exits from for-of", () => {
+    const cases = [
+      `let x=0; ${iterable} for (const v of it){ x=1; break; } x;`,
+      `let x=0; let n=0; const it={[Symbol.iterator](){return {next(){return {done:(n++>2),value:1}}, return(){x=2; return {}}}}}; for (const v of it){ x=1; continue; } x;`,
+      `let x=0; ${iterable} try { for (const v of it){ x=1; throw 0; } } catch(e) {} x;`,
+      `let x=0; ${iterable} try { for (const v of it){ x=1; return; } } finally { x; } x;`,
+    ];
+
+    for (const code of cases) {
+      const { module, flow } = analyze(code, {
+        allowReturnOutsideFunction: true,
+      });
+
+      expect(flow.converged, code).toBe(true);
+      expect(constantAt(flow, lastRead(module, "x")).ok, code).toBe(false);
+    }
+  });
+
+  it("keeps captured bindings across primitive loops and before IteratorClose", () => {
+    const primitive = analyze(
+      `let x=1; function g(){x=9}; for (const c of "ab"){ x=1; break; } x;`
+    );
+    const innerFinally = analyze(
+      `let x=0; ${iterable} for (const v of it){ try { x=1; break; } finally { x; } } x;`
+    );
+    const reads = readsOf(innerFinally.module, "x");
+
+    expect(constantAt(primitive.flow, lastRead(primitive.module, "x"))).toEqual(
+      { ok: true, value: 1 }
+    );
+    expect(reads).toHaveLength(2);
+    expect(constantAt(innerFinally.flow, reads[0])).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(constantAt(innerFinally.flow, reads[1]).ok).toBe(false);
+  });
+});

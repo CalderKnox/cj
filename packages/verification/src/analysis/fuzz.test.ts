@@ -1,8 +1,6 @@
 import { createFuzzCampaign } from "@cj/analysis/fuzz.js";
 import { buildProgramIR } from "@cj/analysis/ir.js";
-import type { ReferenceIndex } from "@cj/analysis/references.js";
 import { executeSymbolically } from "@cj/analysis/symbolic.js";
-import type { SymbolicOptions } from "@cj/analysis/symbolic.js";
 import { describe, expect, it } from "vitest";
 
 import { buildFixture } from "./helpers.js";
@@ -17,14 +15,7 @@ function campaign(code: string, options: { maxCases?: number } = {}) {
   >();
 
   for (const cfg of fixture.functions) {
-    // The fixture historically threads referenced bindings into the symbolic
-    // run; `SymbolicOptions` does not consume them, so the extra key is kept
-    // only for parity.
-    const symbolicOptions: SymbolicOptions & {
-      references?: ReferenceIndex;
-    } = { references: ir.referencesById.get(cfg.id) };
-
-    symbolicResults.set(cfg.id, executeSymbolically(cfg, symbolicOptions));
+    symbolicResults.set(cfg.id, executeSymbolically(cfg));
   }
 
   return createFuzzCampaign({
@@ -47,8 +38,54 @@ describe(createFuzzCampaign, () => {
     expect(result.strategy).toBe("concolic-path-campaign");
     expect(result.cases.length).toBeGreaterThan(0);
     expect(result.coverage.paths).toBeGreaterThan(0);
-    expect(result.coverage.branchDirections).toBeGreaterThanOrEqual(0);
+    expect(result.coverage.branchDirections).toBeGreaterThan(0);
+    expect(result.coverage.uniqueDirections).toEqual(["1:5:true"]);
+    expect(
+      result.cases.every((entry) => entry.predictedBranches.length > 0)
+    ).toBe(true);
     expect(result.cases.every((entry) => Array.isArray(entry.args))).toBe(true);
+  });
+
+  it("deduplicates and sorts branch directions deterministically", () => {
+    const result = createFuzzCampaign({
+      probePlan: {
+        complete: true,
+        seeds: [
+          {
+            cfgId: 1,
+            pathId: "p0",
+            args: [5],
+            prediction: {
+              available: true,
+              branches: [
+                { nodeId: 5, taken: "true" },
+                { nodeId: 5, taken: "false" },
+              ],
+              feasiblePaths: 1,
+              complete: true,
+            },
+          },
+          {
+            cfgId: 0,
+            pathId: "p0",
+            args: [1],
+            prediction: {
+              available: true,
+              branches: [{ nodeId: 5, taken: "true" }],
+              feasiblePaths: 1,
+              complete: true,
+            },
+          },
+        ],
+      },
+    });
+
+    expect(result.coverage.branchDirections).toBe(3);
+    expect(result.coverage.uniqueDirections).toEqual([
+      "0:5:true",
+      "1:5:false",
+      "1:5:true",
+    ]);
   });
 
   it("derives boundary mutations for numeric seeds", () => {

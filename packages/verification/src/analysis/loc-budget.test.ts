@@ -184,7 +184,13 @@ const ANALYSIS = path.resolve(
 // lattice parity, and test-less for-loop CFG routing without re-running init
 // or synthetic exits; measured +1 (47,714 to 47,715) with acceptance/refusal
 // tests and no relaxed analysis gate.
-const BASELINE = 47715;
+// Analysis IR defect batch (2026-12-20): adjacency coercion boundary for
+// computed keys and template interpolations, initializer/right-before-pattern
+// lowering order, pattern target key collection, and abrupt for-in/of
+// iterator-close boundary invalidation; measured +253 lines (47,715 before
+// batch, 47,974 after, including +6 concurrent taint-flow changes) with
+// acceptance/refusal tests and no relaxed analysis gate.
+const BASELINE = 47974;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));

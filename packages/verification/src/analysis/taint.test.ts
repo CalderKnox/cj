@@ -489,6 +489,54 @@ describe("taint side-effect and fail-closed coverage", () => {
     expect(calleeKey.findings).toHaveLength(1);
   });
 
+  it("evaluates assignment target receiver before computed key", () => {
+    const options = { sources: ["userInput"], sinks: ["sink"] };
+    const receiverFirst = run(
+      [
+        "let o, x;",
+        "(o = 'clean', x = 'clean', o)[x = userInput] = 1;",
+        "sink(x);",
+      ].join("\n"),
+      options
+    ).report;
+    const keyFirst = run(
+      [
+        "let o, x;",
+        "(o = x = userInput, o)[x = 'clean'] = 1;",
+        "sink(x);",
+      ].join("\n"),
+      options
+    ).report;
+
+    expect(receiverFirst.findings).toHaveLength(1);
+    expect(keyFirst.findings).toEqual([]);
+  });
+
+  it("evaluates member chain keys inner to outer", () => {
+    const options = { sources: ["userInput"], sinks: ["sink"] };
+    const innerFirst = run(
+      [
+        "let x;",
+        "const o = {};",
+        "const v = o[x = 'inner'][x = userInput];",
+        "sink(x);",
+      ].join("\n"),
+      options
+    ).report;
+    const outerLast = run(
+      [
+        "let x;",
+        "const o = {};",
+        "const v = o[x = userInput][x = 'clean'];",
+        "sink(x);",
+      ].join("\n"),
+      options
+    ).report;
+
+    expect(innerFirst.findings).toHaveLength(1);
+    expect(outerLast.findings).toEqual([]);
+  });
+
   it("does not taint clean defaults or clean computed keys", () => {
     const { report } = run(
       [

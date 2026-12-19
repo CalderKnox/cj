@@ -238,6 +238,21 @@ describe("wave6 CJIR v2 completion and dataflow", () => {
 
     expect(constantAt(flow, read)).toEqual({ ok: true, value: 2 });
   });
+
+  it("routes coercion-boundary throws into catch handlers", () => {
+    const { module, flow } = analyzeIR(
+      "let x=0; try { const o = { [k]: 1 }; } catch (e) { x=1; } x;"
+    );
+    const boundary = requireValue(
+      module.ops.find((op) => op.name === "jsir.coercion_boundary"),
+      "coercion boundary"
+    );
+    const outgoing = flow.cfg.succ.get(pointOf(boundary)) ?? [];
+
+    expect(outgoing).toHaveLength(2);
+    expect(flow.converged).toBe(true);
+    expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
+  });
 });
 
 describe("wave6 CJIR v2 verifier and dynamic scope", () => {

@@ -302,6 +302,10 @@ export const LAYOUTS: readonly OpLayout[] = Object.freeze([
     fields: [ref("argument")],
   }),
   layout("jsir.none", "Object", "value"),
+  layout("jsir.coercion_boundary", "CoercionBoundary", "value", {
+    fields: [value("value")],
+    produces: false,
+  }),
   layout("jsir.array_expression", "ArrayExpression", "value", {
     fields: [value("elements", { variadic: true })],
   }),

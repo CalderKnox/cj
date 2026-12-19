@@ -111,6 +111,7 @@ const MAY_THROW = new Set([
   "jsir.class_expression",
   "jsir.for_in_statement",
   "jsir.for_of_statement",
+  "jsir.coercion_boundary",
 ]);
 
 const simpleRef = (segment: IRSegment | undefined) => {

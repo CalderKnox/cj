@@ -179,6 +179,21 @@ describe("CJIR v2 core coverage round trip", () => {
   });
 });
 
+describe("CJIR v2 coercion boundary round trip", () => {
+  it("lifts and verifies computed patterns, templates and tagged templates", () => {
+    const result = roundtrip(
+      "const { [k]: v = x } = o; const t = `a${b}c`; const u = tag`a${b}`;"
+    );
+    const boundaries = result.module.ops.filter(
+      (op) => op.name === "jsir.coercion_boundary"
+    );
+
+    expect(result.after).toBe(result.before);
+    expect(verifyModule(result.module)).toEqual([]);
+    expect(boundaries).toHaveLength(2);
+  });
+});
+
 describe("CJIR v2 determinism and read-only", () => {
   it("builds the same structure twice", () => {
     const context = prepare("let x = 1; x + 2;");

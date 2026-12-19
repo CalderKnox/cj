@@ -82,6 +82,7 @@ export function runDataflow(
   const maxVisits = positiveInteger(options.maxVisits, DEFAULT_MAX_VISITS);
   const states = new Map<string, AbstractState>();
   const values = new Map<number, AbstractValue>();
+  const loopCache = new Map<number, IROp[]>();
   const queue: string[] = [];
   const queued = new Set<string>();
 
@@ -118,6 +119,7 @@ export function runDataflow(
 
     const state = states.get(point) ?? new Map();
     const result = transfer(op, state, module, values, capturedKeys);
+    const sourceLoops = iterationAncestors(op, loopCache);
 
     if (op.results.length > 0) {
       values.set(op.id, result.value);
@@ -132,7 +134,16 @@ export function runDataflow(
         continue;
       }
 
-      if (joinInto(states, edge.to, result.state, values)) {
+      const outgoing = leavingIterationBoundary(
+        result.state,
+        sourceLoops,
+        cfg.opByPoint.get(edge.to),
+        loopCache,
+        values,
+        capturedKeys
+      );
+
+      if (joinInto(states, edge.to, outgoing, values)) {
         enqueue(edge.to);
       }
     }
@@ -279,6 +290,7 @@ const TRANSFERS = {
   "jsir.yield_expression": callBoundaryTransfer,
   "jsir.import_expression": callBoundaryTransfer,
   "jsir.template_literal": templateTransfer,
+  "jsir.coercion_boundary": coercionBoundaryTransfer,
   "jsir.object_pattern_ref": callBoundaryTransfer,
   "jsir.array_pattern_ref": callBoundaryTransfer,
   "jsir.assignment_pattern_ref": callBoundaryTransfer,
@@ -681,10 +693,15 @@ function iterationBoundaryTransfer(
   op: IROp,
   state: AbstractState,
   _module: ModuleIR,
-  _values: AbstractValues,
+  values: AbstractValues,
   capturedKeys?: ReadonlySet<string>
 ) {
-  let next = boundaryState(state, capturedKeys);
+  const mayInvoke = !segmentIsDefinitelyPrimitive(
+    op.segments.right,
+    state,
+    values
+  );
+  let next = conditionalBoundary(state, mayInvoke, capturedKeys);
   const target = assignmentTargetOf(op.segments.left);
   const keys =
     target.kind === "identifier"
@@ -721,6 +738,27 @@ function templateTransfer(
     : [];
   const mayInvoke = expressions.some((entry) =>
     mayRunUserCodeOnCoercion(operandValue(entry, values))
+  );
+
+  return {
+    value: UNKNOWN,
+    state: conditionalBoundary(state, mayInvoke, capturedKeys),
+    truthiness: "unknown",
+  } satisfies TransferResult;
+}
+
+/** 计算键 / 模板插值的强制转换可能调用对象用户代码。 */
+function coercionBoundaryTransfer(
+  op: IROp,
+  state: AbstractState,
+  _module: ModuleIR,
+  values: AbstractValues,
+  capturedKeys?: ReadonlySet<string>
+) {
+  const mayInvoke = !segmentIsDefinitelyPrimitive(
+    op.segments.value,
+    state,
+    values
   );
 
   return {
@@ -973,7 +1011,12 @@ function collectPatternKeysFromOp(
     const ops = properties?.block?.ops ?? [];
 
     for (const op of ops) {
-      collectPatternKeysFromOp(op, keys, seen);
+      if (
+        op.name === "jsir.object_property_ref" ||
+        op.name === "jsir.rest_element_ref"
+      ) {
+        collectPatternKeysFromOp(op, keys, seen);
+      }
     }
   }
 }
@@ -1091,6 +1134,84 @@ function callBoundaryTransfer(
     state: invalidateCallBoundary(state, capturedKeys ?? NO_CAPTURED_KEYS),
     truthiness: "unknown",
   } satisfies TransferResult;
+}
+
+const ITERATION_OPS: ReadonlySet<string> = new Set([
+  "jsir.for_in_statement",
+  "jsir.for_of_statement",
+]);
+
+const FUNCTION_BOUNDARY_OPS: ReadonlySet<string> = new Set([
+  "jsir.function_declaration",
+  "jsir.function_expression",
+  "jsir.arrow_function_expression",
+  "jsir.object_method",
+  "jsir.class_method",
+  "jsir.class_private_method",
+]);
+
+/** 闭包内的 for-in / for-of 祖先（由内向外，不跨越函数边界）。 */
+function iterationAncestors(op: IROp, cache: Map<number, IROp[]>) {
+  const cached = cache.get(op.id);
+
+  if (cached) {
+    return cached;
+  }
+
+  const result: IROp[] = [];
+  const seen = new Set<number>([op.id]);
+  let block = op.block;
+
+  while (block) {
+    const region = block.region;
+    const parent = region?.parent;
+
+    if (
+      !region ||
+      !parent ||
+      seen.has(parent.id) ||
+      FUNCTION_BOUNDARY_OPS.has(parent.name)
+    ) {
+      break;
+    }
+
+    seen.add(parent.id);
+
+    if (ITERATION_OPS.has(parent.name)) {
+      result.push(parent);
+    }
+
+    block = parent.block;
+  }
+
+  cache.set(op.id, result);
+
+  return result;
+}
+
+/** 离开 for-in / for-of 的边：迭代器 / Proxy 钩子可能运行用户代码。 */
+function leavingIterationBoundary(
+  state: AbstractState,
+  sourceLoops: readonly IROp[],
+  target: IROp | undefined,
+  cache: Map<number, IROp[]>,
+  values: AbstractValues,
+  capturedKeys: ReadonlySet<string>
+) {
+  if (sourceLoops.length === 0) {
+    return state;
+  }
+
+  const targetLoops = new Set(
+    (target ? iterationAncestors(target, cache) : []).map((loop) => loop.id)
+  );
+  const exitsHooks = sourceLoops.some(
+    (loop) =>
+      !targetLoops.has(loop.id) &&
+      !segmentIsDefinitelyPrimitive(loop.segments.right, state, values)
+  );
+
+  return exitsHooks ? invalidateCallBoundary(state, capturedKeys) : state;
 }
 
 /** 把捕获写入的绑定与未绑定全局降级为 unknown。 */
