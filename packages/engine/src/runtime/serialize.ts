@@ -1,16 +1,16 @@
 import { types } from "node:util";
 
+import { BIGINT_BUDGET_MARKER, maxBigIntBitsFor } from "./result.js";
+import { describeValue } from "./serialize-describe.js";
 import {
-  DEFAULT_LIMITS,
-  normalizeLimitNumber,
-  normalizePositiveLimitNumber,
-} from "./limits.js";
-import {
-  BIGINT_BUDGET_MARKER,
-  boundText,
-  formatBoundedBigInt,
-  maxBigIntBitsFor,
-} from "./result.js";
+  createDecodeState,
+  DECODE_NODE_BYTES,
+  resolveLimits,
+} from "./serialize-limits.js";
+import type { DecodeLimits, DecodeState } from "./serialize-limits.js";
+
+export { describeValue };
+export type { DecodeLimits };
 
 type SerializedScalar =
   | string
@@ -55,14 +55,6 @@ interface SerializedNode {
   readonly itemType?: SerializedTree;
 }
 
-/** Limits enforced while decoding a serialized result tree on the host. */
-export interface DecodeLimits {
-  readonly maxResultDepth: number;
-  readonly maxResultEntries: number;
-  readonly maxStringLength: number;
-  readonly memoryLimitBytes?: number;
-}
-
 /** Typed arrays reconstructed by the host serializer. */
 export type TypedArrayValue =
   | Int8Array
@@ -105,39 +97,7 @@ type DecodeNode = (
 
 type TypedArrayFactory = (items: number[]) => TypedArrayValue;
 
-interface DecodeState {
-  truncated: boolean;
-  nodes: number;
-  stringChars: number;
-  bytes: number;
-  readonly maxNodes: number;
-  readonly maxStringChars: number;
-  readonly maxBytes: number;
-}
-
 const DECODED_ERROR_MARKER = Symbol("cj.decodedError");
-
-const MAX_DECODE_NODES = 1_000_000;
-const MIN_DECODE_NODES = 64;
-const MAX_DECODE_STRING_CHARS = 4_000_000;
-const MAX_DECODE_BYTES = 32 * 1024 * 1024;
-const DECODE_NODE_BYTES = 16;
-
-function safeAdd(left: number, right: number) {
-  return left > Number.MAX_SAFE_INTEGER - right
-    ? Number.MAX_SAFE_INTEGER
-    : left + right;
-}
-
-function safeMultiply(left: number, right: number) {
-  if (left === 0 || right === 0) {
-    return 0;
-  }
-
-  return left > Math.floor(Number.MAX_SAFE_INTEGER / right)
-    ? Number.MAX_SAFE_INTEGER
-    : left * right;
-}
 
 /** 判断对象是否为解码器构造的错误记录（而非同名形状的 guest 普通对象）。 */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- decoded error records are host-side values
@@ -215,72 +175,6 @@ export function decodeSerializedNode(
   const value = decodeNode(node, state, 0, resolved);
 
   return { value, truncated: state.truncated };
-}
-
-function resolveLimits(limits: Partial<DecodeLimits> = {}) {
-  const maxResultDepth =
-    limits.maxResultDepth === undefined
-      ? DEFAULT_LIMITS.maxResultDepth
-      : normalizePositiveLimitNumber(limits.maxResultDepth, "maxResultDepth");
-  const maxResultEntries =
-    limits.maxResultEntries === undefined
-      ? DEFAULT_LIMITS.maxResultEntries
-      : normalizePositiveLimitNumber(
-          limits.maxResultEntries,
-          "maxResultEntries"
-        );
-  const maxStringLength =
-    limits.maxStringLength === undefined
-      ? DEFAULT_LIMITS.maxStringLength
-      : normalizePositiveLimitNumber(limits.maxStringLength, "maxStringLength");
-  const memoryLimitBytes =
-    limits.memoryLimitBytes === undefined
-      ? undefined
-      : normalizeLimitNumber(limits.memoryLimitBytes, "memoryLimitBytes");
-  const derivedNodes = safeMultiply(
-    Math.max(1, safeMultiply(maxResultEntries, maxResultDepth + 1)),
-    4
-  );
-  const maxNodes = Math.min(
-    MAX_DECODE_NODES,
-    Math.max(MIN_DECODE_NODES, derivedNodes)
-  );
-  const maxStringChars = Math.max(
-    maxStringLength,
-    Math.min(
-      MAX_DECODE_STRING_CHARS,
-      safeMultiply(maxStringLength, maxResultEntries)
-    )
-  );
-  const derivedBytes = safeAdd(
-    safeMultiply(maxStringChars, 2),
-    safeMultiply(maxNodes, DECODE_NODE_BYTES)
-  );
-  const maxBytes =
-    memoryLimitBytes === undefined
-      ? Math.min(MAX_DECODE_BYTES, derivedBytes)
-      : Math.min(MAX_DECODE_BYTES, derivedBytes, memoryLimitBytes);
-
-  return {
-    maxResultDepth,
-    maxResultEntries,
-    maxStringLength,
-    maxNodes,
-    maxStringChars,
-    maxBytes,
-  };
-}
-
-function createDecodeState(limits: ReturnType<typeof resolveLimits>) {
-  return {
-    truncated: false,
-    nodes: 0,
-    stringChars: 0,
-    bytes: 0,
-    maxNodes: limits.maxNodes,
-    maxStringChars: limits.maxStringChars,
-    maxBytes: limits.maxBytes,
-  };
 }
 
 function malformed() {
@@ -1238,145 +1132,4 @@ function defineDataProperty(
     enumerable: true,
     configurable: true,
   });
-}
-
-const DESCRIBE_TRUNCATED_MARKER = "<truncated>";
-
-const DESCRIBE_BUDGET_EXCEEDED = Symbol("describeBudgetExceeded");
-
-function createJsonReplacer(
-  maxStringLength: number,
-  limits: ReturnType<typeof resolveLimits>
-) {
-  let nodes = 0;
-  let stringChars = 0;
-  let bytes = 0;
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON replacer receives arbitrary decoded values
-  return function replaceValue(key: string, item: unknown) {
-    stringChars += key.length;
-    bytes += key.length * 2;
-
-    if (typeof item === "string") {
-      stringChars += item.length;
-      bytes += item.length * 2;
-    }
-
-    if (typeof item === "bigint") {
-      return formatBoundedBigInt(item, maxStringLength, "n");
-    }
-
-    if (item !== null && typeof item === "object") {
-      nodes += 1;
-      bytes += DECODE_NODE_BYTES;
-      const width = Array.isArray(item)
-        ? item.length
-        : Object.keys(item).length;
-
-      if (width > limits.maxResultEntries) {
-        throw DESCRIBE_BUDGET_EXCEEDED;
-      }
-    }
-
-    if (
-      nodes > limits.maxNodes ||
-      stringChars > limits.maxStringChars ||
-      bytes > limits.maxBytes
-    ) {
-      throw DESCRIBE_BUDGET_EXCEEDED;
-    }
-
-    return item;
-  };
-}
-
-/** 把序列化结果转成稳定的可比较 JSON。 */
-export function describeValue(
-  value: DecodedValue,
-  limits: Partial<DecodeLimits> = {}
-) {
-  let resolved: ReturnType<typeof resolveLimits>;
-
-  try {
-    resolved = resolveLimits(limits);
-  } catch {
-    return DESCRIBE_TRUNCATED_MARKER;
-  }
-
-  if (value === undefined) {
-    return "undefined";
-  }
-
-  if (typeof value === "bigint") {
-    return formatBoundedBigInt(value, resolved.maxStringLength, "n");
-  }
-
-  if (typeof value === "symbol") {
-    return boundText(
-      `Symbol(${value.description ?? ""})`,
-      resolved.maxStringLength
-    ).text;
-  }
-
-  if (typeof value === "number") {
-    if (Number.isNaN(value)) {
-      return "NaN";
-    }
-
-    if (Object.is(value, -0)) {
-      return "-0";
-    }
-
-    return String(value);
-  }
-
-  if (value instanceof Date) {
-    return Number.isNaN(value.getTime())
-      ? "Date(Invalid)"
-      : `Date(${value.toISOString()})`;
-  }
-
-  if (value instanceof RegExp) {
-    return `RegExp(${value.source}/${value.flags})`;
-  }
-
-  if (value instanceof Map) {
-    return `Map(${value.size})`;
-  }
-
-  if (value instanceof Set) {
-    return `Set(${value.size})`;
-  }
-
-  try {
-    const serialized = JSON.stringify(
-      value,
-      createJsonReplacer(resolved.maxStringLength, resolved)
-    );
-
-    return serialized ?? safeFallback(value, resolved.maxStringLength);
-  } catch (error) {
-    return error === DESCRIBE_BUDGET_EXCEEDED
-      ? DESCRIBE_TRUNCATED_MARKER
-      : safeFallback(value, resolved.maxStringLength);
-  }
-}
-
-function safeFallback(value: DecodedValue, maxStringLength: number) {
-  if (Array.isArray(value)) {
-    return `Array(${value.length})`;
-  }
-
-  if (value !== null && typeof value === "object") {
-    const descriptor = Object.getOwnPropertyDescriptor(value, "$type");
-    const tag =
-      descriptor && "value" in descriptor ? descriptor.value : undefined;
-
-    return typeof tag === "string" ? `{ $type: "${tag}" }` : "[object Object]";
-  }
-
-  if (typeof value === "bigint") {
-    return formatBoundedBigInt(value, maxStringLength, "n");
-  }
-
-  return boundText(String(value), maxStringLength).text;
 }
