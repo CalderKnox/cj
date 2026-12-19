@@ -1,15 +1,14 @@
-import {
-  PROBE_SET_HASH,
-  PROBES,
-  getProbe,
-  normalizeLimits,
-  resolveConfig,
-  runProbes,
-} from "@cj/engine";
+import { normalizeLimits, resolveConfig } from "@cj/engine";
 import type {
   EngineEvaluation,
   EngineSandbox,
 } from "@cj/engine/runtime/contracts.js";
+import {
+  PROBE_SET_HASH,
+  PROBES,
+  getProbe,
+  runProbes,
+} from "@cj/engine/verify/index.js";
 import { probeSetHashFor } from "@cj/engine/verify/probes/index.js";
 import {
   describeProbeValue,

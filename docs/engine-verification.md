@@ -2,9 +2,16 @@
 
 **重放能比较给定环境中的可观测行为，不能证明浏览器等价。审查时先确认隔离假设，再核对观测覆盖和截断信号。**
 
+两条主结论：
+
+- **进程内运行时不是敌意代码沙箱**：`quickjs` 与 `vm` 都运行在宿主进程内，`RuntimeBoundaryContract` 恒为 `hostileCodeSafe: false`、`externalIsolationRequired: true`；`trust: "hostile"` 的 `externalIsolation` 只是 contract / attestation 检查，不会创建进程或容器隔离，必须由外部隔离层提供。
+- **未签名 SHA-256 只证明一致性**：报告与 summary 写入 `UNSIGNED_INTEGRITY_NOTICE` / `INTEGRITY_METADATA`，只能检测内部不一致与部分篡改，不能抵御可重写全部文件并重算哈希的攻击者；真实性需要签名或外部 provenance。
+
 本文记录 `packages/engine/src` 的威胁模型、证明义务、证据结构，以及**明确不在证明
 范围内**的性质。目标是把「可证明的工程不变量」与「不可判定的浏览器等价性」
 严格分开。
+
+阅读路径：威胁模型与边界见 §1、§2、§6；证明义务与机器映射见 §3；证据结构见 §5；复现与审计见 §7。
 
 ## 1. 威胁模型
 
@@ -19,6 +26,8 @@
 
 宿主侧（分析工具）需要保证：宿主进程、文件系统、网络、Node 对象不因 guest 代码而暴露；分析过程在有限时间/内存内终止；同一输入可复现。
 
+**进程内边界（P0-C）**：`packages/engine/src/runtime/boundary.ts` 的 `RuntimeBoundaryContract` 明确声明 `quickjs` 与 `vm` 均为 `mode: "in-process"`、`hostileCodeSafe: false`、`processIsolated: false`、`externalIsolationRequired: true`。QuickJS 的独立 WASM 堆只提供强宿主对象隔离，不提供进程 / 容器级文件、网络或权限边界；`vm` 连宿主对象隔离也只是弱隔离。对敌对输入，调用方必须把整个宿主进程放入外部进程或容器隔离，并通过 `createSandbox({ trust: "hostile", externalIsolation: { kind: "process" | "container", verified: true } })` 显式声明；`parseExternalIsolation()` 只接受自有数据字段、非 Proxy / accessor、无未知键且 `verified === true` 的描述，缺失或伪造时 `resolveTrustBoundary()` 在创建任何运行时前抛出 `SandboxIsolationError`。**该机制是 contract / attestation 检查，不会创建进程或容器沙箱。** 证据：`packages/verification/src/engine/improvement-p0c-runtime-boundary.test.ts`。
+
 ## 2. 分层与信任边界
 
 | 层 | 代码位置 | 是否可信 | 边界说明 |
@@ -31,6 +40,11 @@
 关键点：**shim 注入后与 guest 同处一个 realm**，因此它不可能对 guest 保密自己
 的存在；能保证的是「用户代码执行期间不存在引导残留」以及「返回值/日志不携带
 宿主引用」。
+
+**shim 无宿主 I/O（P0-C）**：`packages/engine/src/shim/environment.ts` 导出 `SHIM_HOST_IO_CONTRACT`，明确 shim 只注入 guest 源码、不接收宿主回调； `XMLHttpRequest`、`WebSocket`、`Worker`、`EventSource` 与 `fetch` 只保留浏览器
+表面并确定性失败，`network.enabled` 也不改变该保证。测试检查生成的环境源码不含
+宿主能力 token，并验证 `quickjs` / `vm` 两个运行时的网络与 worker shim 不触碰
+宿主 I/O（`packages/verification/src/engine/improvement-p0c-runtime-boundary.test.ts`）。
 
 ## 3. 证明义务（Proof Obligations）
 
@@ -63,7 +77,8 @@
   构建期固定。
 - `packages/engine/src/runtime/normalize.ts` 的 `normalizeResultPayload()` 只经自有数据描述符解码合法的序列化树与严格 boolean 截断标记；嵌套 / 类型截断传播到结果，格式错误、accessor / Proxy 或敌意 payload 失败关闭为 `{ value: undefined, truncated: true }`；定时器排空 / 日志排空同样严格，日志畸形失败关闭并记 `dropped`。
 - `packages/engine/src/runtime/serialize.ts` 的宿主解码不使用 guest 数组方法或 `Symbol.iterator`，避免宿主解码触发被 guest 改写的原型方法；宿主解码同样执行深度 / 条目 / 字符串上限，typed array 的字符串项也受 `maxStringLength` 约束（`packages/verification/src/engine/runtime-boundary-guards.test.ts`）。
-- `packages/engine/src/hash.ts` 的 `stableStringify` 按 UTF-16 码元比较键顺序（不依赖宿主 locale），并用自有可枚举数据属性写入 `__proto__` 键，避免宿主原型污染与键丢失（`packages/verification/src/engine/engine.test.ts`）。
+- `packages/engine/src/hash.ts` 的可信路径 `stableStringify` / `hashJson` 按 JSON 语义调用 `toJSON` 与普通属性 getter，按 UTF-16 码元比较键顺序（不依赖宿主 locale），并用自有可枚举数据属性写入 `__proto__` 键，避免宿主原型污染与键丢失（`packages/verification/src/engine/engine.test.ts`）。
+- **不可信数据哈希（P0-C）**：不可信输入必须使用 `hashUntrustedJson` / `stableStringifyUntrusted`。它们只读取自有数据描述符，拒绝 getter、`toJSON` / 可调用值、Proxy、symbol、bigint、自定义原型与循环，并执行 `DEFAULT_UNTRUSTED_HASH_LIMITS`（`maxDepth: 32`、`maxNodes: 100000`、`maxEntries: 10000`、`maxStringLength: 1000000`，可显式覆盖但必须为正安全整数）；失败返回结构化 `UntrustedHashIssue`（`code` / `message` / `path`）或抛出 `UntrustedHashError`，不触发 guest 副作用，非法 limits 抛出 `TypeError`。该 API 为显式 opt-in，当前未接入生产路径（`packages/verification/src/engine/improvement-p0c-hash.test.ts`）。
 - `packages/engine/src/shim/environment.ts` 的 `CLEANUP_SOURCE` 由 `bootstrapGlobals()` 生成，两个运行时启动后删除同一组临时全局变量。
 - `browserScriptUrl()` 从 `config.location.href` 派生用户代码的脚本 URL，只接受可解析的 `http(s)` URL，否则回退到 `https://example.com/`。
 - `vm` 调用桥的临时参数不再写为 `globalThis` 自有属性，而由继承载体隐藏，封闭运行时快照不暴露临时名且保持确定性（`packages/verification/src/engine/descriptors.test.ts`）。
@@ -106,14 +121,20 @@
 
 | 义务 | 探针 | 测试 / lane |
 | --- | --- | --- |
-| PO-1 | `isolation.host-globals`、`isolation.constructor-escape`、`isolation.object-escape`、`isolation.no-host-require` | — |
+| PO-1 | `isolation.host-globals`、`isolation.constructor-escape`、`isolation.object-escape`、`isolation.no-host-require` | `packages/verification/src/engine/adversarial.test.ts`、`packages/verification/src/engine/improvement-p0c-runtime-boundary.test.ts` |
 | PO-2 | `isolation.bootstrap-traces` | `packages/verification/src/engine/adversarial.test.ts`（guest 伪造 `__cj_serialize` 后引擎仍正常） |
 | PO-3 | `isolation.stack-no-host`、`isolation.stack-v8-shape` | `packages/verification/src/engine/stealth.test.ts` |
-| PO-4 | — | `packages/verification/src/engine/property.test.ts`、`packages/verification/src/engine/probes.test.ts`、`packages/verification/src/quickjs-runtime.test.ts`（`prepareReplays` 确定性 / 非确定性）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（F03 重放）；lane 的 `engine/determinism` |
-| PO-5 | — | `packages/verification/src/engine/adversarial.test.ts`、`packages/verification/src/engine/formal.test.ts`（§4）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（超时 / 内存耗尽与 Promise 租约释放） |
-| PO-6 | `identity.*`、`native.*`、`isolation.native-source` | — |
-| PO-7 | — | `packages/verification/src/engine/probes.test.ts`（排除 `isolation` 类别后两个运行时的 `digest` 相等）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（异步拒绝归因与截断语义）；lane 的 `engine/differential` 与 `engine/environment-identity` |
-| PO-8 | `isolation.engine-globals`、`identity.intl`、`identity.timezone-consistency`、`identity.browser-apis`、`identity.profile-presence`、`dom.element-classes`、`dom.canvas-surface` | — |
+| PO-4 | `clock.*`、`random.deterministic`、`crypto.random`、`crypto.uuid`（`timing` 类别） | `packages/verification/src/engine/property.test.ts`、`packages/verification/src/engine/probes.test.ts`、`packages/verification/src/quickjs-runtime.test.ts`（`prepareReplays` 确定性 / 非确定性）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（F03 重放）；lane 的 `engine/determinism` |
+| PO-5 | `timers.*`（`timing` 类别） | `packages/verification/src/engine/adversarial.test.ts`、`packages/verification/src/engine/formal.test.ts`（§4）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（超时 / 内存耗尽与 Promise 租约释放） |
+| PO-6 | `identity.*`、`native.*`、`isolation.native-source` | `packages/verification/src/engine/descriptors.test.ts`、`packages/verification/src/engine/stealth.test.ts` |
+| PO-7 | `dom.*`、`events.*`、`network.*`（`dom` 类别）、`codec.*`（`codec` 类别） | `packages/verification/src/engine/probes.test.ts`（排除 `isolation` 类别后两个运行时的 `digest` 相等）、`packages/verification/src/wave8-engine-quickjs-vm.test.ts`（异步拒绝归因与截断语义）；lane 的 `engine/differential` 与 `engine/environment-identity` |
+| PO-8 | `isolation.engine-globals`、`identity.intl`、`identity.timezone-consistency`、`identity.browser-apis`、`identity.profile-presence`、`dom.element-classes`、`dom.canvas-surface` | `packages/verification/src/engine/stealth.test.ts` |
+
+**机器可验证映射（P0-C）**：`packages/engine/src/verify/proof-obligations.ts` 的 `PROOF_OBLIGATIONS` 把 PO-1…PO-8 绑定到全部 64 条内置探针的精确 ID / 类别、类别前缀、测试文件与 engine lane；`PINNED_PROBE_IDS` 固定执行顺序，`PINNED_PROBE_SET_HASH` 固定完整探针定义指纹（当前为 `d34b6ec2b4beb768b3801686de123e599145a80de483decd4a3bc45359703415`）。
+
+- **映射校验与失败码**：`validateProofObligationMapping()` 校验 `mapping-empty`、`probe-set-mismatch`、`probe-set-hash-mismatch`、`probe-unmapped`、`probe-missing`、`probe-category-mismatch`、`probe-duplicate`、`probe-not-executed`、`result-unexpected`、`result-category-mismatch`、`result-duplicate` 与 `prefix-category-mismatch`。探针检查函数源码由 `packages/engine/src/verify/probes/normalize.ts` 做真实词法切分与轻量语法规范化，保留字符串 / 模板内容、参数逗号、运算符与必要括号，避免 tsc / Vitest 格式差异造成 token 碰撞。删除、改名、改类别、重复、改定义或未执行必需探针都会被拒绝：`packages/verification/src/engine/improvement-p0c-proof-obligations.test.ts`。
+- **运行范围与报告效果**：`runProbes()` 只在内置探针完整套件（无显式 `filter` / 自定义 `probes`）上执行映射校验，过滤或自定义诊断运行返回 `proofObligations: null` 而不是用部分执行冒充覆盖。内置完整运行把 `proofObligations` 写入报告，并把映射问题追加为 `proof-obligation.*` 失败结果使报告 `status = fail`（engine lane 随之失败）；报告校验器对 `groups` 计数与 `proofObligations` 失败状态按失败关闭汇总。
+- **生产表面边界**：探针 / 证明义务 / 运行器不通过 `@cj/engine` 生产根门面导出（须显式从 `@cj/engine/verify/index.js` 导入），`scripts/bundle-cj.mjs` 在发布 bundle 中递归守卫探针 / 证明义务模块泄漏；不可信数据哈希 API 仅为 opt-in，未接入生产路径。
 
 ### PO-1..PO-7 第七轮加固补充
 
@@ -149,6 +170,9 @@
 
 `pnpm engine:verify` 先构建，再由 `packages/verification/src/engine/report.ts` 输出 JSON 证据；字段以该文件为准。
 
+- **严格报告校验（P0-A）**：`verifyEngineReport()` / `assertValidEngineReport()` 独立校验 `schemaVersion`、已知字段集合、probe digest 重算、重复 probe ID、SHA-256 格式（`environmentHash` / `configHash` / `probeSetHash` / `digest`）、非负整数计数、determinism 规范化完整结果集合、differential 精确共享 probe ID / category 集合、缺失或 `skipped` runtime 拒绝、proof-obligation 元数据、`groups` 计数与 `proofObligations` 失败状态、`integrity` 元数据与顶层 digest；`determinism: "pass"` 必须存在与 quickjs 匹配的 repetition 报告；报告渲染或解析不再充当验证。测试：`packages/verification/src/engine/improvement-p0a-report.test.ts`。
+- **未签名完整性边界（P0-A）**：报告与 summary 写入 `UNSIGNED_INTEGRITY_NOTICE` / `INTEGRITY_METADATA`（`algorithm: "sha256"`、`signed: false`、`consistencyOnly: true`、`authenticity: "none"`），明确未签名 SHA-256 只能检测内部不一致与部分篡改，不能抵御可重写全部文件并重算哈希的攻击者；真实性需要签名或外部 provenance。
+- **结构化失败**：sandbox 创建、repeat runtime 创建与异常 disposal 失败记录在结构化 `failures` 中而不是崩溃；报告原子写入使用同目录随机 `O_EXCL` 临时文件（0600）、fsync、rename 与目录 fsync。
 - 顶层 `environment` 比较两个运行时的环境源码哈希；
 - `determinism` 比较两次全新 QuickJS 沙箱的探针摘要；顶层 `digest` 则是整个证据正文的哈希，不是重放摘要；
 - `differential` 比较两个运行时排除 `isolation` 类别的 `sharedDigest`，只覆盖探针实际观测面；
@@ -177,6 +201,10 @@
 `vm` 与宿主同进程、共享 V8 isolate 的部分能力，历史上存在多条逃逸路径。默认
 配置关闭了字符串代码生成并把 `globalThis.constructor` 固定到 guest `Window`，显著缩小攻击面，但不构成安全边界证明。不可信样本必须使用 `quickjs`。捕获句柄归属检查只约束宿主侧的 `captureGlobal` / `invokeCaptured` 接口，不改变 `vm` 的弱隔离边界。
 
+### 6.3.1 进程内运行时与外部隔离声明
+
+`quickjs` 与 `vm` 的进程内边界与 `trust: "hostile"` / `externalIsolation` 的 attestation 语义见 §1 与 §2：两运行时都运行在宿主进程内，`RuntimeBoundaryContract.hostileCodeSafe` 恒为 `false`，该声明只是调用方提供的 contract / attestation，**不会自行创建进程或容器隔离**；真正的文件、网络与权限隔离必须由宿主进程外的隔离层提供。agent-text benchmark 子进程仍只是最小环境、路径限制、超时、输出字节预算与内存上限（POSIX rlimit + 宿主 RSS 轮询），见 §6.7，不改变引擎进程内边界。
+
 ### 6.4 Web 平台完整性
 
 `Intl`、`structuredClone`、`AbortController`、Blob/File/FormData、Canvas 2D、 WebGL、WebAudio、WebRTC、MessageChannel、customElements 等已提供**形状实现**：
@@ -193,6 +221,20 @@
 
 `WebSocket` / `Worker` / `Request` / `Response` 的部分字段是实例自有属性，
 而浏览器 WebIDL 通常把它们放在原型访问器上。`Object.hasOwn` / `Object.keys` 类检测可以发现差异；`EventTarget` / `XMLHttpRequest` / Storage 等已按原型或 WeakMap 方式处理。
+
+### 6.7 agent-text benchmark 子进程限制（P0-C）
+
+`packages/verification/src/agent-text/safety.py` 统一约束 `worker.py`、`grade.py` 与 `prepare.py` 的子进程与清理边界，`packages/verification/src/agent-text/audit.py` 独立提供同等的子进程约束：
+
+- run ID 必须匹配 `^[A-Za-z0-9_-]{1,64}$`；子路径必须落在 run root 内，拒绝 symlink 与路径逃逸；清理只允许落在 run root 内，对 symlink 仅解除链接本身；`open_exclusive_inside()` 与 `audit.write_results()` 使用 `O_NOFOLLOW` 加 `O_EXCL`（或独占截断）写出并拒绝已有 / 符号链接目标；
+- 子进程使用最小环境白名单（`PATH`、`HOME`、`TMPDIR`、locale、`TERM`、`TZ` 等），
+  拒绝空命令 / 非法超时 / 非法输出或内存预算 / 不存在的 cwd；
+- 输出共享字节预算并在超限时截断并标记；超时与内存超限（POSIX rlimit 加宿主侧 RSS 轮询）分别结构化记录；`grade.py` 校验构建仓库位于 run root 内；
+- 畸形 transcript / judge / probe / 清单 / grade 记录在 `grade.py` 与 `audit.py` 中按 run 返回结构化失败（`valid: false` / `completed: false` 与错误原因）而不是让整个 pool 崩溃；`audit.py` 的 git 调用经自有有界 `run_bounded()`（最小环境、超时、输出与内存预算）执行，不导入 `safety.py`。
+
+接受 / 拒绝证据：`packages/verification/src/improvement-p0c-agent-text.test.ts` （路径穿越、symlink 逃逸、run root 外清理、最小环境、输出 / 时间 / 内存上限、畸形记录逐 run 失败、有界审计 git 子进程与 `O_NOFOLLOW` 独占写入拒绝）。该
+边界依赖 POSIX `resource` 模块；不支持时内存限制退化为宿主侧轮询，仍是进程内约束
+而非安全沙箱。
 
 ## 7. 复现与审计
 

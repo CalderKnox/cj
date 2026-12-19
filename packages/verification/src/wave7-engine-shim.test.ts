@@ -1,10 +1,8 @@
 import {
   DEFAULT_SHIMS,
-  PROBES,
   buildEnvironmentSource,
   normalizeLimits,
   resolveConfig,
-  runProbes,
   validateConfig,
 } from "@cj/engine";
 import type { JsonObject } from "@cj/engine/hash.js";
@@ -12,6 +10,7 @@ import type {
   EngineEvaluation,
   EngineSandbox,
 } from "@cj/engine/runtime/contracts.js";
+import { PROBES, runProbes } from "@cj/engine/verify/index.js";
 import { describe, expect, it } from "vitest";
 
 import { withSandbox } from "./engine/sandbox-fixture.js";

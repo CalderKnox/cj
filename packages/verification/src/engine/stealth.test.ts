@@ -1,6 +1,7 @@
-import { createSandbox, runProbes } from "@cj/engine";
+import { createSandbox } from "@cj/engine";
 import { createQuickJSSandbox } from "@cj/engine/quickjs-sandbox.js";
 import type { SandboxOutcome } from "@cj/engine/quickjs-sandbox.js";
+import { runProbes } from "@cj/engine/verify/index.js";
 import { describe, expect, it } from "vitest";
 
 import { recordOf, withSandbox } from "./sandbox-fixture.js";

@@ -59,17 +59,13 @@ export {
 } from "./hash.js";
 
 export {
-  PROBES,
-  PROBE_IDS,
-  PROBE_SET_HASH,
-  getProbe,
-  runProbes,
-} from "./verify/index.js";
-
-export {
   SandboxIsolationError,
   listRuntimeBoundaryContracts,
   parseExternalIsolation,
   resolveTrustBoundary,
   runtimeBoundaryContract,
 } from "./runtime/boundary.js";
+
+// 验证探针 / 证明义务 / 探针运行器属于 V&V 设施，不在生产根门面导出；
+// 调用方必须显式从 `@cj/engine/verify/index.js` 导入，确保生产 bundle
+// 不会包含探针与证明义务模块。

@@ -37,6 +37,19 @@ const PRIVATE_IMPORT_PATTERNS = [
 
 const SHEBANG_PATTERN = /^#![^\r\n]*(?:\r?\n|$)/;
 
+const VERIFICATION_MODULE_PATTERNS = [
+  /\bPROOF_OBLIGATIONS\s*=/,
+  /\bPINNED_PROBE_IDS\s*=/,
+  /\bPINNED_PROBE_SET_HASH\s*=/,
+  /\bPROBE_SET_HASH\s*=/,
+  /\bprobeSetHashFor\b/,
+  /\bvalidateProofObligationMapping\b/,
+  /\bproofObligations\b/,
+  /\bisolation\.host-globals\b/,
+  /verify[\\/]probes[\\/]/,
+  /verify[\\/]proof-obligations/,
+];
+
 const state = {
   lockToken: null,
   lockOwned: false,
@@ -88,6 +101,42 @@ export function assertNoPrivateWorkspaceImports(modules) {
     if (match) {
       throw new Error(
         `${file} leaked a private @cj workspace import (${match})`
+      );
+    }
+  }
+}
+
+/**
+ * Find verification probe / proof-obligation code in a bundled JavaScript file.
+ *
+ * @param {string} source Bundled JavaScript or source-map text.
+ * @returns {string | null} The matched marker, or null when clean.
+ */
+export function findVerificationModuleLeak(source) {
+  for (const pattern of VERIFICATION_MODULE_PATTERNS) {
+    const match = pattern.exec(source);
+
+    if (match) {
+      return match[0];
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Reject release bundles that still contain verification probe modules,
+ * proof obligations or probe-set hashing code.
+ *
+ * @param {readonly { file: string; source: string }[]} modules Bundled modules to scan.
+ */
+export function assertNoVerificationModules(modules) {
+  for (const { file, source } of modules) {
+    const match = findVerificationModuleLeak(source);
+
+    if (match) {
+      throw new Error(
+        `${file} leaked verification probe/proof-obligation module (${match})`
       );
     }
   }
@@ -202,7 +251,10 @@ async function listJavaScriptFiles(directory, skipDirectory = null) {
 
     if (entry.isDirectory()) {
       files.push(...(await listJavaScriptFiles(entryPath)));
-    } else if (entry.isFile() && entry.name.endsWith(".js")) {
+    } else if (
+      entry.isFile() &&
+      (entry.name.endsWith(".js") || entry.name.endsWith(".js.map"))
+    ) {
       files.push(entryPath);
     } else if (entry.isSymbolicLink()) {
       throw new Error(`refusing symlink in bundle output: ${entryPath}`);
@@ -272,6 +324,7 @@ async function validateBundleOutput(stageDir) {
   }
 
   assertNoPrivateWorkspaceImports(modules);
+  assertNoVerificationModules(modules);
   await chmod(cliPath, 0o755);
 }
 

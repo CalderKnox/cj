@@ -1,5 +1,7 @@
 # packages/engine/src — 运行时隔离 / 补环境
 
+**结论：QuickJS 与 `vm` 都是宿主进程内运行时，不是防御敌对代码的安全沙箱；敌对输入必须依赖外部进程或容器隔离，引擎只校验调用方的隔离声明。封闭重放只证明在指定运行时与配置下观测到的行为，不证明浏览器等价或未观测行为；完整边界见 [明确不保证的事情](#明确不保证的事情)。**
+
 `packages/engine/src` 是一个**独立于去混淆 pass** 的统一运行时封装，由以下目录 / 文件组成：
 
 | 目录 / 文件 | 职责 |
@@ -21,7 +23,8 @@
 ## 快速开始
 
 ```js
-import { createSandbox, runProbes } from "@cj/engine";
+import { createSandbox } from "@cj/engine";
+import { runProbes } from "@cj/engine/verify/index.js";
 
 const sandbox = await createSandbox({
   runtime: "quickjs", // 默认；不可信样本请用这个
@@ -87,6 +90,16 @@ createSandbox(options)
 
 `vm` 的定位是「可信度较高、需要 V8 语义/速度」的分析场景。默认配置通过 `codeGeneration.strings=false`、把 `globalThis.constructor` 固定到 guest `Window`、以及 `Error.prepareStackTrace` 栈清洗来关闭已知逃逸路径；但这只是
 纵深防御，**不构成隔离证明**。
+
+### 进程内安全边界合同（P0-C）
+
+`QuickJS` 与 `vm` 都是宿主进程内运行时，**不是恶意代码安全沙箱**：QuickJS 的独立 WASM 堆提供强宿主对象隔离，但不提供进程 / 容器级的文件、网络或权限边界。`createSandbox()` 返回的 `boundary`（`packages/engine/src/runtime/boundary.ts` 的 `RuntimeBoundaryContract`）与 `RuntimeCapabilities.hostileCodeSafe = false`、`processIsolated = false` 显式记录该合同。
+
+- 对敌对输入，调用方必须把整个宿主进程放进外部进程或容器隔离，并以 `createSandbox({ trust: "hostile", externalIsolation: { kind: "process" | "container", verified: true } })` 显式声明；缺失或伪造（未知字段、getter、Proxy、`verified !== true`）时抛出 `SandboxIsolationError`，不创建任何运行时。该声明只是调用方的 contract / attestation：引擎不会创建进程或容器，也不会在进程内再次验证外部隔离；`boundary.processIsolated` 仍为 `false`。
+- shim 层只注入 guest 源码、不接收宿主回调；`SHIM_HOST_IO_CONTRACT` 声明无宿主 I/O：XHR / WebSocket / Worker / EventSource / fetch 只保留浏览器表面并确定性失败（`network.enabled` 也不改变该保证）。
+- `stableStringify` / `hashJson` 是可信路径，按 JSON 语义调用 `toJSON` 与 getter；`hashUntrustedJson` / `stableStringifyUntrusted` 是不可信数据的显式 opt-in API：只读自有数据描述符，拒绝 getter、Proxy、可调用值、自定义原型与循环，并执行深度 / 节点 / 条目 / 字符串预算，返回结构化失败或抛出 `UntrustedHashError`。当前生产证据路径尚未切换到该 opt-in API（验证层 `stable.ts` 仍使用可信路径），不可信原始对象边界应显式采用它。
+- `PROOF_OBLIGATIONS` 把 PO-1…PO-8 绑定到精确 probe ID / 类别、测试文件与 engine lane；`runProbes()` 在完整内置套件上校验映射并把 `proofObligations` 写入报告。删除、改名、改类别、重复或未执行必需探针会追加 `proof-obligation.*` 失败结果并使报告 `status = fail`（engine lane 随之失败）。
+- `packages/verification/src/agent-text/` 的 benchmark 子进程（`worker.py` / `grade.py` / `prepare.py`）通过 `safety.py` 校验 canonical run ID / 直接子路径、拒绝 symlink 逃逸、使用最小环境白名单，并对子进程执行超时、共享输出字节预算与 RSS 内存上限（POSIX rlimit + 宿主侧 RSS 轮询）；清理操作只允许落在 run root 内且对 symlink 只解除链接本身；解码沙箱 `createQuickJSSandbox()` 同样共享上述进程内 QuickJS-WASI 边界合同。
 
 ## 配置模型
 

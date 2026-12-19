@@ -12,6 +12,10 @@ interface BundleScript {
   assertNoPrivateWorkspaceImports: (
     modules: readonly { file: string; source: string }[]
   ) => void;
+  findVerificationModuleLeak: (source: string) => string | null;
+  assertNoVerificationModules: (
+    modules: readonly { file: string; source: string }[]
+  ) => void;
 }
 
 interface ScriptManifestEntry {
@@ -194,6 +198,67 @@ describe("bundle-cj script helpers", () => {
         { file: "chunks/leaked-abc.js", source: rejected[4] ?? "" },
       ])
     ).toThrow(/chunks\/leaked-abc\.js/u);
+  });
+
+  it("rejects verify probes and proof obligations in release bundles", async () => {
+    const bundle = await loadBundleScript();
+    const rejected = [
+      "const PROOF_OBLIGATIONS = [];",
+      "const hash = probeSetHashFor(PROBES);",
+      "const PROBE_SET_HASH = 'abc';",
+      "const PINNED_PROBE_SET_HASH = 'abc';",
+      "validateProofObligationMapping(PROBES);",
+      "const id = 'isolation.host-globals';",
+      'const leaked = "verify/probes/index.js";',
+      "source: '../../engine/src/verify/proof-obligations.ts'",
+    ];
+
+    for (const source of rejected) {
+      expect(bundle.findVerificationModuleLeak(source), source).not.toBeNull();
+    }
+
+    const allowed = [
+      'const label = "proof obligations";',
+      'const mode = "in-process";',
+      "const marker = 'in-process runtime';",
+      'migration: "engine binds probe evidence via PROBE_SET_HASH",',
+    ];
+
+    for (const source of allowed) {
+      expect(bundle.findVerificationModuleLeak(source), source).toBeNull();
+    }
+
+    expect(() =>
+      bundle.assertNoVerificationModules([
+        { file: "chunks/leaked-verify.js", source: rejected[0] ?? "" },
+      ])
+    ).toThrow(/chunks\/leaked-verify\.js.*verification/u);
+  });
+
+  it("refuses a build whose bundle contains verification modules", async () => {
+    const root = createFixture("bundle-cj.mjs");
+    const packageRoot = path.join(root, "packages/cj");
+
+    writeFixtureFile(
+      root,
+      "packages/cj/dist/tsc/cli.js",
+      "#!/usr/bin/env node\nconst PROOF_OBLIGATIONS = [];\nconsole.log(PROOF_OBLIGATIONS);\n"
+    );
+    writeFixtureFile(
+      root,
+      "packages/cj/dist/tsc/index.js",
+      "export const value = 42;\n"
+    );
+    writeFixtureFile(root, "packages/cj/dist/index.js", "old index");
+
+    const result = runFixtureScript(root, "bundle-cj.mjs");
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/verification/u);
+    expect(
+      fs.readFileSync(path.join(packageRoot, "dist/index.js"), "utf8")
+    ).toBe("old index");
+    expect(listTempNames(packageRoot)).toEqual([]);
   });
 
   it("builds into staging, removes stale dist files and preserves tsc", async () => {

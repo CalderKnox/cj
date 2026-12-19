@@ -3,12 +3,12 @@ import {
   createSandbox,
   normalizeLimits,
   resolveConfig,
-  runProbes,
 } from "@cj/engine";
 import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 import { createQuickJSVM } from "@cj/engine/quickjs-wasi.js";
 import type { DecodedValue } from "@cj/engine/runtime/serialize.js";
 import { browserScriptUrl } from "@cj/engine/shim/environment.js";
+import { runProbes } from "@cj/engine/verify/index.js";
 import { describe, expect, it } from "vitest";
 
 import { recordOf, withSandbox } from "./engine/sandbox-fixture.js";

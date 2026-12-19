@@ -1,9 +1,9 @@
+import { createSandbox } from "@cj/engine";
 import {
   PROBE_IDS,
   PROBE_SET_HASH,
-  createSandbox,
   runProbes,
-} from "@cj/engine";
+} from "@cj/engine/verify/index.js";
 import { describe, expect, it } from "vitest";
 
 import { withSandbox } from "./sandbox-fixture.js";
