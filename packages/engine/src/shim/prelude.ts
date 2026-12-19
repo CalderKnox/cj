@@ -39,10 +39,28 @@ var __cj_helpers = (function () {
   var arrayIsArray = Array.isArray;
   var arraySlice = Array.prototype.slice;
   var stringSlice = String.prototype.slice;
+  var stringSplit = String.prototype.split;
+  var stringIndexOf = String.prototype.indexOf;
+  var arrayJoin = Array.prototype.join;
+  var regexpTest = RegExp.prototype.test;
+  var regexpExec = RegExp.prototype.exec;
+  var weakSetAdd = WeakSet.prototype.add;
+  var weakSetHas = WeakSet.prototype.has;
+  var reflectApply = Reflect.apply;
   var numberIsFinite = Number.isFinite;
   var numberFunction = Number;
   var mathFloor = Math.floor;
   var mathMax = Math.max;
+
+  // 内部数组追加必须绕过 guest 可写的 Array.prototype（含索引 accessor）。
+  function arrayAppend(array, value) {
+    defineProperty(array, array.length, {
+      value: value,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
 
   // 捕获 symbol 描述 getter 与 well-known symbol 身份：序列化发生在用户
   // 代码之后，直接读 symbol.description / Symbol.iterator 可能已被
@@ -78,7 +96,7 @@ var __cj_helpers = (function () {
   function symbolDescription(symbol) {
     try {
       var description = symbolDescriptionGetter
-        ? symbolDescriptionGetter.call(symbol)
+        ? reflectApply(symbolDescriptionGetter, symbol, [])
         : symbol.description;
       return typeof description === "string" ? description : "";
     } catch (ignoredDescription) {
@@ -120,8 +138,8 @@ var __cj_helpers = (function () {
         label = base + "#" + ordinal;
       }
     } while (taken);
-    state.symbols.push(symbol);
-    state.symbolLabels.push(label);
+    arrayAppend(state.symbols, symbol);
+    arrayAppend(state.symbolLabels, label);
     return label;
   }
 
@@ -138,7 +156,7 @@ var __cj_helpers = (function () {
   function markNative(fn, name) {
     if (typeof fn !== "function") return fn;
     try {
-      nativeSet.add(fn);
+      reflectApply(weakSetAdd, nativeSet, [fn]);
       if (name) defineProperty(fn, "name", { value: name, configurable: true });
     } catch (error) {
       void error;
@@ -162,26 +180,26 @@ var __cj_helpers = (function () {
       name = "";
     }
     // V8 对 bound function 的 toString 不显示目标名。
-    if (/^bound /.test(name)) return "";
+    if (reflectApply(regexpTest, /^bound /, [name])) return "";
     return name;
   }
 
   function nativeToString() {
     var fn = this;
-    if (typeof fn !== "function") return originalToString.call(fn);
+    if (typeof fn !== "function") return reflectApply(originalToString, fn, []);
     var source = "";
     try {
-      source = originalToString.call(fn);
+      source = reflectApply(originalToString, fn, []);
     } catch (error) {
       source = "";
     }
     if (
-      nativeSet.has(fn) ||
-      QUICKJS_NATIVE_SOURCE.test(source) ||
-      V8_NATIVE_SOURCE.test(source) ||
+      reflectApply(weakSetHas, nativeSet, [fn]) ||
+      reflectApply(regexpTest, QUICKJS_NATIVE_SOURCE, [source]) ||
+      reflectApply(regexpTest, V8_NATIVE_SOURCE, [source]) ||
       // closed runtime 的定时器计数包装：源码里包含 pending* 计数器，
       // 不能让 guest 通过 toString 看到快照实现细节。
-      SNAPSHOT_WRAPPER_SOURCE.test(source)
+      reflectApply(regexpTest, SNAPSHOT_WRAPPER_SOURCE, [source])
     ) {
       return "function " + nativeName(fn) + "() { [native code] }";
     }
@@ -213,10 +231,14 @@ var __cj_helpers = (function () {
     /(?:__cj_|cj-engine|node:|internal\/|\/Users\/|\/home\/|\/root\/|quickjs|file:)/i;
 
   function sanitizeStackLocation(location) {
-    if (STACK_FORBIDDEN.test(location)) return null;
+    if (reflectApply(regexpTest, STACK_FORBIDDEN, [location])) return null;
     // Windows 盘符只可能出现在 token 起始处；避免把 https 的冒号斜杠
     // 误判为宿主路径。
-    if (/(?:^|\s)[A-Za-z]:[\\/]/.test(location)) return null;
+    if (
+      reflectApply(regexpTest, /(?:^|\s)[A-Za-z]:[\\/]/, [location])
+    ) {
+      return null;
+    }
     return location;
   }
 
@@ -224,31 +246,39 @@ var __cj_helpers = (function () {
     if (typeof raw !== "string" || raw.length === 0) return raw;
     var name = safeText(readDataProperty(error, "name"), "Error") || "Error";
     var message = safeText(readDataProperty(error, "message"), "");
-    var lines = raw.split("\n");
+    var lines = reflectApply(stringSplit, raw, ["\n"]);
     var frames = [];
     for (var index = 0; index < lines.length; index++) {
       var line = lines[index];
       var frameName = "";
       var location = "";
-      var named = /^\s*at (.+?) \((.+?):(\d+):(\d+)\)\s*$/.exec(line);
+      var named = reflectApply(
+        regexpExec,
+        /^\s*at (.+?) \((.+?):(\d+):(\d+)\)\s*$/,
+        [line]
+      );
       if (named) {
         frameName = named[1];
         location = named[2] + ":" + named[3] + ":" + named[4];
       } else {
-        var bare = /^\s*at (.+?):(\d+):(\d+)\s*$/.exec(line);
+        var bare = reflectApply(
+          regexpExec,
+          /^\s*at (.+?):(\d+):(\d+)\s*$/,
+          [line]
+        );
         if (!bare) continue;
         location = bare[1] + ":" + bare[2] + ":" + bare[3];
       }
       if (!sanitizeStackLocation(location)) continue;
       if (frameName === "<anonymous>" || frameName === "<eval>") {
-        frames.push("    at " + location);
+        arrayAppend(frames, "    at " + location);
       } else {
-        frames.push("    at " + frameName + " (" + location + ")");
+        arrayAppend(frames, "    at " + frameName + " (" + location + ")");
       }
     }
     var header = message ? name + ": " + message : name;
     if (frames.length === 0) return header;
-    return header + "\n" + frames.join("\n");
+    return header + "\n" + reflectApply(arrayJoin, frames, ["\n"]);
   }
 
   if (cfg.policy.scrubStack) {
@@ -259,7 +289,7 @@ var __cj_helpers = (function () {
         var normalizedStackGetter = function () {
           var raw;
           try {
-            raw = nativeStackGetter.call(this);
+            raw = reflectApply(nativeStackGetter, this, []);
           } catch (stackError) {
             void stackError;
             return undefined;
@@ -276,8 +306,8 @@ var __cj_helpers = (function () {
       }
     } else if (typeof Error.captureStackTrace === "function") {
       var prepareStackTrace = function (error, frames) {
-        var header = error && error.name ? String(error.name) : "Error";
-        if (error && error.message) header += ": " + String(error.message);
+        var header = error && error.name ? stringFunction(error.name) : "Error";
+        if (error && error.message) header += ": " + stringFunction(error.message);
         var lines = [header];
         for (var i = 0; i < frames.length; i++) {
           var frame = frames[i];
@@ -289,10 +319,10 @@ var __cj_helpers = (function () {
           }
           if (file === "cj-engine-bootstrap.js" || file === "cj-engine-cleanup.js") continue;
           if (
-            file.indexOf("node:") === 0 ||
-            file.indexOf("file:") === 0 ||
-            file.charAt(0) === "/" ||
-            /^[A-Za-z]:[\\/]/.test(file)
+            reflectApply(stringIndexOf, file, ["node:"]) === 0 ||
+            reflectApply(stringIndexOf, file, ["file:"]) === 0 ||
+            file[0] === "/" ||
+            reflectApply(regexpTest, /^[A-Za-z]:[\\/]/, [file])
           ) {
             continue;
           }
@@ -308,12 +338,12 @@ var __cj_helpers = (function () {
           }
           var location = (file || "<anonymous>") + ":" + lineNumber + ":" + columnNumber;
           if (frameName) {
-            lines.push("    at " + frameName + " (" + location + ")");
+            arrayAppend(lines, "    at " + frameName + " (" + location + ")");
           } else {
-            lines.push("    at " + location);
+            arrayAppend(lines, "    at " + location);
           }
         }
-        return lines.join("\n");
+        return reflectApply(arrayJoin, lines, ["\n"]);
       };
       markNative(prepareStackTrace, "prepareStackTrace");
       defineProperty(Error, "prepareStackTrace", {
@@ -462,7 +492,7 @@ var __cj_helpers = (function () {
   };
 
   function now() {
-    if (clock.mode === "real") clock.now = realDateNow.call(Date);
+    if (clock.mode === "real") clock.now = reflectApply(realDateNow, Date, []);
     return clock.now;
   }
 
@@ -483,8 +513,15 @@ var __cj_helpers = (function () {
       interval: interval ? mathMax(ms, 1) : 0,
       active: true
     };
-    timers.push(entry);
+    arrayAppend(timers, entry);
     return entry.id;
+  }
+
+  function removeTimerAt(index) {
+    for (var i = index; i < timers.length - 1; i++) {
+      timers[i] = timers[i + 1];
+    }
+    timers.length = timers.length - 1;
   }
 
   function cancel(id) {
@@ -492,7 +529,7 @@ var __cj_helpers = (function () {
     for (var i = 0; i < timers.length; i++) {
       if (timers[i].id === numeric) {
         timers[i].active = false;
-        timers.splice(i, 1);
+        removeTimerAt(i);
         return;
       }
     }
@@ -520,12 +557,16 @@ var __cj_helpers = (function () {
         timer.at = clock.now + timer.interval;
       } else {
         timer.active = false;
-        var index = timers.indexOf(timer);
-        if (index >= 0) timers.splice(index, 1);
+        for (var index = 0; index < timers.length; index++) {
+          if (timers[index] === timer) {
+            removeTimerAt(index);
+            break;
+          }
+        }
       }
       fired++;
       try {
-        timer.fn.apply(undefined, timer.args);
+        reflectApply(timer.fn, undefined, timer.args);
       } catch (error) {
         log("error", ["timer callback threw", error]);
       }
@@ -933,6 +974,7 @@ ${DATE_SHIM_SOURCE}
     parseUrl: parseUrl,
     log: log,
     serialize: serialize,
+    ownKeys: getOwnPropertyNames,
     drainLogs: drainLogs,
     formatArgs: formatArgs
   };
@@ -947,6 +989,12 @@ ${DATE_SHIM_SOURCE}
 export const ENVIRONMENT_EPILOGUE = String.raw`
 Object.defineProperty(globalThis, "__cj_serialize", {
   value: __cj_helpers.serialize,
+  writable: false,
+  enumerable: false,
+  configurable: true
+});
+Object.defineProperty(globalThis, "__cj_own_keys", {
+  value: __cj_helpers.ownKeys,
   writable: false,
   enumerable: false,
   configurable: true
@@ -980,6 +1028,7 @@ Object.defineProperty(globalThis, "__cj_now", {
 /** 引导期暴露、随后必须删除的全局名。 */
 export const BOOTSTRAP_GLOBALS = Object.freeze([
   "__cj_serialize",
+  "__cj_own_keys",
   "__cj_drain_logs",
   "__cj_advance",
   "__cj_drain",

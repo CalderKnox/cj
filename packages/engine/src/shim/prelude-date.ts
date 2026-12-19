@@ -9,49 +9,85 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
     var readNow = now;
     var offset = clock.timezoneOffset;
     var zoneName = cfg.clock.timezoneName || "Coordinated Universal Time";
+    var reflectApply = Reflect.apply;
+    var reflectConstruct = Reflect.construct;
+    var NativeDate = RealDate;
+    var nativeGetTime = RealDate.prototype.getTime;
+    var nativeSetTime = RealDate.prototype.setTime;
+    var nativeGetUTCFullYear = RealDate.prototype.getUTCFullYear;
+    var nativeGetUTCMonth = RealDate.prototype.getUTCMonth;
+    var nativeGetUTCDate = RealDate.prototype.getUTCDate;
+    var nativeGetUTCDay = RealDate.prototype.getUTCDay;
+    var nativeGetUTCHours = RealDate.prototype.getUTCHours;
+    var nativeGetUTCMinutes = RealDate.prototype.getUTCMinutes;
+    var nativeGetUTCSeconds = RealDate.prototype.getUTCSeconds;
+    var nativeGetUTCMilliseconds = RealDate.prototype.getUTCMilliseconds;
+    var nativeSetUTCFullYear = RealDate.prototype.setUTCFullYear;
+    var nativeSetUTCMonth = RealDate.prototype.setUTCMonth;
+    var nativeSetUTCDate = RealDate.prototype.setUTCDate;
+    var nativeSetUTCHours = RealDate.prototype.setUTCHours;
+    var nativeSetUTCMinutes = RealDate.prototype.setUTCMinutes;
+    var nativeSetUTCSeconds = RealDate.prototype.setUTCSeconds;
+    var nativeSetUTCMilliseconds = RealDate.prototype.setUTCMilliseconds;
+    var nativeParse = RealDate.parse;
+    var nativeUTC = RealDate.UTC;
+    var regexpExec = RegExp.prototype.exec;
+    var regexpTest = RegExp.prototype.test;
     var SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     var SHORT_MONTHS = [
       "Jan", "Feb", "Mar", "Apr", "May", "Jun",
       "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     ];
 
+    function readTime(date) {
+      return reflectApply(nativeGetTime, date, []);
+    }
+
+    function dateField(getter, date) {
+      return reflectApply(getter, date, []);
+    }
+
+    function localField(getter, date) {
+      return dateField(getter, localDate(readTime(date)));
+    }
+
     function pad2(value) {
-      var number = Math.floor(Number(value));
-      return number < 10 ? "0" + number : String(number);
+      var number = mathFloor(numberFunction(value));
+      return number < 10 ? "0" + number : stringFunction(number);
     }
 
     function offsetLabel(minutes) {
       var sign = minutes <= 0 ? "+" : "-";
-      var total = Math.abs(minutes);
+      var total = minutes < 0 ? -minutes : minutes;
       return "GMT" + sign + pad2(total / 60) + pad2(total % 60);
     }
 
     // 配置时区是 UTC 偏移的固定快照：本地时间 = UTC - offset 分钟。
     function localDate(time) {
-      return new RealDate(time - offset * 60000);
+      return new NativeDate(time - offset * 60000);
     }
 
     function localTime(date) {
-      return date.getTime() + offset * 60000;
+      return readTime(date) + offset * 60000;
     }
 
     function dateToString(time) {
       if (!numberIsFinite(time)) return "Invalid Date";
       var date = localDate(time);
       return (
-        SHORT_DAYS[date.getUTCDay()] +
+        SHORT_DAYS[dateField(nativeGetUTCDay, date)] +
         " " +
-        SHORT_MONTHS[date.getUTCMonth()] +
+        SHORT_MONTHS[dateField(nativeGetUTCMonth, date)] +
         " " +
-        pad2(date.getUTCDate()) +
+        pad2(dateField(nativeGetUTCDate, date)) +
         " " +
-        date.getUTCFullYear() +
+        dateField(nativeGetUTCFullYear, date) +
         " " +
-        pad2(date.getUTCHours()) +
+        pad2(dateField(nativeGetUTCHours, date)) +
         ":" +
-        pad2(date.getUTCMinutes()) +
+        pad2(dateField(nativeGetUTCMinutes, date)) +
         ":" +
-        pad2(date.getUTCSeconds()) +
+        pad2(dateField(nativeGetUTCSeconds, date)) +
         " " +
         offsetLabel(offset) +
         " (" +
@@ -64,13 +100,13 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
       if (!numberIsFinite(time)) return "Invalid Date";
       var date = localDate(time);
       return (
-        SHORT_DAYS[date.getUTCDay()] +
+        SHORT_DAYS[dateField(nativeGetUTCDay, date)] +
         " " +
-        SHORT_MONTHS[date.getUTCMonth()] +
+        SHORT_MONTHS[dateField(nativeGetUTCMonth, date)] +
         " " +
-        pad2(date.getUTCDate()) +
+        pad2(dateField(nativeGetUTCDate, date)) +
         " " +
-        date.getUTCFullYear()
+        dateField(nativeGetUTCFullYear, date)
       );
     }
 
@@ -78,11 +114,11 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
       if (!numberIsFinite(time)) return "Invalid Date";
       var date = localDate(time);
       return (
-        pad2(date.getUTCHours()) +
+        pad2(dateField(nativeGetUTCHours, date)) +
         ":" +
-        pad2(date.getUTCMinutes()) +
+        pad2(dateField(nativeGetUTCMinutes, date)) +
         ":" +
-        pad2(date.getUTCSeconds()) +
+        pad2(dateField(nativeGetUTCSeconds, date)) +
         " " +
         offsetLabel(offset) +
         " (" +
@@ -92,7 +128,7 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
     }
 
     function yearValue(value) {
-      var year = Number(value);
+      var year = numberFunction(value);
       if (year >= 0 && year <= 99) return year + 1900;
       return year;
     }
@@ -111,40 +147,53 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
 
     var MONTHS = SHORT_MONTHS;
 
+    function monthIndex(name) {
+      for (var index = 0; index < MONTHS.length; index++) {
+        if (MONTHS[index] === name) return index;
+      }
+      return -1;
+    }
+
     function localFromParts(year, month, day, hours, minutes, seconds, millis) {
-      var base = new RealDate(0);
-      base.setUTCFullYear(Number(year), Number(month), Number(day));
-      base.setUTCHours(
-        Number(hours),
-        Number(minutes),
-        Number(seconds),
-        Number(millis)
-      );
+      var base = new NativeDate(0);
+      reflectApply(nativeSetUTCFullYear, base, [
+        numberFunction(year),
+        numberFunction(month),
+        numberFunction(day)
+      ]);
+      reflectApply(nativeSetUTCHours, base, [
+        numberFunction(hours),
+        numberFunction(minutes),
+        numberFunction(seconds),
+        numberFunction(millis)
+      ]);
       return localTime(base);
     }
 
     function parseDate(value) {
-      var text = String(value);
-      var match = LOCAL_ISO.exec(text);
+      var text = stringFunction(value);
+      var match = reflectApply(regexpExec, LOCAL_ISO, [text]);
 
       if (match) {
+        var millis = match[7] || "0";
+        while (millis.length < 3) millis = millis + "0";
         return localFromParts(
           match[1],
-          Number(match[2]) - 1,
+          numberFunction(match[2]) - 1,
           match[3],
           match[4],
           match[5],
           match[6] || 0,
-          (match[7] || "0").padEnd(3, "0")
+          millis
         );
       }
 
-      var monthDay = LOCAL_MONTH_DAY.exec(text);
+      var monthDay = reflectApply(regexpExec, LOCAL_MONTH_DAY, [text]);
 
       if (monthDay) {
         return localFromParts(
           monthDay[3],
-          MONTHS.indexOf(monthDay[1]),
+          monthIndex(monthDay[1]),
           monthDay[2],
           monthDay[4] || 0,
           monthDay[5] || 0,
@@ -155,7 +204,9 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
 
       // 绝对时间（显式时区 / 纯日期）由原生解析器处理，结果不依赖宿主 TZ；
       // 其余实现相关格式一律返回 NaN，绝不把宿主时区带进闭环境行为。
-      if (ABSOLUTE_ISO.test(text)) return RealDate.parse(text);
+      if (reflectApply(regexpTest, ABSOLUTE_ISO, [text])) {
+        return reflectApply(nativeParse, NativeDate, [text]);
+      }
 
       return NaN;
     }
@@ -163,7 +214,7 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
     function ShimDate(year, month, day, hours, minutes, seconds, millis) {
       if (!new.target) return dateToString(now());
       if (arguments.length === 0) {
-        return Reflect.construct(RealDate, [now()], new.target);
+        return reflectConstruct(NativeDate, [now()], new.target);
       }
       if (arguments.length === 1) {
         var single = year;
@@ -171,24 +222,24 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
         if (typeof single === "string") {
           single = parseDate(single);
         } else if (single instanceof RealDate) {
-          single = single.getTime();
+          single = readTime(single);
         }
 
-        return Reflect.construct(RealDate, [single], new.target);
+        return reflectConstruct(NativeDate, [single], new.target);
       }
-      var base = new RealDate(0);
-      base.setUTCFullYear(
+      var base = new NativeDate(0);
+      reflectApply(nativeSetUTCFullYear, base, [
         yearValue(year),
-        Number(month),
-        arguments.length > 2 ? Number(day) : 1
-      );
-      base.setUTCHours(
-        arguments.length > 3 ? Number(hours) : 0,
-        arguments.length > 4 ? Number(minutes) : 0,
-        arguments.length > 5 ? Number(seconds) : 0,
-        arguments.length > 6 ? Number(millis) : 0
-      );
-      return Reflect.construct(RealDate, [localTime(base)], new.target);
+        numberFunction(month),
+        arguments.length > 2 ? numberFunction(day) : 1
+      ]);
+      reflectApply(nativeSetUTCHours, base, [
+        arguments.length > 3 ? numberFunction(hours) : 0,
+        arguments.length > 4 ? numberFunction(minutes) : 0,
+        arguments.length > 5 ? numberFunction(seconds) : 0,
+        arguments.length > 6 ? numberFunction(millis) : 0
+      ]);
+      return reflectConstruct(NativeDate, [localTime(base)], new.target);
     }
 
     // 复用原生 Date.prototype，保持浏览器里 Date.prototype 的原型链
@@ -202,31 +253,31 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
 
     var localGetters = {
       getFullYear: function () {
-        return localDate(this.getTime()).getUTCFullYear();
+        return localField(nativeGetUTCFullYear, this);
       },
       getMonth: function () {
-        return localDate(this.getTime()).getUTCMonth();
+        return localField(nativeGetUTCMonth, this);
       },
       getDate: function () {
-        return localDate(this.getTime()).getUTCDate();
+        return localField(nativeGetUTCDate, this);
       },
       getDay: function () {
-        return localDate(this.getTime()).getUTCDay();
+        return localField(nativeGetUTCDay, this);
       },
       getHours: function () {
-        return localDate(this.getTime()).getUTCHours();
+        return localField(nativeGetUTCHours, this);
       },
       getMinutes: function () {
-        return localDate(this.getTime()).getUTCMinutes();
+        return localField(nativeGetUTCMinutes, this);
       },
       getSeconds: function () {
-        return localDate(this.getTime()).getUTCSeconds();
+        return localField(nativeGetUTCSeconds, this);
       },
       getMilliseconds: function () {
-        return localDate(this.getTime()).getUTCMilliseconds();
+        return localField(nativeGetUTCMilliseconds, this);
       },
       getYear: function () {
-        var year = localDate(this.getTime()).getUTCFullYear();
+        var year = localField(nativeGetUTCFullYear, this);
         return numberIsFinite(year) ? year - 1900 : NaN;
       }
     };
@@ -241,12 +292,12 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
     }
 
     function shiftSet(date, mutate, reviveInvalid) {
-      var time = date.getTime();
+      var time = readTime(date);
       var base;
       var shifted;
       if (!numberIsFinite(time)) {
         if (!reviveInvalid) return NaN;
-        base = new RealDate(0);
+        base = new NativeDate(0);
         mutate(base);
         shifted = localTime(base);
       } else {
@@ -254,7 +305,7 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
         mutate(base);
         shifted = localTime(base);
       }
-      RealDate.prototype.setTime.call(date, shifted);
+      reflectApply(nativeSetTime, date, [shifted]);
       return shifted;
     }
 
@@ -263,11 +314,18 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
         var count = arguments.length;
         return shiftSet(this, function (base) {
           if (count > 2) {
-            base.setUTCFullYear(Number(year), Number(month), Number(day));
+            reflectApply(nativeSetUTCFullYear, base, [
+              numberFunction(year),
+              numberFunction(month),
+              numberFunction(day)
+            ]);
           } else if (count > 1) {
-            base.setUTCFullYear(Number(year), Number(month));
+            reflectApply(nativeSetUTCFullYear, base, [
+              numberFunction(year),
+              numberFunction(month)
+            ]);
           } else {
-            base.setUTCFullYear(Number(year));
+            reflectApply(nativeSetUTCFullYear, base, [numberFunction(year)]);
           }
         }, true);
       },
@@ -275,33 +333,43 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
         var count = arguments.length;
         return shiftSet(this, function (base) {
           if (count > 1) {
-            base.setUTCMonth(Number(month), Number(day));
+            reflectApply(nativeSetUTCMonth, base, [
+              numberFunction(month),
+              numberFunction(day)
+            ]);
           } else {
-            base.setUTCMonth(Number(month));
+            reflectApply(nativeSetUTCMonth, base, [numberFunction(month)]);
           }
         });
       },
       setDate: function (day) {
         return shiftSet(this, function (base) {
-          base.setUTCDate(Number(day));
+          reflectApply(nativeSetUTCDate, base, [numberFunction(day)]);
         });
       },
       setHours: function (hours, minutes, seconds, millis) {
         var count = arguments.length;
         return shiftSet(this, function (base) {
           if (count > 3) {
-            base.setUTCHours(
-              Number(hours),
-              Number(minutes),
-              Number(seconds),
-              Number(millis)
-            );
+            reflectApply(nativeSetUTCHours, base, [
+              numberFunction(hours),
+              numberFunction(minutes),
+              numberFunction(seconds),
+              numberFunction(millis)
+            ]);
           } else if (count > 2) {
-            base.setUTCHours(Number(hours), Number(minutes), Number(seconds));
+            reflectApply(nativeSetUTCHours, base, [
+              numberFunction(hours),
+              numberFunction(minutes),
+              numberFunction(seconds)
+            ]);
           } else if (count > 1) {
-            base.setUTCHours(Number(hours), Number(minutes));
+            reflectApply(nativeSetUTCHours, base, [
+              numberFunction(hours),
+              numberFunction(minutes)
+            ]);
           } else {
-            base.setUTCHours(Number(hours));
+            reflectApply(nativeSetUTCHours, base, [numberFunction(hours)]);
           }
         });
       },
@@ -309,15 +377,18 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
         var count = arguments.length;
         return shiftSet(this, function (base) {
           if (count > 2) {
-            base.setUTCMinutes(
-              Number(minutes),
-              Number(seconds),
-              Number(millis)
-            );
+            reflectApply(nativeSetUTCMinutes, base, [
+              numberFunction(minutes),
+              numberFunction(seconds),
+              numberFunction(millis)
+            ]);
           } else if (count > 1) {
-            base.setUTCMinutes(Number(minutes), Number(seconds));
+            reflectApply(nativeSetUTCMinutes, base, [
+              numberFunction(minutes),
+              numberFunction(seconds)
+            ]);
           } else {
-            base.setUTCMinutes(Number(minutes));
+            reflectApply(nativeSetUTCMinutes, base, [numberFunction(minutes)]);
           }
         });
       },
@@ -325,21 +396,28 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
         var count = arguments.length;
         return shiftSet(this, function (base) {
           if (count > 1) {
-            base.setUTCSeconds(Number(seconds), Number(millis));
+            reflectApply(nativeSetUTCSeconds, base, [
+              numberFunction(seconds),
+              numberFunction(millis)
+            ]);
           } else {
-            base.setUTCSeconds(Number(seconds));
+            reflectApply(nativeSetUTCSeconds, base, [
+              numberFunction(seconds)
+            ]);
           }
         });
       },
       setMilliseconds: function (millis) {
         return shiftSet(this, function (base) {
-          base.setUTCMilliseconds(Number(millis));
+          reflectApply(nativeSetUTCMilliseconds, base, [
+            numberFunction(millis)
+          ]);
         });
       },
       setYear: function (year) {
         var value = yearValue(year);
         return shiftSet(this, function (base) {
-          base.setUTCFullYear(value);
+          reflectApply(nativeSetUTCFullYear, base, [value]);
         }, true);
       }
     };
@@ -354,20 +432,20 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
     }
 
     define(ShimDate.prototype, "toString", markNative(function toString() {
-      return dateToString(this.getTime());
+      return dateToString(readTime(this));
     }, "toString"), { writable: true, enumerable: false, configurable: true });
     define(ShimDate.prototype, "toDateString", markNative(function toDateString() {
-      return dateOnlyString(this.getTime());
+      return dateOnlyString(readTime(this));
     }, "toDateString"), { writable: true, enumerable: false, configurable: true });
     define(ShimDate.prototype, "toTimeString", markNative(function toTimeString() {
-      return timeOnlyString(this.getTime());
+      return timeOnlyString(readTime(this));
     }, "toTimeString"), { writable: true, enumerable: false, configurable: true });
     define(ShimDate.prototype, "getTimezoneOffset", markNative(function getTimezoneOffset() {
-      return numberIsFinite(this.getTime()) ? offset : NaN;
+      return numberIsFinite(readTime(this)) ? offset : NaN;
     }, "getTimezoneOffset"), { writable: true, enumerable: false, configurable: true });
 
     function localeFormat(kind, date, locales, options) {
-      var time = date.getTime();
+      var time = readTime(date);
       if (!numberIsFinite(time)) return "Invalid Date";
       var IntlObject = g.Intl;
       if (IntlObject && typeof IntlObject.DateTimeFormat === "function") {
@@ -413,7 +491,7 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
       enumerable: false,
       configurable: true
     });
-    define(ShimDate, "UTC", RealDate.UTC, {
+    define(ShimDate, "UTC", nativeUTC, {
       writable: true,
       enumerable: false,
       configurable: true

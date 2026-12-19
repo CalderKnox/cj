@@ -14,6 +14,7 @@ interface DumpLimits {
 interface DumpState {
   readonly seen: Set<number>;
   readonly activeHandles: Set<JSValueHandle>;
+  readonly ownKeys: JSValueHandle | null;
   nodes: number;
 }
 
@@ -396,6 +397,82 @@ function dumpArrayHandle(
   return result;
 }
 
+/**
+ * Read own string keys through the captured guest enumeration intrinsic.
+ *
+ * The library's host-side `getOwnPropertyNames()` returns a guest array that
+ * it populates with `[[Set]]`; an indexed accessor on `Array.prototype` can
+ * therefore suppress entries. The captured guest intrinsic creates a normal
+ * own-element array, which we then read with own-descriptor lookups only.
+ */
+function readGuestOwnKeys(
+  target: JSValueHandle,
+  ownKeys: JSValueHandle,
+  limits: DumpLimits
+) {
+  if (target.disposed) {
+    throw new Error("disposed dump handle");
+  }
+
+  const vm = target.vm;
+  const keysHandle = vm.callFunction(ownKeys, vm.undefined, target);
+
+  try {
+    if (keysHandle.disposed || keysHandle.isProxy || !keysHandle.isArray) {
+      throw new Error("malformed guest dump keys");
+    }
+
+    const lengthDescriptor = readOwnDescriptor(keysHandle, "length");
+    let length = -1;
+
+    if (lengthDescriptor) {
+      try {
+        const value = lengthDescriptor.value;
+
+        if (value && value.isNumber) {
+          length = value.toNumber();
+        }
+      } finally {
+        disposeDescriptor(lengthDescriptor);
+      }
+    }
+
+    if (!Number.isSafeInteger(length) || length < 0) {
+      throw new Error("malformed guest dump keys");
+    }
+
+    if (length > limits.maxEntries) {
+      throw new Error("guest dump object too wide");
+    }
+
+    const keys: string[] = [];
+
+    for (let index = 0; index < length; index++) {
+      const descriptor = readOwnDescriptor(keysHandle, String(index));
+
+      if (!descriptor) {
+        throw new Error("unsafe guest dump key");
+      }
+
+      try {
+        const value = descriptor.value;
+
+        if (!value || !value.isString) {
+          throw new Error("unsafe guest dump key");
+        }
+
+        keys.push(value.toString());
+      } finally {
+        disposeDescriptor(descriptor);
+      }
+    }
+
+    return keys;
+  } finally {
+    disposeHandle(keysHandle);
+  }
+}
+
 function dumpObjectHandle(
   handle: JSValueHandle,
   state: DumpState,
@@ -405,7 +482,9 @@ function dumpObjectHandle(
   let keys: string[];
 
   try {
-    keys = handle.getOwnPropertyNames();
+    keys = state.ownKeys
+      ? readGuestOwnKeys(handle, state.ownKeys, limits)
+      : handle.getOwnPropertyNames();
   } catch (error) {
     throw new Error("unreadable guest dump object", { cause: error });
   }
@@ -457,11 +536,20 @@ function dumpObjectHandle(
  * Never invokes guest getters, Proxy traps, or prototype lookups; returns null
  * fail-closed on unsupported values or malformed structures.
  */
-export function safeDump(handle: JSValueHandle, limits: RuntimeLimits) {
+export function safeDump(
+  handle: JSValueHandle,
+  limits: RuntimeLimits,
+  ownKeys: JSValueHandle | null = null
+) {
   try {
     return dumpHandle(
       handle,
-      { seen: new Set(), activeHandles: new Set(), nodes: 0 },
+      {
+        seen: new Set(),
+        activeHandles: new Set(),
+        ownKeys,
+        nodes: 0,
+      },
       0,
       dumpLimitsOf(limits)
     );

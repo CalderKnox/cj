@@ -706,7 +706,7 @@ describe("quickjs result dump safety", () => {
     );
   });
 
-  it("fails closed on serialized payload accessors without invoking them", async () => {
+  it("ignores guest Array.prototype.push overrides while serializing arrays", async () => {
     await withSandbox(
       { runtime: "quickjs", limits: { timeoutMs: 1000 } },
       (sandbox) => {
@@ -736,8 +736,8 @@ describe("quickjs result dump safety", () => {
         })()`);
 
         expect(result.ok).toBe(true);
-        expect(result.truncated).toBe(true);
-        expect(result.value).toBeUndefined();
+        expect(result.truncated).toBe(false);
+        expect(result.value).toEqual([7]);
         expect(sandbox.evaluate("dumpTouched").value).toBe(0);
       }
     );
@@ -769,12 +769,22 @@ describe("quickjs result dump safety", () => {
             }
             return originalPush.call(this, item);
           };
-          return [7, 8, 9, 10, 11, 12];
+          var array = [7, 8, 9, 10, 11];
+          array.length = 6;
+          return array;
         })()`);
 
         expect(result.ok).toBe(true);
-        expect(result.truncated).toBe(true);
-        expect(result.value).toBeUndefined();
+        expect(result.truncated).toBe(false);
+        const value = result.value;
+
+        if (!Array.isArray(value)) {
+          throw new TypeError("expected decoded array");
+        }
+
+        expect(value).toHaveLength(6);
+        expect(Object.hasOwn(value, 5)).toBe(false);
+        expect(value[4]).toBe(11);
         expect(sandbox.evaluate("prototypeTouched").value).toBe(0);
       }
     );

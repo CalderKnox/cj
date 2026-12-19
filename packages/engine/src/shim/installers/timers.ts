@@ -24,17 +24,28 @@ export function installTimers(
   // oxlint-disable-next-line promise/spec-only -- captured native Promise method for the queueMicrotask boundary
   const promiseThen = Promise.prototype.then;
   const reflectApply = Reflect.apply;
+  const defineProperty = Object.defineProperty;
 
   function enqueueMicrotask(callback: GuestCallback) {
     const resolved = reflectApply(promiseResolve, NativePromise, []);
     reflectApply(promiseThen, resolved, [callback]);
   }
 
+  function appendValue(list: GuestValue[], value: GuestValue) {
+    defineProperty(list, list.length, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+
   function collectArguments(args: IArguments, start: number) {
-    const rest: unknown[] = [];
+    const rest: GuestValue[] = [];
 
     for (let i = start; i < args.length; i++) {
-      rest.push(args[i]);
+      const item: GuestValue = args[i];
+      appendValue(rest, item);
     }
 
     return rest;

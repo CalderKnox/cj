@@ -583,7 +583,14 @@ function timerTrackingSource() {
 
   function prependArgument(first, rest) {
     var args = [first];
-    for (var index = 0; index < rest.length; index++) args[args.length] = rest[index];
+    for (var index = 0; index < rest.length; index++) {
+      defineProperty(args, args.length, {
+        value: rest[index],
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    }
     return args;
   }
 

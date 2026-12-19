@@ -434,3 +434,259 @@ describe("refine: quickjs microtask settlement respects settleMicrotasks", () =>
     }
   });
 });
+
+describe("refine: post-user-code shim intrinsics resist prototype and global mutation", () => {
+  const SERIALIZE_EXPRESSION = `(function () {
+    return {
+      a: 1,
+      nested: { text: "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" },
+      list: [7, 8],
+      when: new Date(1234567890000),
+      bytes: new Uint8Array([10, 20])
+    };
+  })()`;
+  const SERIALIZE_MUTATIONS = `(function () {
+    Array.prototype.push = function () { return 0; };
+    Array.prototype.pop = function () { return 0; };
+    Array.prototype.join = function () { return "JOINED"; };
+    String.prototype.slice = function () { return "HACKED"; };
+    String.prototype.split = function () { return []; };
+    String.prototype.indexOf = function () { return -1; };
+    Function.prototype.call = function () { return true; };
+    Number = function () { return 0; };
+  })()`;
+
+  for (const runtime of RUNTIMES) {
+    it(`${runtime}: serialization ignores guest-mutated prototype methods and Number`, async () => {
+      const sandbox = await createSandbox({
+        runtime,
+        limits: { timeoutMs: 1000, maxStringLength: 64 },
+      });
+
+      try {
+        const baseline = sandbox.evaluate(SERIALIZE_EXPRESSION);
+        const hostile = sandbox.evaluate(
+          `${SERIALIZE_MUTATIONS};\n${SERIALIZE_EXPRESSION}`
+        );
+
+        expect(baseline.ok).toBe(true);
+        expect(baseline.truncated).toBe(true);
+        expect(hostile.ok).toBe(true);
+        expect(hostile.truncated).toBe(true);
+        expect(hostile.value).toEqual(baseline.value);
+        expect(recordOf(hostile.value).list).toEqual([7, 8]);
+        expect(recordOf(recordOf(hostile.value).nested).text).toBe(
+          "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".slice(
+            0,
+            64
+          )
+        );
+        expect(recordOf(hostile.value).when).toEqual(new Date(1234567890000));
+        expect(recordOf(hostile.value).bytes).toEqual(new Uint8Array([10, 20]));
+      } finally {
+        await sandbox.dispose();
+      }
+    });
+
+    it(`${runtime}: own-key enumeration survives Array.prototype indexed accessors`, async () => {
+      const sandbox = await createSandbox({
+        runtime,
+        limits: { timeoutMs: 1000 },
+      });
+
+      try {
+        const hostile = sandbox.evaluate(`(function () {
+          globalThis.__cj_key_getter_touched = 0;
+          Object.defineProperty(Array.prototype, "0", {
+            configurable: true,
+            get: function () {
+              globalThis.__cj_key_getter_touched += 1;
+              return 99;
+            }
+          });
+          Object.defineProperty(Array.prototype, "1", {
+            configurable: true,
+            get: function () {
+              globalThis.__cj_key_getter_touched += 1;
+              return 99;
+            }
+          });
+          console.log("keys", 2);
+          return { arr: [7, 8], obj: { a: 1 } };
+        })()`);
+
+        expect(hostile.ok).toBe(true);
+        expect(hostile.truncated).toBe(false);
+        expect(hostile.value).toEqual({ arr: [7, 8], obj: { a: 1 } });
+        expect(hostile.logs).toEqual([{ level: "log", text: "keys 2" }]);
+        expect(
+          sandbox.evaluate("globalThis.__cj_key_getter_touched").value
+        ).toBe(0);
+      } finally {
+        await sandbox.dispose();
+      }
+    });
+
+    it(`${runtime}: native cloaking ignores mutated WeakSet and RegExp methods`, async () => {
+      const sandbox = await createSandbox({
+        runtime,
+        limits: { timeoutMs: 1000 },
+      });
+
+      try {
+        const hostile = sandbox.evaluate(`(function () {
+          WeakSet.prototype.has = function () { return false; };
+          RegExp.prototype.test = function () { return false; };
+          return {
+            shim: Function.prototype.toString.call(window.alert),
+            builtin: Function.prototype.toString.call(Object.keys)
+          };
+        })()`);
+
+        expect(hostile.ok).toBe(true);
+        const value = recordOf(hostile.value);
+        expect(value.shim).toBe("function alert() { [native code] }");
+        expect(String(value.builtin)).toContain("[native code]");
+      } finally {
+        await sandbox.dispose();
+      }
+    });
+
+    it(`${runtime}: log capture ignores guest-mutated array and string methods`, async () => {
+      const sandbox = await createSandbox({
+        runtime,
+        limits: { timeoutMs: 1000 },
+      });
+
+      try {
+        const baseline = sandbox.evaluate(`console.log("hello", 42); 1`);
+        const hostile = sandbox.evaluate(
+          `${SERIALIZE_MUTATIONS}; console.log("hello", 42); 1`
+        );
+
+        expect(baseline.logs).toEqual([{ level: "log", text: "hello 42" }]);
+        expect(hostile.logs).toEqual(baseline.logs);
+        expect(hostile.droppedLogs).toBe(0);
+      } finally {
+        await sandbox.dispose();
+      }
+    });
+
+    it(`${runtime}: error stack scrubbing ignores a mutated RegExp.prototype.test`, async () => {
+      const sandbox = await createSandbox({
+        runtime,
+        limits: { timeoutMs: 1000 },
+      });
+
+      try {
+        const result = sandbox.evaluate(`(function () {
+          RegExp.prototype.exec = function () { return null; };
+          RegExp.prototype.test = function () { return false; };
+          var error = new Error("boom");
+          Object.defineProperty(error, "stack", {
+            value: "Error: boom\\n    at /Users/payne/secret.js:1:1\\n    at https://example.com/app.js:1:1",
+            configurable: true
+          });
+          return error;
+        })()`);
+
+        expect(result.ok).toBe(true);
+        const stack = recordOf(result.value).stack;
+        expect(stack).toBeTypeOf("string");
+        expect(String(stack)).not.toContain("/Users/");
+        expect(String(stack)).toContain("https://example.com/app.js");
+
+        const normalized = sandbox.evaluate(`(function () {
+          RegExp.prototype.exec = function () { return null; };
+          RegExp.prototype.test = function () { return false; };
+          return new Error("normalized");
+        })()`);
+
+        expect(normalized.ok).toBe(true);
+        const normalizedStack = String(recordOf(normalized.value).stack);
+        expect(normalizedStack).toContain("Error: normalized");
+        expect(normalizedStack).toContain("https://example.com/");
+      } finally {
+        await sandbox.dispose();
+      }
+    });
+
+    it(`${runtime}: timer scheduling and firing ignore mutated array/Function methods`, async () => {
+      const sandbox = await createSandbox({
+        runtime,
+        limits: { timeoutMs: 1000 },
+      });
+
+      try {
+        const hostile = sandbox.evaluate(`(function () {
+          Array.prototype.push = function () { return 0; };
+          Array.prototype.splice = function () { return []; };
+          Array.prototype.indexOf = function () { return -1; };
+          Function.prototype.apply = function () { throw new Error("apply"); };
+          Function.prototype.call = function () { throw new Error("call"); };
+          setTimeout(function (a, b) { globalThis.__cj_timer_sum = a + b; }, 10, 2, 3);
+          return 0;
+        })()`);
+
+        expect(hostile.ok).toBe(true);
+        expect(sandbox.advance(9)).toBe(0);
+        expect(sandbox.evaluate("globalThis.__cj_timer_sum ?? 0").value).toBe(
+          0
+        );
+        expect(sandbox.advance(1)).toBe(1);
+        expect(sandbox.evaluate("globalThis.__cj_timer_sum").value).toBe(5);
+        expect(sandbox.evaluate("0").logs).toEqual([]);
+      } finally {
+        await sandbox.dispose();
+      }
+    });
+
+    it(`${runtime}: Date shim ignores guest-overridden Date prototype methods`, async () => {
+      const sandbox = await createSandbox({
+        runtime,
+        limits: { timeoutMs: 1000 },
+      });
+      const dateProbe = `(function () {
+        var date = new Date(2020, 5, 15, 12, 30, 0, 0);
+        var before = {
+          year: date.getFullYear(),
+          month: date.getMonth(),
+          day: date.getDate(),
+          hours: date.getHours()
+        };
+        var returned = date.setFullYear(2021, 0, 2);
+        return {
+          before: before,
+          returned: returned,
+          after: {
+            year: date.getFullYear(),
+            month: date.getMonth(),
+            day: date.getDate()
+          }
+        };
+      })()`;
+
+      try {
+        const baseline = sandbox.evaluate(dateProbe);
+        const hostile = sandbox.evaluate(`(function () {
+          Date.prototype.getTime = function () { return 0; };
+          Date.prototype.setTime = function () { return 0; };
+          Date.prototype.getUTCFullYear = function () { return 9999; };
+          Date.prototype.setUTCFullYear = function () { return 0; };
+          Date.prototype.setUTCHours = function () { return 0; };
+          Function.prototype.call = function () { return 0; };
+        })();\n${dateProbe}`);
+
+        expect(baseline.ok).toBe(true);
+        expect(baseline.value).toMatchObject({
+          before: { year: 2020, month: 5, day: 15, hours: 12 },
+          after: { year: 2021, month: 0, day: 2 },
+        });
+        expect(hostile.ok).toBe(true);
+        expect(hostile.value).toEqual(baseline.value);
+      } finally {
+        await sandbox.dispose();
+      }
+    });
+  }
+});

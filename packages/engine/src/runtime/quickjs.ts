@@ -50,6 +50,7 @@ interface QuickJSRuntimeState extends QuickJSAsyncState {
 
 interface QuickJSCapturedHandles {
   readonly serialize: JSValueHandle;
+  readonly ownKeys: JSValueHandle;
   readonly drainLogs: JSValueHandle;
   readonly advance: JSValueHandle;
   readonly drain: JSValueHandle;
@@ -222,7 +223,8 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
           );
           let removed = false;
           try {
-            removed = safeDump(cleanup, limits) === true;
+            removed =
+              safeDump(cleanup, limits, session.handles.ownKeys) === true;
           } finally {
             cleanup.dispose();
           }
@@ -357,6 +359,7 @@ function bootstrapQuickJS({ vm, state, limits, source }: QuickJSBootstrapper) {
   try {
     const handles: QuickJSCapturedHandles = {
       serialize: capture("__cj_serialize"),
+      ownKeys: capture("__cj_own_keys"),
       drainLogs: capture("__cj_drain_logs"),
       advance: capture("__cj_advance"),
       drain: capture("__cj_drain"),
@@ -531,7 +534,8 @@ function runQuickJSOutcome(
       outcome
     );
     try {
-      payload = safeDump(serialized, limits);
+      state.budget = createDisarmedBudget();
+      payload = safeDump(serialized, limits, session.handles.ownKeys);
     } finally {
       serialized.dispose();
     }
@@ -604,7 +608,11 @@ function drainQuickJS(session: QuickJSSession) {
   try {
     const result = vm.callFunction(session.handles.drainLogs, vm.undefined);
     try {
-      return normalizeLogs(safeDump(result, limits), limits);
+      state.budget = createDisarmedBudget();
+      return normalizeLogs(
+        safeDump(result, limits, session.handles.ownKeys),
+        limits
+      );
     } finally {
       result.dispose();
     }
@@ -633,7 +641,8 @@ function advanceQuickJS(session: QuickJSSession, ms: number) {
       argument
     );
     try {
-      const dumped = safeDump(result, limits);
+      state.budget = createDisarmedBudget();
+      const dumped = safeDump(result, limits, session.handles.ownKeys);
       if (
         typeof dumped !== "number" ||
         !Number.isFinite(dumped) ||
@@ -694,9 +703,13 @@ function drainTimersQuickJS(
       budgetArgument
     );
     try {
-      const payload = normalizeDrainPayload(safeDump(result, limits), {
-        maxCallbacks: request.maxCallbacks,
-      });
+      state.budget = createDisarmedBudget();
+      const payload = normalizeDrainPayload(
+        safeDump(result, limits, session.handles.ownKeys),
+        {
+          maxCallbacks: request.maxCallbacks,
+        }
+      );
       return request.clipped ? { ...payload, truncated: true } : payload;
     } finally {
       result.dispose();
@@ -729,7 +742,8 @@ function nowQuickJS(session: QuickJSSession) {
   try {
     const result = vm.callFunction(session.handles.now, vm.undefined);
     try {
-      return Number(safeDump(result, limits)) || 0;
+      state.budget = createDisarmedBudget();
+      return Number(safeDump(result, limits, session.handles.ownKeys)) || 0;
     } finally {
       result.dispose();
     }

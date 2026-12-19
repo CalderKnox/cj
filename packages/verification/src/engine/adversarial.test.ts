@@ -387,12 +387,11 @@ describe("runtime boundary hardening", () => {
 
   it("quickjs: does not treat a guest message containing interrupt as a timeout", async () => {
     await withSandbox({ runtime: "quickjs" }, (sandbox) => {
-      const result = sandbox.evaluate(
-        "Number = function () { throw new Error('interrupted'); }; new Date(0)"
-      );
+      const result = sandbox.evaluate("throw new Error('interrupted')");
 
       expect(result.ok).toBe(false);
       expect(result.timedOut).toBe(false);
+      expect(result.error?.message).toBe("interrupted");
     });
   });
 

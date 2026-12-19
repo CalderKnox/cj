@@ -13,11 +13,23 @@ export function installConsole(
 ) {
   void config;
 
+  const defineProperty = Object.defineProperty;
+
+  function appendValue(list: GuestValue[], value: GuestValue) {
+    defineProperty(list, list.length, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+
   function toArray(args: IArguments) {
-    const list: unknown[] = [];
+    const list: GuestValue[] = [];
 
     for (let i = 0; i < args.length; i++) {
-      list.push(args[i]);
+      const item: GuestValue = args[i];
+      appendValue(list, item);
     }
 
     return list;

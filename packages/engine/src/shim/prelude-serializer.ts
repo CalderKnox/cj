@@ -86,7 +86,7 @@ export const SERIALIZER_SOURCE = String.raw`
   function isDateValue(value) {
     if (typeof dateGetTime !== "function") return false;
     try {
-      dateGetTime.call(value);
+      reflectApply(dateGetTime, value, []);
       return true;
     } catch (error) {
       return false;
@@ -96,7 +96,7 @@ export const SERIALIZER_SOURCE = String.raw`
   function isRegExpValue(value) {
     if (typeof regexpSourceGetter !== "function") return false;
     try {
-      regexpSourceGetter.call(value);
+      reflectApply(regexpSourceGetter, value, []);
       return true;
     } catch (error) {
       return false;
@@ -106,7 +106,7 @@ export const SERIALIZER_SOURCE = String.raw`
   function isErrorValue(value) {
     if (!errorPrototype || typeof objectIsPrototypeOf !== "function") return false;
     try {
-      return objectIsPrototypeOf.call(errorPrototype, value);
+      return reflectApply(objectIsPrototypeOf, errorPrototype, [value]);
     } catch (error) {
       return false;
     }
@@ -115,7 +115,7 @@ export const SERIALIZER_SOURCE = String.raw`
   function isMapValue(value) {
     if (typeof mapHas !== "function") return false;
     try {
-      mapHas.call(value, brandProbe);
+      reflectApply(mapHas, value, [brandProbe]);
       return true;
     } catch (error) {
       return false;
@@ -125,7 +125,7 @@ export const SERIALIZER_SOURCE = String.raw`
   function isSetValue(value) {
     if (typeof setHas !== "function") return false;
     try {
-      setHas.call(value, brandProbe);
+      reflectApply(setHas, value, [brandProbe]);
       return true;
     } catch (error) {
       return false;
@@ -212,7 +212,7 @@ export const SERIALIZER_SOURCE = String.raw`
           }
         }
       }
-      return objectToString.call(value);
+      return reflectApply(objectToString, value, []);
     } catch (error) {
       return "[object Unknown]";
     }
@@ -226,7 +226,7 @@ export const SERIALIZER_SOURCE = String.raw`
     var text = typeof value === "string" ? value : "";
     if (text.length > limits.maxStringLength) {
       state.truncated = true;
-      return stringSlice.call(text, 0, limits.maxStringLength);
+      return reflectApply(stringSlice, text, [0, limits.maxStringLength]);
     }
     return text;
   }
@@ -251,12 +251,14 @@ export const SERIALIZER_SOURCE = String.raw`
   function scrubStack(stack) {
     if (!cfg.policy.scrubStack) return stack;
     var forbidden = /(?:__cj_|cj-engine|node:|quickjs|\/Users\/|\/home\/|internal\/)/;
-    return stringFunction(stack)
-      .split("\n")
-      .filter(function (line) {
-        return !forbidden.test(line);
-      })
-      .join("\n");
+    var lines = reflectApply(stringSplit, stringFunction(stack), ["\n"]);
+    var kept = [];
+    for (var index = 0; index < lines.length; index++) {
+      if (!reflectApply(regexpTest, forbidden, [lines[index]])) {
+        arrayAppend(kept, lines[index]);
+      }
+    }
+    return reflectApply(arrayJoin, kept, ["\n"]);
   }
 
   function errorNode(error, state) {
@@ -312,7 +314,11 @@ export const SERIALIZER_SOURCE = String.raw`
       if (type === "string") {
         if (value.length > limits.maxStringLength) {
           state.truncated = true;
-          return { type: "string", value: value.slice(0, limits.maxStringLength), truncated: true };
+          return {
+            type: "string",
+            value: reflectApply(stringSlice, value, [0, limits.maxStringLength]),
+            truncated: true
+          };
         }
         return { type: "string", value: value };
       }
@@ -335,18 +341,18 @@ export const SERIALIZER_SOURCE = String.raw`
         return truncatedNode("cycle", state);
       }
     }
-    state.seen.push(value);
+    arrayAppend(state.seen, value);
 
     try {
       if (isDateValue(value)) {
-        return { type: "date", value: Number(dateGetTime.call(value)) };
+        return { type: "date", value: numberFunction(reflectApply(dateGetTime, value, [])) };
       }
       if (isRegExpValue(value)) {
         return {
           type: "regexp",
-          source: boundProtocolString(regexpSourceGetter.call(value), state),
+          source: boundProtocolString(reflectApply(regexpSourceGetter, value, []), state),
           flags: boundProtocolString(
-            regexpFlagsGetter ? regexpFlagsGetter.call(value) : "",
+            regexpFlagsGetter ? reflectApply(regexpFlagsGetter, value, []) : "",
             state
           )
         };
@@ -358,20 +364,20 @@ export const SERIALIZER_SOURCE = String.raw`
       if (isTypedArray(value)) return typedNode(value, depth, state);
       return objectNode(value, depth, state);
     } finally {
-      state.seen.pop();
+      state.seen.length = state.seen.length - 1;
     }
   }
 
   function isTypedArray(value) {
     if (typeof arrayBufferIsView !== "function") return false;
     try {
-      if (!arrayBufferIsView.call(arrayBufferConstructor, value)) return false;
+      if (!reflectApply(arrayBufferIsView, arrayBufferConstructor, [value])) return false;
     } catch (error) {
       return false;
     }
     if (dataViewPrototype && typeof objectIsPrototypeOf === "function") {
       try {
-        if (objectIsPrototypeOf.call(dataViewPrototype, value)) return false;
+        if (reflectApply(objectIsPrototypeOf, dataViewPrototype, [value])) return false;
       } catch (error) {
         return false;
       }
@@ -390,11 +396,11 @@ export const SERIALIZER_SOURCE = String.raw`
       try {
         descriptor = getOwnPropertyDescriptor(value, i);
       } catch (error) {
-        items.push(opaqueNode("Throwing", state));
+        arrayAppend(items, opaqueNode("Throwing", state));
         continue;
       }
       if (!descriptor) {
-        items.push({ type: "hole" });
+        arrayAppend(items, { type: "hole" });
         continue;
       }
       var item;
@@ -407,7 +413,7 @@ export const SERIALIZER_SOURCE = String.raw`
       } else {
         item = propertyNode(value, i, depth, state);
       }
-      items.push(item);
+      arrayAppend(items, item);
     }
     if (length > limit) state.truncated = true;
     return { type: "array", items: items, truncated: length > limit };
@@ -490,7 +496,7 @@ export const SERIALIZER_SOURCE = String.raw`
     var limit = mathMin(keys.length, limits.maxResultEntries);
     var entries = [];
     for (var i = 0; i < limit; i++) {
-      entries.push([
+      arrayAppend(entries, [
         boundProtocolString(keys[i], state),
         propertyNode(value, keys[i], depth, state)
       ]);
@@ -513,7 +519,7 @@ export const SERIALIZER_SOURCE = String.raw`
             truncated = true;
             break;
           }
-          entries.push([
+          arrayAppend(entries, [
             boundProtocolString(symbolLabel(symbols[s], state), state),
             propertyNode(value, symbols[s], depth, state),
             "symbol"
@@ -536,13 +542,13 @@ export const SERIALIZER_SOURCE = String.raw`
     var truncated = false;
     try {
       if (typeof mapForEach !== "function") return opaqueNode("Unreadable", state);
-      mapForEach.call(value, function (entryValue, entryKey) {
+      reflectApply(mapForEach, value, [function (entryValue, entryKey) {
         if (entries.length >= limits.maxResultEntries) {
           truncated = true;
           return;
         }
-        entries.push([walk(entryKey, depth + 1, state), walk(entryValue, depth + 1, state)]);
-      });
+        arrayAppend(entries, [walk(entryKey, depth + 1, state), walk(entryValue, depth + 1, state)]);
+      }]);
     } catch (error) {
       return opaqueNode("Unreadable", state);
     }
@@ -555,13 +561,13 @@ export const SERIALIZER_SOURCE = String.raw`
     var truncated = false;
     try {
       if (typeof setForEach !== "function") return opaqueNode("Unreadable", state);
-      setForEach.call(value, function (entryValue) {
+      reflectApply(setForEach, value, [function (entryValue) {
         if (items.length >= limits.maxResultEntries) {
           truncated = true;
           return;
         }
-        items.push(walk(entryValue, depth + 1, state));
-      });
+        arrayAppend(items, walk(entryValue, depth + 1, state));
+      }]);
     } catch (error) {
       return opaqueNode("Unreadable", state);
     }
@@ -593,9 +599,9 @@ export const SERIALIZER_SOURCE = String.raw`
         if (typeof item !== "bigint") return typedRefusal(state);
         var text = stringFunction(item);
         if (text.length > limits.maxStringLength) return typedRefusal(state);
-        items.push(text);
+        arrayAppend(items, text);
       } else {
-        items.push(Number(item));
+        arrayAppend(items, numberFunction(item));
       }
     }
     if (length > limit) state.truncated = true;
@@ -621,7 +627,11 @@ export const SERIALIZER_SOURCE = String.raw`
     var type = typeof value;
     if (value === null) return "null";
     if (type === "undefined") return "undefined";
-    if (type === "string") return value.length > 200 ? value.slice(0, 200) + "…" : value;
+    if (type === "string") {
+      return value.length > 200
+        ? reflectApply(stringSlice, value, [0, 200]) + "…"
+        : value;
+    }
     if (type === "number") return objectIs(value, -0) ? "-0" : stringFunction(value);
     if (type === "bigint") return stringFunction(value) + "n";
     if (type === "boolean") return value ? "true" : "false";
@@ -632,9 +642,11 @@ export const SERIALIZER_SOURCE = String.raw`
       var previewLength = safeLength(value);
       return "[Function " + safeName(value) + (previewLength ? "/" + previewLength : "") + "]";
     }
-    if (depth > 2) return "[" + safeTag(value).slice(8, -1) + "]";
+    if (depth > 2) {
+      return "[" + reflectApply(stringSlice, safeTag(value), [8, -1]) + "]";
+    }
     for (var s = 0; s < seen.length; s++) if (seen[s] === value) return "[Circular]";
-    seen.push(value);
+    arrayAppend(seen, value);
     var output;
     try {
       if (isDateValue(value)) {
@@ -650,11 +662,11 @@ export const SERIALIZER_SOURCE = String.raw`
         var mapItems = [];
         var mapCount = 0;
         if (mapForEach) {
-          mapForEach.call(value, function (item, key) {
+          reflectApply(mapForEach, value, [function (item, key) {
             if (mapCount >= 10) return;
-            mapItems.push(preview(key, depth + 1, seen) + ": " + preview(item, depth + 1, seen));
+            arrayAppend(mapItems, preview(key, depth + 1, seen) + ": " + preview(item, depth + 1, seen));
             mapCount++;
-          });
+          }]);
         }
         var mapSize = mapCount;
         if (mapSizeGetter) {
@@ -664,16 +676,16 @@ export const SERIALIZER_SOURCE = String.raw`
             void error;
           }
         }
-        output = "Map{" + mapItems.join(", ") + (mapSize > 10 ? ", …" : "") + "}";
+        output = "Map{" + reflectApply(arrayJoin, mapItems, [", "]) + (mapSize > 10 ? ", …" : "") + "}";
       } else if (isSetValue(value)) {
         var setItems = [];
         var setCount = 0;
         if (setForEach) {
-          setForEach.call(value, function (item) {
+          reflectApply(setForEach, value, [function (item) {
             if (setCount >= 10) return;
-            setItems.push(preview(item, depth + 1, seen));
+            arrayAppend(setItems, preview(item, depth + 1, seen));
             setCount++;
-          });
+          }]);
         }
         var setSize = setCount;
         if (setSizeGetter) {
@@ -683,43 +695,45 @@ export const SERIALIZER_SOURCE = String.raw`
             void error;
           }
         }
-        output = "Set{" + setItems.join(", ") + (setSize > 10 ? ", …" : "") + "}";
+        output = "Set{" + reflectApply(arrayJoin, setItems, [", "]) + (setSize > 10 ? ", …" : "") + "}";
       } else if (arrayIsArray(value)) {
         var items = [];
         var arrayLength = safeLength(value);
         for (var index = 0; index < mathMin(arrayLength, 10); index++) {
           var descriptor = getOwnPropertyDescriptor(value, stringFunction(index));
           if (!descriptor) {
-            items.push("undefined");
+            arrayAppend(items, "undefined");
           } else if ("value" in descriptor) {
-            items.push(preview(descriptor.value, depth + 1, seen));
+            arrayAppend(items, preview(descriptor.value, depth + 1, seen));
           } else {
-            items.push("[accessor]");
+            arrayAppend(items, "[accessor]");
           }
         }
-        output = "[" + items.join(", ") + (arrayLength > 10 ? ", …" : "") + "]";
+        output = "[" + reflectApply(arrayJoin, items, [", "]) + (arrayLength > 10 ? ", …" : "") + "]";
       } else {
         var keys = objectKeys(value);
         var entries = [];
         for (var k = 0; k < mathMin(keys.length, 10); k++) {
           var entryDescriptor = getOwnPropertyDescriptor(value, keys[k]);
           if (entryDescriptor && "value" in entryDescriptor) {
-            entries.push(keys[k] + ": " + preview(entryDescriptor.value, depth + 1, seen));
+            arrayAppend(entries, keys[k] + ": " + preview(entryDescriptor.value, depth + 1, seen));
           }
         }
-        output = "{" + entries.join(", ") + (keys.length > 10 ? ", …" : "") + "}";
+        output = "{" + reflectApply(arrayJoin, entries, [", "]) + (keys.length > 10 ? ", …" : "") + "}";
       }
     } catch (error) {
-      output = "[" + safeTag(value).slice(8, -1) + "]";
+      output = "[" + reflectApply(stringSlice, safeTag(value), [8, -1]) + "]";
     }
-    seen.pop();
+    seen.length = seen.length - 1;
     return output;
   }
 
   function formatArgs(args) {
     var parts = [];
-    for (var i = 0; i < args.length; i++) parts.push(preview(args[i], 0, []));
-    return parts.join(" ");
+    for (var i = 0; i < args.length; i++) {
+      arrayAppend(parts, preview(args[i], 0, []));
+    }
+    return reflectApply(arrayJoin, parts, [" "]);
   }
 
   function log(level, args) {
@@ -731,16 +745,16 @@ export const SERIALIZER_SOURCE = String.raw`
     var maxStringLength = limits.maxStringLength;
     if (typeof maxStringLength === "number" && text.length > maxStringLength) {
       text = maxStringLength > 0
-        ? stringSlice.call(text, 0, maxStringLength - 1) + "…"
+        ? reflectApply(stringSlice, text, [0, maxStringLength - 1]) + "…"
         : "";
     }
-    logs.push({ level: level, text: text });
+    arrayAppend(logs, { level: level, text: text });
   }
 
   function drainLogs() {
     // 用引导期捕获的原始 slice：guest 改写 Array.prototype.slice 不能
     // 让日志在结算时被静默清空。
-    var entries = arraySlice.call(logs);
+    var entries = reflectApply(arraySlice, logs, []);
     logs.length = 0;
     var dropped = droppedLogs;
     droppedLogs = 0;
