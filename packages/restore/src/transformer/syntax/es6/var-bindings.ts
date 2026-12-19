@@ -149,6 +149,15 @@ function analyzeVarDeclaration(
     return bindingFailure;
   }
 
+  const loopInitializationFailure = validateLoopUninitializedBindings(
+    collected.bindings,
+    loop
+  );
+
+  if (loopInitializationFailure) {
+    return loopInitializationFailure;
+  }
+
   return {
     ok: true as const,
     kind: selectDeclarationKind(declaration, collected.bindings),
@@ -260,6 +269,34 @@ function validateVarBindingEligibility(
 
   if (hasBlockFunctionConflict(binding, name, blockFunctionNames)) {
     return fail("hoisting", "annex-b-function");
+  }
+
+  return null;
+}
+
+/**
+ * 循环体内无初始化器的 `var` 声明：`var x;` 不重置已有绑定，而 `let` /
+ * `const` 每次进入循环体都会重新初始化为 undefined。跨迭代读取先前迭代
+ * 写入的值时会观察到差异，因此存在引用时保守拒绝（与循环闭包同族）。
+ */
+function validateLoopUninitializedBindings(
+  bindings: readonly { readonly binding: Binding }[],
+  loop: NodePath | null
+) {
+  if (!loop) {
+    return null;
+  }
+
+  for (const { binding } of bindings) {
+    const declarator = binding.path;
+
+    if (!declarator?.isVariableDeclarator() || declarator.node.init) {
+      continue;
+    }
+
+    if (binding.referencePaths.some((reference) => isAlive(reference))) {
+      return fail("loop-binding", "loop-closure");
+    }
   }
 
   return null;

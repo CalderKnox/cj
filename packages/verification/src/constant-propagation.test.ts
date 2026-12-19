@@ -1015,3 +1015,96 @@ describe("local constant propagation", () => {
     }
   });
 });
+
+describe("local constant propagation control flow", () => {
+  it("does not fold reads skipped by a labeled break", () => {
+    const code = `function f(cond) {
+      var x = 1;
+      outer: {
+        if (cond) break outer;
+        x = 5;
+      }
+      return x;
+    }
+    [f(true), f(false)];`;
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain("return x;");
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+    expect(runOutcome(output).value).toEqual([1, 5]);
+  });
+
+  it("still folds a labeled block without an escaping jump", () => {
+    const code = `function f() {
+      var x = 1;
+      outer: { x = 5; }
+      return x;
+    }
+    f();`;
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain("return 5;");
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+    expect(runOutcome(output).value).toBe(5);
+  });
+
+  it("does not let a for-update write leak into the first iteration body", () => {
+    const code = `function f() {
+      var y = 1;
+      var out = [];
+      for (var i = 0; i < 2; i++, y = 2) { out.push(y); }
+      return out;
+    }
+    f();`;
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain("out.push(y)");
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+    expect(runOutcome(output).value).toEqual([1, 2]);
+  });
+
+  it("still folds stable loop-body constants with an update clause", () => {
+    const code = `function f() {
+      var y = 1;
+      var out = [];
+      for (var i = 0; i < 2; i++) { out.push(y); }
+      return out;
+    }
+    f();`;
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain("out.push(1)");
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+    expect(runOutcome(output).value).toEqual([1, 1]);
+  });
+
+  it("does not let a do-while test write leak into the body environment", () => {
+    const code = `function f() {
+      var x = 1;
+      var out = [];
+      do { out.push(x); } while ((x = 2, false));
+      return out;
+    }
+    f();`;
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain("out.push(x)");
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+    expect(runOutcome(output).value).toEqual([1]);
+  });
+
+  it("still folds stable constants inside a do-while body", () => {
+    const code = `function f() {
+      var x = 1;
+      var out = [];
+      do { out.push(x); } while (false);
+      return out;
+    }
+    f();`;
+    const output = normalize(deobfuscate(code, { hybridFold: false }));
+
+    expect(output).toContain("out.push(1)");
+    expect(runOutcome(output)).toEqual(runOutcome(code));
+    expect(runOutcome(output).value).toEqual([1]);
+  });
+});

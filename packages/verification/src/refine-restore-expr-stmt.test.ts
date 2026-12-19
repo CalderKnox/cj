@@ -460,3 +460,47 @@ describe("reduction observability computed static keys", () => {
     expect(starts).not.toContain(callStart);
   });
 });
+
+describe("es6 loop-body var bindings keep cross-iteration state", () => {
+  it("refuses an uninitialized loop-body var read across iterations", () => {
+    const input = `(function () {
+      var out = [];
+      for (var i = 0; i < 2; i++) {
+        var x;
+        out.push(x);
+        x = i;
+      }
+      return out;
+    })();`;
+    const { code, stats } = runEs6(input);
+
+    expect(decisionsOf(stats, "modernize-binding")).toContainEqual({
+      verdict: "reject",
+      check: "loop-binding",
+      code: "loop-closure",
+    });
+    expect(normalize(code)).toContain("var x;");
+    expect(execute(code)).toEqual(execute(input));
+  });
+
+  it("accepts an uninitialized loop-body var with no observable reads", () => {
+    const input = `(function () {
+      var count = 0;
+      for (var i = 0; i < 2; i++) {
+        var scratch;
+        scratch = i;
+        count += 1;
+      }
+      return count;
+    })();`;
+    const { code, stats } = runEs6(input);
+
+    expect(decisionsOf(stats, "modernize-binding")).toContainEqual({
+      verdict: "accept",
+      check: "function-local-binding",
+      code: "let",
+    });
+    expect(normalize(code)).toContain("let scratch;");
+    expect(execute(code)).toEqual(execute(input));
+  });
+});

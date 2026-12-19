@@ -244,7 +244,16 @@ const processStatement: (path: NodePath, ctx: EvaluationContext) => boolean = (
   }
 
   if (path.isLabeledStatement()) {
-    processStatement(path.get("body"), ctx);
+    const bodyPath = path.get("body");
+
+    processStatement(bodyPath, ctx);
+
+    // `break label` / `break outer` 会跳过标签体剩余语句并落到标签之后；
+    // 标签体末尾的环境状态不能代表所有到达路径。循环 / switch 的早退由
+    // processLoop / processSwitch 自行剔除写入绑定，其余标签体清空环境。
+    if (labeledBodyMayExit(bodyPath)) {
+      ctx.env.clear();
+    }
 
     return false;
   }
@@ -499,10 +508,17 @@ function processLoop(path: NodePath, ctx: EvaluationContext) {
 
   if (path.isForStatement()) {
     processForStatement(path, ctx, written);
-  } else if (path.isWhileStatement() || path.isDoWhileStatement()) {
+  } else if (path.isWhileStatement()) {
     const loopCtx = cloneContext(ctx);
     processExpression(path.get("test"), loopCtx);
     processStatement(path.get("body"), loopCtx);
+  } else if (path.isDoWhileStatement()) {
+    // do-while 首次 body 先于 test 求值；test 写入不能回流到 body，body 写入
+    // 也不能当作 test 的输入。两者从已剔除循环写入的基环境独立求值。
+    const bodyCtx = cloneContext(ctx);
+    processStatement(path.get("body"), bodyCtx);
+    const testCtx = cloneContext(ctx);
+    processExpression(path.get("test"), testCtx);
   } else if (path.isForInStatement() || path.isForOfStatement()) {
     processExpression(path.get("right"), ctx);
     const loopCtx = cloneContext(ctx);
@@ -538,17 +554,72 @@ function processForStatement(
   pruneBindings(loopCtx, written);
 
   if (path.node.test) {
+    // test 在每轮 body / update 之前求值，其无条件写入对同轮两者都可见。
     // SAFETY: a for-statement test slot is an expression path.
     processExpression(path.get("test") as NodePath, loopCtx);
   }
 
-  if (path.node.update) {
-    // SAFETY: a for-statement update slot is an expression path.
-    processExpression(path.get("update") as NodePath, loopCtx);
-  }
+  // update 在 body 之后执行：其写入不能污染首次迭代的 body；body 的写入
+  // 同样不在首轮 update 之前。两者使用独立环境副本。
+  const bodyCtx = cloneContext(loopCtx);
+  const updateCtx = cloneContext(loopCtx);
 
   // SAFETY: a for-statement body slot is a statement path.
-  processStatement(path.get("body") as NodePath, loopCtx);
+  processStatement(path.get("body") as NodePath, bodyCtx);
+
+  if (path.node.update) {
+    // SAFETY: a for-statement update slot is an expression path.
+    processExpression(path.get("update") as NodePath, updateCtx);
+  }
+}
+
+/**
+ * 非循环 / 非 switch 的标签体是否包含跳出该标签体的 `break` / `continue`。
+ *
+ * 只检查带标签的跳转；无标签跳转若出现在标签体内必然由更内层循环 /
+ * switch 捕获。标签体内部的嵌套函数 / 类静态区域不共享外层标签。
+ */
+function labeledBodyMayExit(bodyPath: NodePath | null | undefined) {
+  if (!bodyPath?.node || bodyPath.isLoop() || bodyPath.isSwitchStatement()) {
+    return false;
+  }
+
+  const innerLabels = new Set<string>();
+
+  bodyPath.traverse({
+    Function(inner) {
+      inner.skip();
+    },
+    Class(inner) {
+      inner.skip();
+    },
+    LabeledStatement(inner) {
+      innerLabels.add(inner.node.label.name);
+    },
+  });
+
+  let exits = false;
+
+  bodyPath.traverse({
+    Function(inner) {
+      inner.skip();
+    },
+    Class(inner) {
+      inner.skip();
+    },
+    BreakStatement(inner) {
+      if (inner.node.label && !innerLabels.has(inner.node.label.name)) {
+        exits = true;
+      }
+    },
+    ContinueStatement(inner) {
+      if (inner.node.label && !innerLabels.has(inner.node.label.name)) {
+        exits = true;
+      }
+    },
+  });
+
+  return exits;
 }
 
 function processLoopLeft(path: NodePath, ctx: EvaluationContext) {
