@@ -14,13 +14,34 @@ import {
 import type { WorktreeIdentityCase } from "./generators.js";
 import { propertyRequire, runProperty } from "./harness.js";
 
+function removeEntry(target: string) {
+  let stat: fs.Stats;
+
+  try {
+    stat = fs.lstatSync(target);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return;
+    }
+
+    throw error;
+  }
+
+  if (stat.isSymbolicLink() || stat.isFile()) {
+    fs.unlinkSync(target);
+    return;
+  }
+
+  fs.rmSync(target, { recursive: true, force: true });
+}
+
 function resetWorkingTree(repo: string) {
   for (const entry of fs.readdirSync(repo)) {
     if (entry === ".git") {
       continue;
     }
 
-    fs.rmSync(path.join(repo, entry), { recursive: true, force: true });
+    removeEntry(path.join(repo, entry));
   }
 }
 
@@ -106,7 +127,7 @@ function checkWorktreeIdentityCase(
     );
   }
 
-  fs.rmSync(targetPath, { recursive: true, force: true });
+  removeEntry(targetPath);
 
   if (input.swapKind) {
     const swappedKind = input.initialKind === "file" ? "symlink" : "file";
