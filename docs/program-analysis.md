@@ -186,6 +186,8 @@ const dataflow = buildDataFlow(program, { references });
 
 - 并行精修批次（2026-12-20）：`runProvenance()` 聚合结果只有调用方 `complete === true` 与合并 `state === "complete"` 同时成立才报告完整，降级层不再被调用方标志覆盖；符号执行 `typeof` 特殊约束只在相等极性（`===` / `==`）下生成，`typeof x !== "y"` 不再产生正向 `typeof` 约束，`symbol` / `unknown` 强转按 `implicit-effect` 保守降级；无 `test` 的 `for` 循环 CFG 不再重跑 `init` 或生成无条件出口边，数据流因此不会把循环内更新误证明为常量。证据见 `packages/verification/src/refine-analysis-provenance.test.ts` 与 `refine-analysis-ir.test.ts`；分析层 golden 报告随本次保守语义更新。
 
+- 第三轮并行精修批次（2026-12-20）：IR lowering 在计算键与未标签模板插值后紧邻发出 `jsir.coercion_boundary`，使 ToPropertyKey / ToString 用户代码副作用早于后续同级操作数；变量声明、解构赋值与默认值按运行期顺序先降低初始化器 / 右侧再降低模式；for-in / for-of 边界按可迭代值是否可证明原始条件化，并在离开可运行钩子的迭代时经 CFG 边失效捕获 / 全局（覆盖 break / continue / return / throw 与 finally 路径）；taint 赋值目标与成员链按对象接收者先于计算键、内层键先于外层键求值。证据见 `packages/verification/src/analysis/ir-dataflow.test.ts`、`ir-v2.test.ts`、`wave6-cfg-ir-dataflow.test.ts` 与 `taint.test.ts`。
+
 ## 快照事实契约
 
 `packages/restore/src/transformer/analysis/facts.ts` 把 references / reaching definitions / abstract interpretation 组合成只读的 `createAnalysisFacts()`：

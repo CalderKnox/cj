@@ -14,10 +14,10 @@
 
 | 维度 | 本地 | hosted CI（`.github/workflows/reusable-ci.yml`） |
 | --- | --- | --- |
-| 执行路径 | 在开发者克隆中直接运行 `pnpm vv`，生成一条本地证据链 | PR / merge_group 运行 Trusted V&V（`vv-trusted`）、Candidate V&V（`vv-candidate`）与独立 clean runner 的候选证据核验（`vv-candidate-verify`）；push main、workflow_dispatch 与未来定时调用只运行一次可信路径；Node 兼容矩阵另测 22.18.0 / 24.11.0 / 24 / 26 |
+| 执行路径 | 在开发者克隆中直接运行 `pnpm vv`，生成一条本地证据链 | PR / merge_group 运行 Trusted V&V（`vv-trusted`）、Candidate V&V（`vv-candidate`）与独立 clean runner 的候选证据核验（`vv-candidate-verify`）；候选工具链经可信 base `.trusted-candidate-setup` 安装并在候选构建前删除；push main、workflow_dispatch 与未来定时调用只运行一次可信路径；Node 兼容矩阵另测 22.18.0 / 24.11.0 / 24 / 26 |
 | 裁判来源 | 当前工作树的验证器与配置 | PR / merge_group 的可信路径在任何安装或候选代码执行前检出 base，并按 `.github/actions/setup-environment/action.yml` 覆盖基准 setup、非测试验证模块、本体 SHACL / 不变量规则、CI 脚本与配置；候选路径原样构建并直接调用候选 `packages/verification/dist/vv/cli.js all` |
 | 工具版本 | 本地 `open-ontologies` 由 `PATH` / `OPEN_ONTOLOGIES_BIN` 提供；缺失即失败 | 固定安装 release 中 Linux x86_64 二进制并校验 SHA-256（`.github/scripts/install-open-ontologies.sh`；v2.1.0 仅发布该资产，其他平台显式失败或设置 `OPEN_ONTOLOGIES_BIN` / `check.ontology.binary`）；Node / pnpm 由工作流输入固定 |
-| 证据输出 | `.vv/reports/<runId>/`，本地磁盘 | 分别上传 `vv-evidence-trusted` 与 `vv-evidence-candidate`；可信 / 候选 / clean 核验使用共享 `.github/scripts/verify-evidence-run.mjs` 的 `invocation` / `clean` 模式，并以 `--expected-commit` 绑定本次提交，同时校验完整 manifest schema 与 24 小时新鲜度窗口 |
+| 证据输出 | `.vv/reports/<runId>/`，本地磁盘 | 分别上传 `vv-evidence-trusted` 与 `vv-evidence-candidate`；可信 / 候选 / clean 核验使用共享 `.github/scripts/verify-evidence-run.mjs` 的 `invocation` / `clean` 模式，并以 `--expected-commit` 绑定本次提交，同时校验完整 manifest schema、六阶段声明与 artifact 完整性以及 24 小时新鲜度窗口 |
 | 工作树 | 允许 dirty，但绑定精确内容哈希；提交前应 clean | 可信路径要求 base 检出干净且 `.trusted` 完整性通过；候选路径绑定候选提交与工作树 |
 | 隔离边界 | 单机进程内执行；`RuntimeBoundaryContract` 仅声明外部隔离要求 | 同一 GitHub 托管 runner 进程内导入并执行候选业务源码，test 阶段执行候选测试；清理环境变量、重置 `PATH` 与独立 clean runner 只降低误重定向风险，**不是恶意代码安全沙箱** |
 
@@ -26,7 +26,7 @@
 ### 1.1 CD / release provenance（P0-B）
 
 - **CD provenance**：`.github/workflows/cd.yml` 仅打包已成功 CI 的 main 提交；`workflow_dispatch` 必须显式提供 40 位 commit SHA 与 CI run id（不回退到 `github.sha`），并在安装 / 构建候选前通过 `.github/scripts/fetch-ci-provenance.mjs` 与 `.github/scripts/verify-ci-provenance.mjs` 校验 main tip、checkout HEAD、API `head_sha`、workflow / branch / event、期望的 `repository` 与 `head_repository`、artifact `workflow_run.id` 与未过期 `vv-evidence-trusted` artifact，且用共享脚本（完整 manifest schema + `--expected-commit`）核验证据运行。
-- **release-rebuild 策略**：`.github/workflows/release.yml` 从 tag 重新构建并重跑 V&V，不提升 CD 候选 artifact，并上传 `vv-evidence-release` 证据工件；publish job 检出已验证的 commit（不是可变 tag ref）并校验 HEAD 一致后才继续。
+- **release-rebuild 策略**：`.github/workflows/release.yml` 从 tag 重新构建并重跑 V&V，不提升 CD 候选 artifact，并上传 `vv-evidence-release` 证据工件；tag 版本 / HEAD / `GITHUB_SHA` / `origin/main` 可达性在任何 setup 或仓库脚本执行前用 runner 自带 node 与 git 校验；publish job 检出已验证的 commit（不是可变 tag ref）并校验 HEAD 一致后才继续。
 - **artifact manifest**：`.github/scripts/write-artifact-manifest.mjs` / `.github/scripts/assert-artifact-manifest.mjs` 绑定并校验 `dist/artifact-manifest.json`（schemaVersion=1：commit / ref / tag / repository、包版本、lockfile、tarball / SBOM hash 与大小、toolchain、V&V runId、CI run id、精确文件集合），并按期望值核对 repository、Node / pnpm / platform / arch toolchain 与 open-ontologies version / SHA-256（CD candidate 不得声称 open-ontologies 绑定）；attestation 生成后独立 `gh attestation verify` 才发布。
 - **共享校验与覆盖范围**：`.github/scripts/assert-stage.mjs` 与共享脚本都执行完整 manifest schema 与阶段 evidence schema 校验。上述 workflow 与脚本由离线测试覆盖，本变更未在 hosted runner 执行。
 

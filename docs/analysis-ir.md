@@ -208,6 +208,7 @@ Region 的 kind 与终结符以 `packages/analysis/src/ir-ops.ts` 的 `LayoutFie
 - 简单标识符赋值 / 声明（无模式解构）不视为抛出点，以保留 `try { x = 2 } catch { x = 3 }` 这类路径的精度；其余未列出的隐式异常依旧保守视为已知边界。
 - `switch` 的 `case` / `default` 全部直接从 `switch` op 可达，并保留 case 串行失败与 fallthrough 边；边按 `(from, to, kind)` 去重，保持确定性输出。
 - 无 `test` 的 `for (init;; update)` 只从 `init` 进入 `body`，`body` 经 `update` 回边到 `body` 而不重跑 `init`，且不产生无条件的循环后出口边（仅 `break` 退出）；`refine-analysis-ir.test.ts` 覆盖该 CFG 与数据流回归。
+- 计算键与未标签模板插值在 lowering 中紧邻产生无结果的 `jsir.coercion_boundary`（进入 `MAY_THROW` 并在数据流按是否可证明原始值条件化失效）；变量声明 / 解构赋值 / 默认值按运行期顺序先降低初始化器 / 右侧再降低模式；`ir-dataflow.test.ts`、`ir-v2.test.ts` 与 `wave6-cfg-ir-dataflow.test.ts` 覆盖接受 / 拒绝与 lift/verify 往返。
 
 ### 9.2 状态与转移
 

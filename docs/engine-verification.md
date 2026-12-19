@@ -244,6 +244,12 @@
 边界依赖 POSIX `resource` 模块；不支持时内存限制退化为宿主侧轮询，仍是进程内约束
 而非安全沙箱。
 
+### PO-1..PO-8 第三轮并行精修批次补充（2026-12-20）
+
+- **PO-4 / PO-5**：`packages/engine/src/runtime/quickjs.ts` 的 `settleQuickJS` 在微任务被 timeout 中断时按硬截断处理（不记录为单一有界 `asyncError`，`asyncOnlyTruncated` 在 interrupted 时为 false）；`packages/engine/src/runtime/serialize.ts` 对 typed array 数字与 bigint 字符串项在转换前计入 decode 字符串 / 字节预算并校验 64 位范围与 bigint 位预算。
+- **PO-7**：`packages/engine/src/runtime/dump.ts` 将控制台日志 level 固定字面量纳入协议放行并在两端统一按 `normalizeLogs` 有界化，小 `maxStringLength` 下 quickjs / vm 日志一致；与 `serialize-limits.ts` 共享 `safeAdd` / `safeMultiply`。
+- **证明义务**：`packages/engine/src/verify/proof-obligations.ts` 在探针定义缺少 description / check 或 subject 畸形时不再跳过 `PINNED_PROBE_SET_HASH` 校验，而是报告 `probe-set-hash-mismatch` 失败。
+
 ### PO-1..PO-8 并行精修批次补充（2026-12-20）
 
 - **PO-3 / PO-7**：`packages/engine/src/runtime/vm.ts` 通过 `v8.promiseHooks` 在 guest 入口期间按 Promise 身份登记所属 sink，剥离原型链的 guest Promise 拒绝仍归因到沙箱，且不向 Promise 注入 `async_hooks` 内部 symbol 属性（保证探针值与跨运行时摘要一致）；宿主 rejection 继续重抛。`refine-engine-runtime.test.ts` 覆盖 null-prototype guest 拒绝接受与宿主拒绝拒绝。
