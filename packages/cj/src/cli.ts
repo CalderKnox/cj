@@ -255,11 +255,11 @@ async function runCliSession(argv: readonly string[], session: CliSession) {
     code = readTextFile(input);
   } catch (error) {
     const message = `cannot read ${input}: ${errorMessage(error)}`;
+    const invalidUtf8 =
+      message === `cannot read ${input}: ${input} is not valid UTF-8`;
 
     return fail(session, {
-      code: message.includes("not valid UTF-8")
-        ? "CJ_CLI_INPUT_INVALID"
-        : "CJ_CLI_INPUT_READ",
+      code: invalidUtf8 ? "CJ_CLI_INPUT_INVALID" : "CJ_CLI_INPUT_READ",
       message,
       cause: error,
     });
@@ -346,10 +346,14 @@ function evidenceFailure(io: CliSession, filePath: string, error: unknown) {
     : error instanceof SyntaxError
       ? "CJ_CLI_EVIDENCE_INVALID"
       : "CJ_CLI_EVIDENCE_READ";
+  const summary =
+    code === "CJ_CLI_EVIDENCE_READ"
+      ? `cannot read ${filePath}`
+      : `invalid ${filePath}`;
 
   return fail(io, {
     code,
-    message: `cannot read ${filePath}: ${errorMessage(error)}`,
+    message: `${summary}: ${errorMessage(error)}`,
     details: isCjError(error) ? error.details : undefined,
     cause: error,
   });

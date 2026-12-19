@@ -629,7 +629,7 @@ export function parseArgs(argv: readonly string[]) {
     validateOptions(state, seen);
 
     if (state.meta.version) {
-      validateVersionCombination(state, explicitModes, seen);
+      validateVersionCombination(state, explicitModes, seen, true);
     }
 
     return state.input !== null || seen.size > 0
@@ -638,7 +638,7 @@ export function parseArgs(argv: readonly string[]) {
   }
 
   if (state.meta.version) {
-    validateVersionCombination(state, explicitModes, seen);
+    validateVersionCombination(state, explicitModes, seen, false);
   }
 
   if (!state.input && !state.meta.version) {
@@ -654,9 +654,15 @@ export function parseArgs(argv: readonly string[]) {
 function validateVersionCombination(
   state: CliModel,
   explicitModes: readonly CliMode[],
-  seen: ReadonlySet<string>
+  seen: ReadonlySet<string>,
+  helpRequested: boolean
 ) {
-  if (state.input !== null || explicitModes.length > 0 || seen.size > 1) {
+  if (
+    state.input !== null ||
+    explicitModes.length > 0 ||
+    seen.size > 1 ||
+    helpRequested
+  ) {
     throw new Error("--version cannot be combined with other arguments");
   }
 }

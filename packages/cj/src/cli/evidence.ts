@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 
+import { CjError } from "@cj/core/errors.js";
 import { assertDocumentSchemaVersion } from "@cj/core/schema-versions.js";
 
 import type { JsonObject } from "./model.js";
@@ -63,7 +64,9 @@ function readBoundedEvidenceText(filePath: string) {
       buffer.subarray(0, total)
     );
   } catch (error) {
-    throw new Error(`${filePath} is not valid UTF-8`, { cause: error });
+    throw new CjError("CJ_CLI_EVIDENCE_INVALID", "not valid UTF-8", {
+      cause: error,
+    });
   }
 }
 
@@ -76,7 +79,7 @@ export function parseEvidenceObject(
   const raw = readBoundedEvidenceText(filePath);
   const parsed: unknown = JSON.parse(raw);
   if (!isJsonObject(parsed)) {
-    throw new Error(rootMessage);
+    throw new CjError("CJ_CLI_EVIDENCE_INVALID", rootMessage);
   }
 
   validateJsonTree(parsed, 0, { nodes: 0 });
@@ -88,7 +91,8 @@ export function parseEvidenceObject(
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- recursive JSON input boundary validation
 function validateJsonTree(value: unknown, depth: number, state: JsonTreeState) {
   if (depth > MAX_EVIDENCE_JSON_DEPTH) {
-    throw new Error(
+    throw new CjError(
+      "CJ_CLI_EVIDENCE_INVALID",
       `JSON input exceeds maximum depth ${MAX_EVIDENCE_JSON_DEPTH}`
     );
   }
@@ -96,7 +100,8 @@ function validateJsonTree(value: unknown, depth: number, state: JsonTreeState) {
   state.nodes += 1;
 
   if (state.nodes > MAX_EVIDENCE_JSON_NODES) {
-    throw new Error(
+    throw new CjError(
+      "CJ_CLI_EVIDENCE_INVALID",
       `JSON input exceeds maximum node count ${MAX_EVIDENCE_JSON_NODES}`
     );
   }
@@ -114,7 +119,10 @@ function validateJsonTree(value: unknown, depth: number, state: JsonTreeState) {
 
   for (const key of Object.keys(value)) {
     if (FORBIDDEN_JSON_KEYS.has(key)) {
-      throw new Error(`forbidden JSON key: ${key}`);
+      throw new CjError(
+        "CJ_CLI_EVIDENCE_INVALID",
+        `forbidden JSON key: ${key}`
+      );
     }
 
     validateJsonTree(Reflect.get(value, key), depth + 1, state);

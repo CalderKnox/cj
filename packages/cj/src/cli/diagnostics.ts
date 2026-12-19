@@ -27,11 +27,14 @@ export function prescanDiagnostics(argv: readonly string[]) {
     if (token === "--error-format") {
       const value = argv[index + 1];
 
-      if (value === "json" || value === "text") {
-        errorFormat = value;
+      if (isSeparatedOptionValue(value)) {
+        if (value === "json" || value === "text") {
+          errorFormat = value;
+        }
+
+        index += 1;
       }
 
-      index += 1;
       continue;
     }
 
@@ -48,11 +51,11 @@ export function prescanDiagnostics(argv: readonly string[]) {
     if (token === "--event-log") {
       const value = argv[index + 1];
 
-      if (typeof value === "string" && value.length > 0) {
+      if (isSeparatedOptionValue(value)) {
         eventLogPath = value;
+        index += 1;
       }
 
-      index += 1;
       continue;
     }
 
@@ -66,4 +69,16 @@ export function prescanDiagnostics(argv: readonly string[]) {
   }
 
   return { errorFormat, eventLogPath };
+}
+
+/**
+ * Mirrors the parser's separated-value rule: a following dash-leading token is
+ * another option (except the literal `-` path), not a value for this option.
+ */
+function isSeparatedOptionValue(value: string | undefined): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    (value === "-" || !value.startsWith("-"))
+  );
 }
