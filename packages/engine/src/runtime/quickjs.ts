@@ -188,6 +188,8 @@ const createQuickJSRuntime: RuntimeDescriptor["create"] = async (options) => {
         codeGeneration,
         deterministicTimers: true,
         strongIsolation: true,
+        hostileCodeSafe: false,
+        processIsolated: false,
       },
       environmentHash: sha256(source),
       evaluate(code, evalOptions = {}) {

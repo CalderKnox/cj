@@ -1,4 +1,8 @@
 import type { JsonObject } from "../hash.js";
+import type {
+  ExternalIsolationDescriptor,
+  RuntimeBoundaryContract,
+} from "./boundary.js";
 import type { RuntimeLimits } from "./limits.js";
 import type { ThrownDescription } from "./result.js";
 import type { DecodedValue } from "./serialize.js";
@@ -60,6 +64,10 @@ export interface RuntimeCapabilities {
   deterministicTimers: boolean;
   strongIsolation: boolean;
   codeGeneration?: "blocked" | "allowed";
+  /** In-process runtimes are never a hostile-code security boundary. */
+  hostileCodeSafe?: false;
+  /** Whether the runtime executes behind an external process/container boundary. */
+  processIsolated?: false;
 }
 
 /** Options passed by the sandbox facade to a runtime adapter. */
@@ -132,6 +140,14 @@ export interface EngineSandbox extends RuntimeMetadata {
   config: RuntimeConfigView;
   limits: RuntimeLimits;
   shims: string[];
+  /** 进程内隔离边界合同；默认沙箱始终为 in-process，不可用于敌对代码。 */
+  readonly boundary?: RuntimeBoundaryContract;
+  /**
+   * 调用方声明的外部进程 / 容器隔离（仅 hostile 信任模式下存在）。
+   * 这是调用方 attestation，不代表当前进程内运行时已创建外部隔离。
+   */
+  readonly externalIsolation?: ExternalIsolationDescriptor | null;
+  readonly trust?: "trusted" | "hostile";
   readonly environmentSource: () => string;
   readonly evaluate: (
     code: string,

@@ -459,6 +459,8 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
           : "allowed",
       deterministicTimers: true,
       strongIsolation: false,
+      hostileCodeSafe: false,
+      processIsolated: false,
     },
     environmentHash: sha256(source),
     evaluate(code, evalOptions = {}) {

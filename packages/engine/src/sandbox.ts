@@ -1,5 +1,10 @@
 import { hashJson, sha256 } from "./hash.js";
 import type { JsonObject } from "./hash.js";
+import {
+  resolveTrustBoundary,
+  runtimeBoundaryContract,
+} from "./runtime/boundary.js";
+import type { ExternalIsolationDescriptor } from "./runtime/boundary.js";
 import type {
   EngineEvalOptions,
   EngineEvaluation,
@@ -46,12 +51,20 @@ export type SandboxOptions = ShimConfigInput & {
     performanceOriginMs?: number;
   };
   locale?: string;
+  /** `"hostile"` 要求外部进程 / 容器隔离声明；进程内运行时不是安全沙箱。 */
+  trust?: "trusted" | "hostile";
+  /** 调用方提供的 `{ kind: "process" | "container", verified: true }` 外部隔离声明。 */
+  externalIsolation?: ExternalIsolationDescriptor;
 };
 
 type ResolvedShimConfig = RuntimeConfigView & JsonObject;
 
 /** 创建一个统一的运行时封装：隔离引擎 + 补环境。 */
 export async function createSandbox(options: SandboxOptions = {}) {
+  const trustBoundary = resolveTrustBoundary(
+    options.trust,
+    options.externalIsolation
+  );
   engineCounters.sandboxCreations += 1;
 
   // SAFETY: resolveConfig() returns a cloned plain JSON configuration whose
@@ -59,6 +72,12 @@ export async function createSandbox(options: SandboxOptions = {}) {
   const config = resolveConfig(options) as ResolvedShimConfig;
   const limits = normalizeLimits(options.limits);
   const runtimeId = options.runtime ?? DEFAULT_RUNTIME;
+  const boundary = runtimeBoundaryContract(runtimeId);
+
+  if (!boundary) {
+    throw new Error(`unknown runtime boundary: ${String(runtimeId)}`);
+  }
+
   const runtime = getRuntime(runtimeId);
   const shims = options.shims ?? config.shims ?? [];
 
@@ -110,6 +129,9 @@ export async function createSandbox(options: SandboxOptions = {}) {
     configHash,
     profile: options.profile ?? "chrome-120-macos",
     seed: config.seed ?? 0,
+    boundary,
+    externalIsolation: trustBoundary.externalIsolation,
+    trust: trustBoundary.trust,
 
     environmentSource() {
       return environmentSource;

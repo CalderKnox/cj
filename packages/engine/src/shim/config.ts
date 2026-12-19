@@ -591,6 +591,8 @@ const TOP_LEVEL_INPUT_FIELDS = new Set<string>([
   "limits",
   "codeGeneration",
   "name",
+  "trust",
+  "externalIsolation",
 ]);
 
 const TOP_LEVEL_RESOLVED_FIELDS = new Set<string>([

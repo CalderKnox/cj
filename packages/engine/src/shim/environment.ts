@@ -151,6 +151,23 @@ export const CLEANUP_SOURCE = bootstrapGlobals()
 
 const FALLBACK_SCRIPT_URL = "https://example.com/";
 
+/**
+ * shim 层 no-host-I/O 合同。
+ *
+ * 所有 shim 只以 guest 源码注入，不接收宿主回调；XHR / fetch / WebSocket /
+ * Worker / EventSource 只保留浏览器表面并确定性失败，不打开套接字、不读取
+ * 文件、不启动线程或执行脚本。`network.enabled` 配置不影响该保证。
+ */
+export const SHIM_HOST_IO_CONTRACT = Object.freeze({
+  hostIoSafe: true,
+  networkEnabled: false,
+  fileSystemAccess: false,
+  workerExecution: false,
+  hostCallbacks: false,
+  description:
+    "Shims are guest-source only: no host callbacks, sockets, filesystem or worker threads.",
+});
+
 function isHttpUrl(value: string) {
   try {
     const protocol = new URL(value).protocol;

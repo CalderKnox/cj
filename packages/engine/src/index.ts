@@ -34,6 +34,7 @@ export {
 
 export {
   ENVIRONMENT_VERSION,
+  SHIM_HOST_IO_CONTRACT,
   buildEnvironmentSource,
   fingerprintEnvironment,
 } from "./shim/environment.js";
@@ -56,3 +57,11 @@ export {
   getProbe,
   runProbes,
 } from "./verify/index.js";
+
+export {
+  SandboxIsolationError,
+  listRuntimeBoundaryContracts,
+  parseExternalIsolation,
+  resolveTrustBoundary,
+  runtimeBoundaryContract,
+} from "./runtime/boundary.js";
