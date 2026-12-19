@@ -40,6 +40,15 @@ SAFE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 GIT_TIMEOUT = 120
 MAX_GIT_OUTPUT_BYTES = 16 * 1024 * 1024
 GIT_MEMORY_LIMIT_BYTES = 2 * 1024 * 1024 * 1024
+MEMORY_FAILURE_MARKERS = (
+    "memoryerror",
+    "cannot allocate memory",
+    "errno 12",
+    "out of memory",
+    "bad_alloc",
+    "failed to allocate",
+    "insufficient memory",
+)
 
 
 def minimal_env():
@@ -201,6 +210,11 @@ def _process_rss_bytes(pid):
         return 0
 
 
+def _looks_like_memory_failure(stderr):
+    lowered = str(stderr).lower()
+    return any(marker in lowered for marker in MEMORY_FAILURE_MARKERS)
+
+
 def _wrapped_command(command, timeout, memory_limit_bytes):
     if os.name != "posix":
         return list(command)
@@ -276,10 +290,24 @@ def run_bounded(
             _kill_process_group(process)
     for thread in (stdout_reader, stderr_reader):
         thread.join(timeout=2)
+    returncode = process.returncode if process.returncode is not None else -1
+    stdout = bytes(stdout_buffer).decode("utf-8", "replace")
+    stderr = bytes(stderr_buffer).decode("utf-8", "replace")
+    if (
+        not memory_exceeded
+        and not timed_out
+        and memory_limit_bytes > 0
+        and returncode != 0
+        and (
+            _looks_like_memory_failure(stderr)
+            or returncode == -getattr(signal, "SIGKILL", 9)
+        )
+    ):
+        memory_exceeded = True
     return {
-        "returncode": process.returncode if process.returncode is not None else -1,
-        "stdout": bytes(stdout_buffer).decode("utf-8", "replace"),
-        "stderr": bytes(stderr_buffer).decode("utf-8", "replace"),
+        "returncode": returncode,
+        "stdout": stdout,
+        "stderr": stderr,
         "timed_out": timed_out,
         "output_truncated": budget.truncated,
         "memory_exceeded": memory_exceeded,

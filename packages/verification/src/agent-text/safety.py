@@ -38,6 +38,16 @@ RESERVED_CHILD_NAMES = frozenset(
     {"assignments.json", "transcripts", "grades", "results", "inventory.tsv"}
 )
 
+MEMORY_FAILURE_MARKERS = (
+    "memoryerror",
+    "cannot allocate memory",
+    "errno 12",
+    "out of memory",
+    "bad_alloc",
+    "failed to allocate",
+    "insufficient memory",
+)
+
 _LIMIT_EXEC_SOURCE = r"""
 import os
 import resource
@@ -82,6 +92,15 @@ class CommandResult:
     timed_out: bool = False
     output_truncated: bool = False
     memory_exceeded: bool = False
+
+
+def _looks_like_memory_failure(stderr):
+    if isinstance(stderr, bytes):
+        text = stderr.decode("utf-8", "replace")
+    else:
+        text = str(stderr)
+    lowered = text.lower()
+    return any(marker in lowered for marker in MEMORY_FAILURE_MARKERS)
 
 
 def minimal_env(source=None):
@@ -535,6 +554,17 @@ def run_command(
 
     stdout = bytes(stdout_buffer) if binary else bytes(stdout_buffer).decode("utf-8", "replace")
     stderr = bytes(stderr_buffer) if binary else bytes(stderr_buffer).decode("utf-8", "replace")
+    if (
+        not memory_exceeded
+        and not timed_out
+        and memory_limit_bytes > 0
+        and returncode != 0
+        and (
+            _looks_like_memory_failure(stderr)
+            or returncode == -getattr(signal, "SIGKILL", 9)
+        )
+    ):
+        memory_exceeded = True
     return CommandResult(
         returncode=returncode,
         stdout=stdout,
