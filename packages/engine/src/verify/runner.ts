@@ -400,42 +400,90 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
 }
 
 function outcomeValidationError(outcome: EngineEvaluation | null | undefined) {
-  if (typeof outcome !== "object" || outcome === null) {
-    return "evaluation returned an invalid outcome";
-  }
+  try {
+    if (typeof outcome !== "object" || outcome === null) {
+      return "evaluation returned an invalid outcome";
+    }
 
-  const logs = Reflect.get(outcome, "logs");
-  if (logs !== undefined && !Array.isArray(logs)) {
-    return "evaluation returned invalid logs";
-  }
+    const logs = Reflect.get(outcome, "logs");
+    if (logs !== undefined && !Array.isArray(logs)) {
+      return "evaluation returned invalid logs";
+    }
 
-  if (Array.isArray(logs)) {
-    for (const entry of logs) {
-      if (
-        typeof entry !== "object" ||
-        entry === null ||
-        typeof Reflect.get(entry, "level") !== "string" ||
-        typeof Reflect.get(entry, "text") !== "string"
-      ) {
-        return "evaluation returned invalid log entry";
+    if (Array.isArray(logs)) {
+      for (const entry of logs) {
+        if (
+          typeof entry !== "object" ||
+          entry === null ||
+          typeof Reflect.get(entry, "level") !== "string" ||
+          typeof Reflect.get(entry, "text") !== "string"
+        ) {
+          return "evaluation returned invalid log entry";
+        }
       }
     }
-  }
 
-  const ok = Reflect.get(outcome, "ok");
-  if (ok !== undefined && typeof ok !== "boolean") {
-    return "evaluation returned invalid ok flag";
-  }
-  const truncated = Reflect.get(outcome, "truncated");
-  if (truncated !== undefined && typeof truncated !== "boolean") {
-    return "evaluation returned invalid truncated flag";
-  }
-  const timedOut = Reflect.get(outcome, "timedOut");
-  if (timedOut !== undefined && typeof timedOut !== "boolean") {
-    return "evaluation returned invalid timedOut flag";
-  }
+    const ok = Reflect.get(outcome, "ok");
+    if (ok !== undefined && typeof ok !== "boolean") {
+      return "evaluation returned invalid ok flag";
+    }
+    const truncated = Reflect.get(outcome, "truncated");
+    if (truncated !== undefined && typeof truncated !== "boolean") {
+      return "evaluation returned invalid truncated flag";
+    }
+    const timedOut = Reflect.get(outcome, "timedOut");
+    if (timedOut !== undefined && typeof timedOut !== "boolean") {
+      return "evaluation returned invalid timedOut flag";
+    }
+    const asyncOnlyTruncated = Reflect.get(outcome, "asyncOnlyTruncated");
+    if (
+      asyncOnlyTruncated !== undefined &&
+      typeof asyncOnlyTruncated !== "boolean"
+    ) {
+      return "evaluation returned invalid asyncOnlyTruncated flag";
+    }
+    const droppedLogs = Reflect.get(outcome, "droppedLogs");
+    if (
+      droppedLogs !== undefined &&
+      (typeof droppedLogs !== "number" ||
+        !Number.isSafeInteger(droppedLogs) ||
+        droppedLogs < 0)
+    ) {
+      return "evaluation returned invalid droppedLogs count";
+    }
 
-  return null;
+    const error = Reflect.get(outcome, "error");
+    if (error !== undefined && error !== null) {
+      if (
+        typeof error !== "object" ||
+        Array.isArray(error) ||
+        typeof Reflect.get(error, "name") !== "string" ||
+        typeof Reflect.get(error, "message") !== "string"
+      ) {
+        return "evaluation returned invalid error";
+      }
+    }
+
+    const asyncError = Reflect.get(outcome, "asyncError");
+    if (asyncError !== undefined && asyncError !== null) {
+      if (
+        typeof asyncError !== "object" ||
+        Array.isArray(asyncError) ||
+        typeof Reflect.get(asyncError, "name") !== "string" ||
+        typeof Reflect.get(asyncError, "message") !== "string"
+      ) {
+        return "evaluation returned invalid async error";
+      }
+      const code = Reflect.get(asyncError, "code");
+      if (code !== undefined && code !== null && typeof code !== "string") {
+        return "evaluation returned invalid async error";
+      }
+    }
+
+    return null;
+  } catch {
+    return "evaluation returned an invalid outcome";
+  }
 }
 
 function outcomeErrorText(error: EngineEvaluation["error"]) {

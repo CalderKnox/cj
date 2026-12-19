@@ -34,6 +34,54 @@ export const SERIALIZER_SOURCE = String.raw`
   var dataViewPrototype = typeof DataView === "function" ? DataView.prototype : null;
   var errorPrototype = Error.prototype;
   var brandProbe = {};
+  var mathFloor = Math.floor;
+  var mathMin = Math.min;
+  var objectIs = Object.is;
+  var numberIsNaN = Number.isNaN;
+  var reflectApply = Reflect.apply;
+  var dateToISOString =
+    typeof dateGetTime === "function" && typeof Date.prototype.toISOString === "function"
+      ? Date.prototype.toISOString
+      : null;
+  var mapSizeGetter = null;
+  var setSizeGetter = null;
+  try {
+    var mapSizeDescriptor =
+      typeof Map === "function" ? getOwnPropertyDescriptor(Map.prototype, "size") : undefined;
+    if (mapSizeDescriptor && typeof mapSizeDescriptor.get === "function") {
+      mapSizeGetter = mapSizeDescriptor.get;
+    }
+  } catch (error) {
+    void error;
+  }
+  try {
+    var setSizeDescriptor =
+      typeof Set === "function" ? getOwnPropertyDescriptor(Set.prototype, "size") : undefined;
+    if (setSizeDescriptor && typeof setSizeDescriptor.get === "function") {
+      setSizeGetter = setSizeDescriptor.get;
+    }
+  } catch (error) {
+    void error;
+  }
+  var toStringTagSymbol = typeof Symbol === "function" ? Symbol.toStringTag : null;
+  var typedArrayLengthGetter = null;
+  try {
+    if (typeof Uint8Array === "function") {
+      var typedArrayPrototype = getPrototypeOf(Uint8Array.prototype);
+      var typedArrayLengthDescriptor = typedArrayPrototype
+        ? getOwnPropertyDescriptor(typedArrayPrototype, "length")
+        : undefined;
+      if (
+        typedArrayLengthDescriptor &&
+        typeof typedArrayLengthDescriptor.get === "function"
+      ) {
+        typedArrayLengthGetter = typedArrayLengthDescriptor.get;
+      }
+    }
+  } catch (error) {
+    void error;
+  }
+
 
   function isDateValue(value) {
     if (typeof dateGetTime !== "function") return false;
@@ -115,7 +163,8 @@ export const SERIALIZER_SOURCE = String.raw`
 
   function safeName(fn) {
     try {
-      return typeof fn.name === "string" ? fn.name : "";
+      var name = readDataProperty(fn, "name");
+      return typeof name === "string" ? name : "";
     } catch (error) {
       return "";
     }
@@ -123,8 +172,17 @@ export const SERIALIZER_SOURCE = String.raw`
 
   function safeLength(value) {
     try {
-      var length = value.length;
-      return numberIsFinite(length) ? Math.floor(length) : 0;
+      var length = readDataProperty(value, "length");
+      if (typeof length === "number" && numberIsFinite(length)) {
+        return mathFloor(length);
+      }
+      if (typedArrayLengthGetter && value !== null && typeof value === "object") {
+        var typedLength = reflectApply(typedArrayLengthGetter, value, []);
+        if (typeof typedLength === "number" && numberIsFinite(typedLength)) {
+          return mathFloor(typedLength);
+        }
+      }
+      return 0;
     } catch (error) {
       return 0;
     }
@@ -132,6 +190,28 @@ export const SERIALIZER_SOURCE = String.raw`
 
   function safeTag(value) {
     try {
+      if (toStringTagSymbol) {
+        var current = value;
+        for (var depth = 0; depth < 32 && current !== null && current !== undefined; depth++) {
+          var descriptor;
+          try {
+            descriptor = getOwnPropertyDescriptor(current, toStringTagSymbol);
+          } catch (error) {
+            return "[object Unknown]";
+          }
+          if (descriptor) {
+            if ("value" in descriptor && typeof descriptor.value === "string") {
+              return "[object " + descriptor.value + "]";
+            }
+            return "[object Object]";
+          }
+          try {
+            current = getPrototypeOf(current);
+          } catch (error) {
+            return "[object Unknown]";
+          }
+        }
+      }
       return objectToString.call(value);
     } catch (error) {
       return "[object Unknown]";
@@ -149,7 +229,7 @@ export const SERIALIZER_SOURCE = String.raw`
   function scrubStack(stack) {
     if (!cfg.policy.scrubStack) return stack;
     var forbidden = /(?:__cj_|cj-engine|node:|quickjs|\/Users\/|\/home\/|internal\/)/;
-    return String(stack)
+    return stringFunction(stack)
       .split("\n")
       .filter(function (line) {
         return !forbidden.test(line);
@@ -188,7 +268,7 @@ export const SERIALIZER_SOURCE = String.raw`
       if (type === "undefined") return { type: "undefined" };
       if (type === "boolean") return { type: "boolean", value: value };
       if (type === "number") return numberNode(value);
-      if (type === "bigint") return { type: "bigint", value: String(value) };
+      if (type === "bigint") return { type: "bigint", value: stringFunction(value) };
       if (type === "symbol") {
         return { type: "symbol", description: symbolDescription(value) };
       }
@@ -257,7 +337,7 @@ export const SERIALIZER_SOURCE = String.raw`
 
   function arrayNode(value, depth, state) {
     var length = safeLength(value);
-    var limit = Math.min(length, limits.maxResultEntries);
+    var limit = mathMin(length, limits.maxResultEntries);
     var items = [];
     for (var i = 0; i < limit; i++) {
       // 只读取自有描述符：空洞（含仅原型链上存在索引的情况）不读取
@@ -363,7 +443,7 @@ export const SERIALIZER_SOURCE = String.raw`
     } catch (error) {
       return { type: "opaque", tag: "Unreadable" };
     }
-    var limit = Math.min(keys.length, limits.maxResultEntries);
+    var limit = mathMin(keys.length, limits.maxResultEntries);
     var entries = [];
     for (var i = 0; i < limit; i++) {
       entries.push([keys[i], propertyNode(value, keys[i], depth, state)]);
@@ -439,13 +519,15 @@ export const SERIALIZER_SOURCE = String.raw`
 
   function typedNode(value, depth, state) {
     var length = safeLength(value);
-    var limit = Math.min(length, limits.maxResultEntries);
+    var limit = mathMin(length, limits.maxResultEntries);
     var items = [];
     for (var i = 0; i < limit; i++) items.push(Number(value[i]));
     if (length > limit) state.truncated = true;
     var constructorName = "Uint8Array";
     try {
-      constructorName = (value.constructor && value.constructor.name) || constructorName;
+      var ctor = readDataProperty(value, "constructor");
+      var ctorName = ctor ? safeName(ctor) : "";
+      if (ctorName) constructorName = ctorName;
     } catch (ignored) {
       void ignored;
     }
@@ -457,10 +539,10 @@ export const SERIALIZER_SOURCE = String.raw`
     if (value === null) return "null";
     if (type === "undefined") return "undefined";
     if (type === "string") return value.length > 200 ? value.slice(0, 200) + "…" : value;
-    if (type === "number") return Object.is(value, -0) ? "-0" : String(value);
-    if (type === "bigint") return String(value) + "n";
+    if (type === "number") return objectIs(value, -0) ? "-0" : stringFunction(value);
+    if (type === "bigint") return stringFunction(value) + "n";
     if (type === "boolean") return value ? "true" : "false";
-    if (type === "symbol") return "Symbol(" + (value.description || "") + ")";
+    if (type === "symbol") return "Symbol(" + symbolDescription(value) + ")";
     if (type === "function") {
       // 只对非零 arity 追加 length：零参函数的既有日志指纹保持不变，
       // 同时让 console.log(function (a) {}) 与 function (a, b) {} 可区分。
@@ -472,41 +554,74 @@ export const SERIALIZER_SOURCE = String.raw`
     seen.push(value);
     var output;
     try {
-      if (value instanceof Date) {
-        output = Number.isNaN(value.getTime()) ? "Date(Invalid)" : "Date(" + value.toISOString() + ")";
-      } else if (value instanceof RegExp) {
-        output = "RegExp(" + value.source + "/" + value.flags + ")";
-      } else if (value instanceof Error) {
-        output = "Error(" + value.name + ": " + value.message + ")";
-      } else if (value instanceof Map) {
+      if (isDateValue(value)) {
+        var time = reflectApply(dateGetTime, value, []);
+        output = numberIsNaN(time)
+          ? "Date(Invalid)"
+          : "Date(" + (dateToISOString ? reflectApply(dateToISOString, value, []) : stringFunction(time)) + ")";
+      } else if (isRegExpValue(value)) {
+        output = "RegExp(" + reflectApply(regexpSourceGetter, value, []) + "/" + (regexpFlagsGetter ? reflectApply(regexpFlagsGetter, value, []) : "") + ")";
+      } else if (isErrorValue(value)) {
+        output = "Error(" + safeText(readDataProperty(value, "name"), "Error") + ": " + safeText(readDataProperty(value, "message"), "") + ")";
+      } else if (isMapValue(value)) {
         var mapItems = [];
         var mapCount = 0;
-        value.forEach(function (item, key) {
-          if (mapCount >= 10) return;
-          mapItems.push(preview(key, depth + 1, seen) + ": " + preview(item, depth + 1, seen));
-          mapCount++;
-        });
-        output = "Map{" + mapItems.join(", ") + (value.size > 10 ? ", …" : "") + "}";
-      } else if (value instanceof Set) {
+        if (mapForEach) {
+          mapForEach.call(value, function (item, key) {
+            if (mapCount >= 10) return;
+            mapItems.push(preview(key, depth + 1, seen) + ": " + preview(item, depth + 1, seen));
+            mapCount++;
+          });
+        }
+        var mapSize = mapCount;
+        if (mapSizeGetter) {
+          try {
+            mapSize = reflectApply(mapSizeGetter, value, []);
+          } catch (error) {
+            void error;
+          }
+        }
+        output = "Map{" + mapItems.join(", ") + (mapSize > 10 ? ", …" : "") + "}";
+      } else if (isSetValue(value)) {
         var setItems = [];
         var setCount = 0;
-        value.forEach(function (item) {
-          if (setCount >= 10) return;
-          setItems.push(preview(item, depth + 1, seen));
-          setCount++;
-        });
-        output = "Set{" + setItems.join(", ") + (value.size > 10 ? ", …" : "") + "}";
+        if (setForEach) {
+          setForEach.call(value, function (item) {
+            if (setCount >= 10) return;
+            setItems.push(preview(item, depth + 1, seen));
+            setCount++;
+          });
+        }
+        var setSize = setCount;
+        if (setSizeGetter) {
+          try {
+            setSize = reflectApply(setSizeGetter, value, []);
+          } catch (error) {
+            void error;
+          }
+        }
+        output = "Set{" + setItems.join(", ") + (setSize > 10 ? ", …" : "") + "}";
       } else if (arrayIsArray(value)) {
         var items = [];
-        for (var i = 0; i < Math.min(value.length, 10); i++) items.push(preview(value[i], depth + 1, seen));
-        output = "[" + items.join(", ") + (value.length > 10 ? ", …" : "") + "]";
+        var arrayLength = safeLength(value);
+        for (var index = 0; index < mathMin(arrayLength, 10); index++) {
+          var descriptor = getOwnPropertyDescriptor(value, stringFunction(index));
+          if (!descriptor) {
+            items.push("undefined");
+          } else if ("value" in descriptor) {
+            items.push(preview(descriptor.value, depth + 1, seen));
+          } else {
+            items.push("[accessor]");
+          }
+        }
+        output = "[" + items.join(", ") + (arrayLength > 10 ? ", …" : "") + "]";
       } else {
         var keys = objectKeys(value);
         var entries = [];
-        for (var k = 0; k < Math.min(keys.length, 10); k++) {
-          var descriptor = getOwnPropertyDescriptor(value, keys[k]);
-          if (descriptor && "value" in descriptor) {
-            entries.push(keys[k] + ": " + preview(descriptor.value, depth + 1, seen));
+        for (var k = 0; k < mathMin(keys.length, 10); k++) {
+          var entryDescriptor = getOwnPropertyDescriptor(value, keys[k]);
+          if (entryDescriptor && "value" in entryDescriptor) {
+            entries.push(keys[k] + ": " + preview(entryDescriptor.value, depth + 1, seen));
           }
         }
         output = "{" + entries.join(", ") + (keys.length > 10 ? ", …" : "") + "}";

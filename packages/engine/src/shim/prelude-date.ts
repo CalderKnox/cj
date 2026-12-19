@@ -240,11 +240,20 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
       );
     }
 
-    function shiftSet(date, mutate) {
+    function shiftSet(date, mutate, reviveInvalid) {
       var time = date.getTime();
-      var base = localDate(numberIsFinite(time) ? time : 0);
-      mutate(base);
-      var shifted = localTime(base);
+      var base;
+      var shifted;
+      if (!numberIsFinite(time)) {
+        if (!reviveInvalid) return NaN;
+        base = new RealDate(0);
+        mutate(base);
+        shifted = localTime(base);
+      } else {
+        base = localDate(time);
+        mutate(base);
+        shifted = localTime(base);
+      }
       RealDate.prototype.setTime.call(date, shifted);
       return shifted;
     }
@@ -260,7 +269,7 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
           } else {
             base.setUTCFullYear(Number(year));
           }
-        });
+        }, true);
       },
       setMonth: function (month, day) {
         var count = arguments.length;
@@ -331,7 +340,7 @@ export const DATE_SHIM_SOURCE = String.raw`  function installDateShim() {
         var value = yearValue(year);
         return shiftSet(this, function (base) {
           base.setUTCFullYear(value);
-        });
+        }, true);
       }
     };
 

@@ -1,0 +1,568 @@
+import {
+  createClosedRuntime,
+  createSandbox,
+  normalizeLimits,
+  resolveConfig,
+} from "@cj/engine";
+import type {
+  EngineEvaluation,
+  EngineSandbox,
+} from "@cj/engine/runtime/contracts.js";
+import { runProbes } from "@cj/engine/verify/index.js";
+import type { Probe } from "@cj/engine/verify/probes/types.js";
+import { describe, expect, it } from "vitest";
+
+import { recordOf } from "./engine/sandbox-fixture.js";
+
+const LIMITS = { timeoutMs: 1000 };
+
+function baseOutcome(overrides: Partial<EngineEvaluation> = {}) {
+  return {
+    ok: true,
+    value: 1,
+    truncated: false,
+    logs: [],
+    droppedLogs: 0,
+    error: null,
+    timedOut: false,
+    durationMs: 0,
+    sourceHash: null,
+    asyncError: null,
+    ...overrides,
+  } satisfies EngineEvaluation;
+}
+
+function stubSandbox(outcome: EngineEvaluation) {
+  return {
+    runtime: "stub",
+    isolation: "none",
+    capabilities: {
+      hostIsolation: "weak",
+      memoryLimit: false,
+      deterministicTimers: true,
+      strongIsolation: false,
+    },
+    config: resolveConfig({}),
+    limits: normalizeLimits(LIMITS),
+    shims: [],
+    profile: "chrome-120-macos",
+    seed: 1,
+    configHash: "config",
+    environmentHash: "environment",
+    environmentSource: () => "",
+    evaluate: () => outcome,
+    captureGlobal: () => {
+      throw new Error("unused");
+    },
+    invokeCaptured: () => baseOutcome(),
+    advance: () => 0,
+    drain: () => ({ fired: 0, truncated: false, pending: 0 }),
+    now: () => 0,
+    takeAsyncError: () => null,
+    dispose: async () => {},
+  } satisfies EngineSandbox;
+}
+
+const runnerProbe: Probe = {
+  id: "runner.validation",
+  category: "runner",
+  description: "validates malformed runtime outcomes",
+  code: "1",
+  check: () => true,
+};
+
+describe("core shim helper invocation", () => {
+  it("installs getComputedStyle and matchMedia without leaking helper arguments", async () => {
+    for (const runtime of ["quickjs", "vm"] as const) {
+      const sandbox = await createSandbox({ runtime });
+
+      try {
+        const result = sandbox.evaluate(`(function () {
+          var style = getComputedStyle(document.body);
+          var list = matchMedia("(min-width: 100px)");
+          return {
+            styleTag: Object.prototype.toString.call(style),
+            property: style.getPropertyValue("color"),
+            priority: style.getPropertyPriority("color"),
+            media: list.media,
+            matches: list.matches,
+            listTag: Object.prototype.toString.call(list),
+            addListener: typeof list.addEventListener,
+            dispatch: list.dispatchEvent()
+          };
+        })()`);
+
+        expect(result.ok, JSON.stringify(result)).toBe(true);
+        expect(result.value).toEqual({
+          styleTag: "[object Object]",
+          property: "",
+          priority: "",
+          media: "(min-width: 100px)",
+          matches: false,
+          listTag: "[object MediaQueryList]",
+          addListener: "function",
+          dispatch: true,
+        });
+      } finally {
+        await sandbox.dispose();
+      }
+    }
+  });
+
+  it("rejects getComputedStyle when called as a plain property descriptor probe", async () => {
+    const sandbox = await createSandbox({ runtime: "quickjs" });
+
+    try {
+      const descriptor = sandbox.evaluate(
+        "Object.getOwnPropertyDescriptor(globalThis, 'getComputedStyle')"
+      );
+
+      expect(descriptor.ok).toBe(true);
+      expect(descriptor.value).toMatchObject({
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+      expect(sandbox.evaluate("getComputedStyle.length").value).toBe(0);
+    } finally {
+      await sandbox.dispose();
+    }
+  });
+});
+
+describe("closed runtime timer wrapper masking", () => {
+  it("masks every installed timer wrapper as native code", async () => {
+    const runtime = await createClosedRuntime();
+    const names = [
+      "setTimeout",
+      "setInterval",
+      "clearTimeout",
+      "clearInterval",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+      "requestIdleCallback",
+      "cancelIdleCallback",
+    ];
+
+    try {
+      const result = runtime.evaluate(`(function () {
+        var names = ${JSON.stringify(names)};
+        var output = {};
+        for (var index = 0; index < names.length; index++) {
+          var name = names[index];
+          var fn = globalThis[name];
+          output[name] = {
+            isFunction: typeof fn === "function",
+            fnName: fn.name,
+            source: Function.prototype.toString.call(fn)
+          };
+        }
+        return output;
+      })()`);
+
+      for (const name of names) {
+        expect(result.value, name).toMatchObject({
+          [name]: {
+            isFunction: true,
+            fnName: name,
+            source: `function ${name}() { [native code] }`,
+          },
+        });
+      }
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("does not mask ordinary guest functions with similar names", async () => {
+    const runtime = await createClosedRuntime();
+
+    try {
+      const result = runtime.evaluate(
+        "(function () { var fn = function clearTimeoutLike() { return 7; }; return Function.prototype.toString.call(fn); })()"
+      );
+
+      expect(result.value).toBeTypeOf("string");
+      expect(result.value).toContain("clearTimeoutLike");
+      expect(result.value).toContain("return 7");
+      expect(result.value).not.toContain("[native code]");
+    } finally {
+      await runtime.dispose();
+    }
+  });
+});
+
+describe("shim serializer tamper resistance", () => {
+  it("keeps observing arrays, typed arrays and bigints after intrinsic tampering", async () => {
+    const sandbox = await createSandbox({
+      runtime: "quickjs",
+      limits: LIMITS,
+    });
+
+    try {
+      const result = sandbox.evaluate(`(function () {
+        Math.floor = function () { return NaN; };
+        Math.min = function () { return NaN; };
+        String = function () { return "forged"; };
+        return {
+          list: [1, 2, 3],
+          typed: new Uint8Array([4, 5]),
+          big: 10n
+        };
+      })()`);
+
+      expect(result.ok).toBe(true);
+      expect(result.truncated).toBe(false);
+      expect(result.value).toEqual({
+        list: [1, 2, 3],
+        typed: new Uint8Array([4, 5]),
+        big: 10n,
+      });
+    } finally {
+      await sandbox.dispose();
+    }
+  });
+
+  it("does not invoke guest function name, length or accessor-name getters", async () => {
+    const sandbox = await createSandbox({
+      runtime: "quickjs",
+      limits: LIMITS,
+    });
+
+    try {
+      const functionResult = sandbox.evaluate(`(function () {
+        globalThis.__nameTouched = 0;
+        globalThis.__lengthTouched = 0;
+        var fn = function (a) { return a; };
+        Object.defineProperty(fn, "name", {
+          configurable: true,
+          get: function () {
+            globalThis.__nameTouched += 1;
+            return "spoof";
+          }
+        });
+        Object.defineProperty(fn, "length", {
+          configurable: true,
+          get: function () {
+            globalThis.__lengthTouched += 1;
+            return 99;
+          }
+        });
+        return fn;
+      })()`);
+
+      expect(functionResult.ok, JSON.stringify(functionResult)).toBe(true);
+      expect(functionResult.value).toEqual({
+        $type: "function",
+        name: "",
+        length: 0,
+      });
+      expect(sandbox.evaluate("__nameTouched").value).toBe(0);
+      expect(sandbox.evaluate("__lengthTouched").value).toBe(0);
+
+      const accessorResult = sandbox.evaluate(`(function () {
+        globalThis.__getterTouched = 0;
+        var getter = function () { return 1; };
+        Object.defineProperty(getter, "name", {
+          configurable: true,
+          get: function () {
+            globalThis.__getterTouched += 1;
+            return "evilGetter";
+          }
+        });
+        var value = {};
+        Object.defineProperty(value, "x", {
+          enumerable: false,
+          configurable: false,
+          get: getter
+        });
+        return value;
+      })()`);
+
+      expect(accessorResult.ok, JSON.stringify(accessorResult)).toBe(true);
+      expect(accessorResult.value).toMatchObject({
+        x: {
+          $type: "accessor",
+          get: true,
+          set: false,
+          enumerable: false,
+          configurable: false,
+          getterName: "",
+          getterLength: 0,
+        },
+      });
+      expect(sandbox.evaluate("__getterTouched").value).toBe(0);
+    } finally {
+      await sandbox.dispose();
+    }
+  });
+});
+
+describe("Date invalid-date setter semantics", () => {
+  it("revives invalid dates only for setFullYear/setYear and keeps other setters NaN", async () => {
+    const sandbox = await createSandbox({
+      runtime: "quickjs",
+      limits: LIMITS,
+    });
+
+    try {
+      const result = sandbox.evaluate(`(function () {
+        function invalidSetter(name, args) {
+          var date = new Date(NaN);
+          var returned = date[name].apply(date, args);
+          return {
+            returnedNaN: returned !== returned,
+            stillInvalid: date.getTime() !== date.getTime()
+          };
+        }
+        var full = new Date(NaN);
+        var fullResult = full.setFullYear(2020);
+        var withParts = new Date(NaN);
+        var partsResult = withParts.setFullYear(2020, 5, 15);
+        var legacy = new Date(NaN);
+        var legacyResult = legacy.setYear(50);
+        return {
+          fullResult: fullResult,
+          expectedFull: new Date(2020, 0, 1).getTime(),
+          full: {
+            year: full.getFullYear(),
+            month: full.getMonth(),
+            day: full.getDate(),
+            hours: full.getHours(),
+            minutes: full.getMinutes(),
+            seconds: full.getSeconds(),
+            millis: full.getMilliseconds()
+          },
+          partsResult: partsResult,
+          expectedParts: new Date(2020, 5, 15).getTime(),
+          parts: {
+            year: withParts.getFullYear(),
+            month: withParts.getMonth(),
+            day: withParts.getDate(),
+            hours: withParts.getHours()
+          },
+          legacyResult: legacyResult,
+          expectedLegacy: new Date(1950, 0, 1).getTime(),
+          legacy: {
+            year: legacy.getFullYear(),
+            month: legacy.getMonth(),
+            day: legacy.getDate(),
+            hours: legacy.getHours()
+          },
+          other: {
+            month: invalidSetter("setMonth", [5]),
+            date: invalidSetter("setDate", [15]),
+            hours: invalidSetter("setHours", [12]),
+            minutes: invalidSetter("setMinutes", [30]),
+            seconds: invalidSetter("setSeconds", [30]),
+            milliseconds: invalidSetter("setMilliseconds", [500])
+          }
+        };
+      })()`);
+
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+
+      const observed = recordOf(result.value);
+
+      expect(observed).toMatchObject({
+        fullResult: observed.expectedFull,
+        partsResult: observed.expectedParts,
+        legacyResult: observed.expectedLegacy,
+        full: {
+          year: 2020,
+          month: 0,
+          day: 1,
+          hours: 0,
+          minutes: 0,
+          seconds: 0,
+          millis: 0,
+        },
+        parts: { year: 2020, month: 5, day: 15, hours: 0 },
+        legacy: { year: 1950, month: 0, day: 1, hours: 0 },
+        other: {
+          month: { returnedNaN: true, stillInvalid: true },
+          date: { returnedNaN: true, stillInvalid: true },
+          hours: { returnedNaN: true, stillInvalid: true },
+          minutes: { returnedNaN: true, stillInvalid: true },
+          seconds: { returnedNaN: true, stillInvalid: true },
+          milliseconds: { returnedNaN: true, stillInvalid: true },
+        },
+      });
+    } finally {
+      await sandbox.dispose();
+    }
+  });
+});
+
+describe("shim timer budget and intrinsic capture", () => {
+  it("bounds advance() callbacks by limits.maxTimerCallbacks", async () => {
+    const sandbox = await createSandbox({
+      runtime: "quickjs",
+      limits: { timeoutMs: 1000, maxTimerCallbacks: 2 },
+    });
+
+    try {
+      const setup = sandbox.evaluate(`(function () {
+        globalThis.__fired = 0;
+        for (var index = 0; index < 5; index++) {
+          setTimeout(function () { globalThis.__fired += 1; }, 1);
+        }
+        return 0;
+      })()`);
+
+      expect(setup.ok, JSON.stringify(setup)).toBe(true);
+      expect(sandbox.advance(10)).toBe(2);
+      expect(sandbox.evaluate("__fired").value).toBe(2);
+      expect(sandbox.advance(10)).toBe(2);
+      expect(sandbox.evaluate("__fired").value).toBe(4);
+      expect(sandbox.advance(10)).toBe(1);
+      expect(sandbox.evaluate("__fired").value).toBe(5);
+    } finally {
+      await sandbox.dispose();
+    }
+  });
+
+  it("does not cap advance() below the configured callback budget", async () => {
+    const sandbox = await createSandbox({
+      runtime: "quickjs",
+      limits: { timeoutMs: 1000, maxTimerCallbacks: 5 },
+    });
+
+    try {
+      sandbox.evaluate(`(function () {
+        globalThis.__fired = 0;
+        for (var index = 0; index < 3; index++) {
+          setTimeout(function () { globalThis.__fired += 1; }, 1);
+        }
+        return 0;
+      })()`);
+
+      expect(sandbox.advance(10)).toBe(3);
+      expect(sandbox.evaluate("__fired").value).toBe(3);
+    } finally {
+      await sandbox.dispose();
+    }
+  });
+
+  it("keeps timer scheduling and advancement working after Number/Math tampering", async () => {
+    const sandbox = await createSandbox({
+      runtime: "quickjs",
+      limits: LIMITS,
+    });
+
+    try {
+      const start = sandbox.now();
+      const setup = sandbox.evaluate(`(function () {
+        Number = function () { return NaN; };
+        Math.max = function () { return -1; };
+        Math.floor = function () { return NaN; };
+        globalThis.__fired = 0;
+        setTimeout(function () { globalThis.__fired = 1; }, 5);
+        return 0;
+      })()`);
+
+      expect(setup.ok, JSON.stringify(setup)).toBe(true);
+      expect(sandbox.advance(3)).toBe(0);
+      expect(sandbox.now()).toBe(start + 3);
+      expect(sandbox.evaluate("__fired").value).toBe(0);
+      expect(sandbox.advance(3)).toBe(1);
+      expect(sandbox.now()).toBe(start + 6);
+      expect(sandbox.evaluate("__fired").value).toBe(1);
+    } finally {
+      await sandbox.dispose();
+    }
+  });
+});
+
+describe("probe runner malformed outcome validation", () => {
+  it("accepts valid error and async error descriptions", () => {
+    const errorReport = runProbes(
+      stubSandbox(
+        baseOutcome({
+          ok: false,
+          error: { name: "TypeError", message: "boom", code: null },
+        })
+      ),
+      { probes: [runnerProbe] }
+    );
+
+    expect(errorReport.results[0]).toMatchObject({
+      status: "fail",
+      reason: "TypeError: boom",
+    });
+
+    const asyncReport = runProbes(
+      stubSandbox(
+        baseOutcome({
+          asyncError: { name: "Error", message: "late", code: null },
+        })
+      ),
+      { probes: [runnerProbe] }
+    );
+
+    expect(asyncReport.results[0]).toMatchObject({
+      status: "fail",
+      asyncError: "Error: late",
+      reason: "async error: Error: late",
+    });
+  });
+
+  it("fails closed on malformed flags, logs and error shapes without throwing", () => {
+    const cases: readonly [string, unknown, string][] = [
+      [
+        "asyncOnlyTruncated",
+        { ...baseOutcome(), asyncOnlyTruncated: "yes" },
+        "evaluation returned invalid asyncOnlyTruncated flag",
+      ],
+      [
+        "droppedLogs",
+        { ...baseOutcome(), droppedLogs: -1 },
+        "evaluation returned invalid droppedLogs count",
+      ],
+      [
+        "error",
+        { ...baseOutcome(), error: { name: 1, message: "x" } },
+        "evaluation returned invalid error",
+      ],
+      [
+        "asyncError",
+        {
+          ...baseOutcome(),
+          asyncError: { name: "Error", message: "x", code: 5 },
+        },
+        "evaluation returned invalid async error",
+      ],
+    ];
+
+    for (const [label, outcome, reason] of cases) {
+      const report = runProbes(
+        // SAFETY: deliberately malformed runtime outcome fixture.
+        stubSandbox(outcome as EngineEvaluation),
+        { probes: [runnerProbe] }
+      );
+
+      expect(report.results[0], label).toMatchObject({
+        status: "fail",
+        reason,
+      });
+    }
+
+    // oxlint-disable-next-line anti-slop/no-chained-type-assertions, anti-slop/require-safety-comment-for-type-assertion -- deliberately hostile Proxy outcome fixture; SAFETY: no fields are read through EngineEvaluation directly
+    const hostile = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error("outcome get trap");
+        },
+      }
+    ) as unknown as EngineEvaluation;
+    const hostileReport = runProbes(stubSandbox(hostile), {
+      probes: [runnerProbe],
+    });
+
+    expect(hostileReport.results[0]).toMatchObject({
+      status: "fail",
+      reason: "evaluation returned an invalid outcome",
+    });
+  });
+});

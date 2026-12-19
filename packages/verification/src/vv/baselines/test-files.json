@@ -143,6 +143,7 @@
     "packages/verification/src/refine-core-shared.test.ts": 12,
     "packages/verification/src/refine-core-utils.test.ts": 10,
     "packages/verification/src/refine-engine-runtime.test.ts": 15,
+    "packages/verification/src/refine-engine-verify.test.ts": 12,
     "packages/verification/src/restore-expression-hardening.test.ts": 6,
     "packages/verification/src/restore-transform-class-async.test.ts": 6,
     "packages/verification/src/restore/adjudication-clean.test.ts": 3,

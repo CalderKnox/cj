@@ -19,8 +19,8 @@ interface CoreConfig {
  * 该函数只会被 `toString()` 后注入 guest realm，绝不在宿主执行。
  */
 interface CoreHelpers {
-  readonly coreEmptyStyle: () => object;
-  readonly coreMatchMediaList: (query: GuestValue) => object;
+  readonly coreEmptyStyle: (h: HelperBag) => object;
+  readonly coreMatchMediaList: (h: HelperBag, query: GuestValue) => object;
 }
 
 export const coreInstaller = Object.freeze({
@@ -251,10 +251,10 @@ export function installCore(
         return null;
       },
       getComputedStyle() {
-        return helpers.coreEmptyStyle();
+        return helpers.coreEmptyStyle(h);
       },
       matchMedia(query: GuestValue) {
-        return helpers.coreMatchMediaList(query);
+        return helpers.coreMatchMediaList(h, query);
       },
     },
     { enumerable: true }

@@ -40,6 +40,9 @@ var __cj_helpers = (function () {
   var arraySlice = Array.prototype.slice;
   var stringSlice = String.prototype.slice;
   var numberIsFinite = Number.isFinite;
+  var numberFunction = Number;
+  var mathFloor = Math.floor;
+  var mathMax = Math.max;
 
   // 捕获 symbol 描述 getter 与 well-known symbol 身份：序列化发生在用户
   // 代码之后，直接读 symbol.description / Symbol.iterator 可能已被
@@ -149,7 +152,7 @@ var __cj_helpers = (function () {
     /^function(?: [^()]*)?\(\) \{\n    \[native code\]\n\}$/;
   var V8_NATIVE_SOURCE = /^function(?: [^()]*)?\(\) \{ \[native code\] \}$/;
   var SNAPSHOT_WRAPPER_SOURCE =
-    /pendingDelayedTimers|pendingIntervals|pendingFrameCallbacks|pendingIdleCallbacks/;
+    /(?:pendingDelayedTimers|pendingIntervals|pendingFrameCallbacks|pendingIdleCallbacks|function (?:setTimeout|setInterval|clearTimeout|clearInterval|requestAnimationFrame|requestIdleCallback|cancelAnimationFrame|cancelIdleCallback)Tracked\b)/;
 
   function nativeName(fn) {
     var name = "";
@@ -470,14 +473,14 @@ var __cj_helpers = (function () {
     if (typeof fn !== "function") {
       throw new TypeError("Timer callback must be a function");
     }
-    var ms = Number(delay);
+    var ms = numberFunction(delay);
     if (!numberIsFinite(ms) || ms < 0) ms = 0;
     var entry = {
       id: timerSequence++,
       at: now() + ms,
       fn: fn,
       args: args || [],
-      interval: interval ? Math.max(ms, 1) : 0,
+      interval: interval ? mathMax(ms, 1) : 0,
       active: true
     };
     timers.push(entry);
@@ -485,7 +488,7 @@ var __cj_helpers = (function () {
   }
 
   function cancel(id) {
-    var numeric = Number(id);
+    var numeric = numberFunction(id);
     for (var i = 0; i < timers.length; i++) {
       if (timers[i].id === numeric) {
         timers[i].active = false;
@@ -512,7 +515,7 @@ var __cj_helpers = (function () {
     while (fired < limit) {
       var timer = earliestTimer(target);
       if (!timer) break;
-      clock.now = Math.max(clock.now, timer.at);
+      clock.now = mathMax(clock.now, timer.at);
       if (timer.interval) {
         timer.at = clock.now + timer.interval;
       } else {
@@ -530,22 +533,34 @@ var __cj_helpers = (function () {
     return fired;
   }
 
+  function timerCallbackLimit() {
+    var configured = limits && limits.maxTimerCallbacks;
+    if (
+      typeof configured === "number" &&
+      numberIsFinite(configured) &&
+      configured >= 0
+    ) {
+      return mathFloor(configured);
+    }
+    return 10000;
+  }
+
   function advance(ms) {
-    var delta = Number(ms);
+    var delta = numberFunction(ms);
     if (!numberIsFinite(delta) || delta < 0) delta = 0;
     var target = clock.now + delta;
-    var fired = fireDue(target, 10000);
-    clock.now = Math.max(clock.now, target);
+    var fired = fireDue(target, timerCallbackLimit());
+    clock.now = mathMax(clock.now, target);
     return fired;
   }
 
   /* 有界排空：跳到窗口内到期时刻；预算耗尽且仍有到期定时器时为截断。 */
   function drain(horizonMs, maxCallbacks) {
-    var horizon = Number(horizonMs);
+    var horizon = numberFunction(horizonMs);
     if (!numberIsFinite(horizon) || horizon < 0) horizon = 0;
-    var budget = Number(maxCallbacks);
+    var budget = numberFunction(maxCallbacks);
     if (!numberIsFinite(budget) || budget < 0) budget = 0;
-    budget = Math.floor(budget);
+    budget = mathFloor(budget);
     var deadline = clock.now + horizon;
     var fired = fireDue(deadline, budget);
     var pending = 0;
