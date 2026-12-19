@@ -64,10 +64,14 @@ export const DEFAULT_CONFIG = {
       "test/boundary",
       "test/compilation",
     ],
-    fuzz: { cases: 36, seed: 0x5e_ed },
+    // SAFETY: the default seed matrix is empty; validateConfig() checks every entry as a non-negative integer.
+    fuzz: { cases: 36, seed: 0x5e_ed, seedMatrix: [] as number[] },
     metamorphic: { maxCases: 10 },
     combinatorial: { maxCases: 6 },
-    property: { runs: 40 },
+    // SAFETY: the default seed matrix is empty; validateConfig() checks every entry as a non-negative integer.
+    property: { runs: 40, seedMatrix: [] as number[] },
+    // 周期性 mutation kill-rate 门禁：构建失败或未执行的变异不计 kill。
+    mutation: { minKillRate: 1, periodicIntervalDays: 7 },
   },
   check: {
     enabled: true,
@@ -454,6 +458,7 @@ const CONFIG_RULES = {
     fuzz: {
       cases: assertPositiveInteger,
       seed: assertNonNegativeInteger,
+      seedMatrix: assertSeedMatrix,
     },
     metamorphic: {
       maxCases: assertNonNegativeInteger,
@@ -463,6 +468,11 @@ const CONFIG_RULES = {
     },
     property: {
       runs: assertPositiveInteger,
+      seedMatrix: assertSeedMatrix,
+    },
+    mutation: {
+      minKillRate: assertRate,
+      periodicIntervalDays: assertPositiveInteger,
     },
   },
   check: {
@@ -1113,6 +1123,31 @@ function assertRate(value: ConfigValue | undefined, location: string) {
     value > 1
   ) {
     throw new Error(`${location} must be a number between 0 and 1`);
+  }
+}
+
+function assertSeedMatrix(value: ConfigValue | undefined, location: string) {
+  if (!Array.isArray(value)) {
+    throw new Error(`${location} must be an array`);
+  }
+
+  const seen = new Set<number>();
+
+  for (const [index, entry] of value.entries()) {
+    if (
+      typeof entry !== "number" ||
+      !Number.isFinite(entry) ||
+      !Number.isInteger(entry) ||
+      entry < 0
+    ) {
+      throw new Error(`${location}[${index}] must be a non-negative integer`);
+    }
+
+    if (seen.has(entry)) {
+      throw new Error(`${location} must not contain duplicate seeds`);
+    }
+
+    seen.add(entry);
   }
 }
 

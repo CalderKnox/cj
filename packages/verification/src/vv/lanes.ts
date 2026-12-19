@@ -51,6 +51,17 @@ export interface LaneResultBody {
   error?: LaneError;
 }
 
+/** 单条 lane 的运行遥测：时长、seed、case 数、跳过数、覆盖标记与 RSS。 */
+export interface LaneTelemetry {
+  laneId: string;
+  durationMs: number;
+  seed: number | null;
+  cases: number;
+  skipped: number;
+  coverage: boolean | null;
+  rssBytes: number | null;
+}
+
 /** 规范化后的 lane 结果。 */
 export interface LaneResult {
   id: string;
@@ -62,6 +73,7 @@ export interface LaneResult {
   findings: readonly LaneFinding[];
   checks?: readonly unknown[];
   error?: LaneError;
+  telemetry?: LaneTelemetry;
 }
 
 /** 可由 runLane / runLaneSet 执行的 lane 形状。 */
@@ -131,17 +143,112 @@ export async function runLane<C>(lane: Lane<C>, ctx: C) {
     };
   }
 
+  const durationMs = roundNumber(performance.now() - started, 3);
+  const status = normalizeStatus(body.status);
+  const summary = body.summary ?? {};
+  const telemetry = createLaneTelemetry(lane.id, durationMs, summary, ctx);
+
   return {
     id: lane.id,
     label: lane.label,
     category: lane.category,
-    status: normalizeStatus(body.status),
-    durationMs: roundNumber(performance.now() - started, 3),
-    summary: body.summary ?? {},
+    status,
+    durationMs,
+    summary,
     findings: Array.isArray(body.findings) ? body.findings : [],
     ...(body.checks ? { checks: body.checks } : {}),
     ...(body.error ? { error: body.error } : {}),
+    telemetry,
   };
+}
+
+const CASE_KEYS = [
+  "cases",
+  "programs",
+  "tests",
+  "checked",
+  "executed",
+] as const;
+
+/** 为一条 lane 结果收集统一遥测；缺失的 seed / coverage 记录为 null。 */
+export function createLaneTelemetry(
+  laneId: string,
+  durationMs: number,
+  summary: LaneSummary,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane contexts are heterogeneous; only optional config seed is read
+  ctx?: unknown
+) {
+  let cases = 0;
+
+  for (const key of CASE_KEYS) {
+    const value = summary[key];
+
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+      cases = value;
+      break;
+    }
+  }
+
+  const skippedValue = summary.skipped;
+  const coverageValue = summary.coverageOk;
+  const telemetry: LaneTelemetry = {
+    laneId,
+    durationMs,
+    seed: extractContextSeed(ctx),
+    cases,
+    skipped:
+      typeof skippedValue === "number" &&
+      Number.isFinite(skippedValue) &&
+      skippedValue >= 0
+        ? skippedValue
+        : 0,
+    coverage: typeof coverageValue === "boolean" ? coverageValue : null,
+    rssBytes: sampleRssBytes(),
+  };
+
+  return telemetry;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane contexts are heterogeneous; only optional config seed is read
+function extractContextSeed(ctx: unknown) {
+  if (typeof ctx !== "object" || ctx === null) {
+    return null;
+  }
+
+  const config = Reflect.get(ctx, "config");
+
+  if (typeof config !== "object" || config === null) {
+    return null;
+  }
+
+  const test = Reflect.get(config, "test");
+
+  if (typeof test !== "object" || test === null) {
+    return null;
+  }
+
+  const fuzz = Reflect.get(test, "fuzz");
+
+  if (typeof fuzz !== "object" || fuzz === null) {
+    return null;
+  }
+
+  const seed = Reflect.get(fuzz, "seed");
+
+  return typeof seed === "number" && Number.isFinite(seed) && seed >= 0
+    ? seed
+    : null;
+}
+
+/** 采样当前进程 RSS；无法读取时返回 null 而不是伪造数值。 */
+export function sampleRssBytes() {
+  try {
+    const rss = process.memoryUsage().rss;
+
+    return Number.isFinite(rss) && rss > 0 ? rss : null;
+  } catch {
+    return null;
+  }
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane implementations are runtime extensions validated here
@@ -257,9 +364,22 @@ export async function runLaneSet<C>(
     results.push(await runLane(lane, ctx));
   }
 
+  const telemetry: LaneTelemetry[] = [];
+
+  for (const result of results) {
+    if (result.telemetry) {
+      telemetry.push(result.telemetry);
+    } else {
+      telemetry.push(
+        createLaneTelemetry(result.id, result.durationMs, result.summary, ctx)
+      );
+    }
+  }
+
   return {
     lanes: results,
     missing,
+    telemetry,
     summary: summarizeLaneResults(results, missing),
   };
 }
