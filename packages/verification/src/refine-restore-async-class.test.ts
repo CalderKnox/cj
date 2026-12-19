@@ -428,3 +428,43 @@ describe("refine restore typescript helpers: static template-literal keys", () =
     expect(output).not.toContain("__assign");
   });
 });
+
+describe("refine restore async: dynamic computed then keys", () => {
+  it("rejects custom thenables defined with dynamic computed keys", () => {
+    for (const statement of [
+      'var k = "then"; var o = { [k]: function () {} };',
+      'var k = "then"; var o = {}; o[k] = function () {};',
+      'var k = "then"; class C { [k]() {} }',
+      'var k = "then"; class C { [k] = function () {}; }',
+      'var k = "then"; var o = {}; [o[k]] = [function () {}];',
+      'var k = "then"; var o = {}; for (o[k] of [function () {}]) {}',
+    ]) {
+      const code = `${statement}
+${ASYNC_CHAIN}`;
+      const { output, stats } = runAsync(code);
+
+      expect(output, statement).toBe(baseline(code));
+      expect(firstDecision(decisions(stats)), statement).toMatchObject({
+        verdict: "reject",
+        check: "native-promise",
+        code: "custom-thenable",
+      });
+    }
+  });
+
+  it("still accepts statically known non-then computed keys", () => {
+    const code = `var o = { ["value"]: 1, [\`other\`]: 2 };
+o["value"] = 2;
+class C { ["value"]() {} }
+${ASYNC_CHAIN}`;
+    const { output, stats } = runAsync(code);
+
+    expect(output).toContain("async function f");
+    expect(decisions(stats)).toContainEqual(
+      expect.objectContaining({
+        verdict: "accept",
+        check: "native-promise-chain",
+      })
+    );
+  });
+});

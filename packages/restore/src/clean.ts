@@ -321,6 +321,16 @@ function cleanSettings(options: CleanOptions) {
     });
   }
 
+  if (options.dynamicConstants) {
+    overrides.push({
+      option: "dynamicConstants",
+      requested: true,
+      // 非沙箱路径不透传该选项（rebuild 从不执行输入）；沙箱预处理会
+      // 显式转发，因此按其实际生效值记录。
+      applied: options.sandbox === true,
+    });
+  }
+
   let replays = MIN_REPLAYS;
 
   if (options.replays !== undefined) {

@@ -302,6 +302,132 @@ describe("contract safety · indirect export and host observation", () => {
   });
 });
 
+describe("contract safety · aliased global object routes", () => {
+  it("refuses removing an internal binding reachable from aliased indirect eval", () => {
+    const result = checkRemoved(
+      `let hidden = 1;
+       const g = globalThis;
+       g.eval("hidden");`,
+      `const g = globalThis;
+       g.eval("hidden");`,
+      ["hidden"]
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatchObject({
+      check: "internalBindings",
+      reason: "internal-binding-dynamic-read",
+    });
+  });
+
+  it("refuses adding an internal binding read through aliased indirect eval", () => {
+    const options = { internalBindings: { added: ["__x"] } };
+    const result = checkContract(
+      buildContract(
+        contractAst(`const g = globalThis;
+                     var keep = 1;`),
+        options
+      ),
+      contractAst(`const g = globalThis;
+                   var keep = 1;
+                   let __x = 1;
+                   g.eval("__x");`),
+      null,
+      options
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatchObject({
+      check: "internalBindings",
+      reason: "internal-binding-dynamic-read",
+    });
+  });
+
+  it("refuses exporting an internal binding through aliased Object.defineProperty", () => {
+    const options = { internalBindings: { added: ["__x"] } };
+    const result = checkContract(
+      buildContract(
+        contractAst(`const O = globalThis.Object;
+                     var keep = 1;`),
+        options
+      ),
+      contractAst(`const O = globalThis.Object;
+                   var keep = 1;
+                   let __x = 1;
+                   O.defineProperty(module.exports, "leak", { value: __x });`),
+      null,
+      options
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatchObject({
+      check: "internalBindings",
+      reason: "internal-binding-exported",
+    });
+  });
+
+  it("marks internal bindings written through aliased global members as host observed", () => {
+    const result = checkRemoved(
+      `let hidden = 1;
+       const g = globalThis;
+       g.leak = hidden;`,
+      `const g = globalThis;
+       g.leak = 1;`,
+      ["hidden"]
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatchObject({
+      check: "internalBindings",
+      reason: "internal-binding-host-observed",
+    });
+  });
+
+  it("accepts an unrelated aliased global member read", () => {
+    const result = checkRemoved(
+      `let hidden = 1;
+       const g = globalThis;
+       g.other;`,
+      `const g = globalThis;
+       g.other;`,
+      ["hidden"]
+    );
+
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe("clean option overrides · dynamicConstants", () => {
+  it("records dynamicConstants as not applied on the non-sandbox path", async () => {
+    const result = await cleanBundle("(function () { return 1; })();", {
+      dynamicConstants: true,
+    });
+
+    expect(result.audit.status).toBe("verified");
+    expect(result.audit.clean.overrides).toContainEqual({
+      option: "dynamicConstants",
+      requested: true,
+      applied: false,
+    });
+  });
+
+  it("records dynamicConstants as applied when the sandbox prepass forwards it", async () => {
+    const result = await cleanBundle(XOR_DECODER, {
+      sandbox: true,
+      sandboxOptions: SANDBOX_OPTIONS,
+      dynamicConstants: true,
+      replays: 2,
+    });
+
+    expect(result.audit.status).toBe("verified");
+    expect(result.audit.clean.overrides).toContainEqual({
+      option: "dynamicConstants",
+      requested: true,
+      applied: true,
+    });
+  });
+});
+
 describe("contract kinds · non-plan bindings with base input contracts", () => {
   it("accepts a compatible existing binding alongside an added internal binding", () => {
     const options = { internalBindings: ["helper"] };

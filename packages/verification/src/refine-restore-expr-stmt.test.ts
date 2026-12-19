@@ -7,6 +7,7 @@ import { transformSync } from "@cj/core/utils/babel.js";
 import { deobfuscate } from "@cj/restore/deobfuscate.js";
 import { createStats } from "@cj/restore/model/stats.js";
 import type { TransformStats } from "@cj/restore/model/stats.js";
+import { collectUnobservableEffectStarts } from "@cj/restore/reduction-observability.js";
 import type { DecoderTaint } from "@cj/restore/transformer/expression/decoder-safety-constants.js";
 import { isSandboxSafeFunction } from "@cj/restore/transformer/expression/decoder-safety.js";
 import { foldHybridConstants } from "@cj/restore/transformer/expression/fold-hybrid-constants.js";
@@ -287,5 +288,124 @@ describe("script-global object bindings are observable from outside", () => {
       },
     ]);
     expect(normalize(code)).toContain("a?.b");
+  });
+});
+
+describe("reduction observability computed static keys", () => {
+  it("tracks hidden accessors through computed static callee and member keys", () => {
+    const code = [
+      "var sink = {};",
+      "var holder = {",
+      "  get trap() {",
+      '    Object["defineProperty"](sink, "secret", { value: 1 });',
+      "    return 2;",
+      "  },",
+      "};",
+      "function wrapper() {",
+      "  const value = holder[`trap`];",
+      "  return value + 1;",
+      "}",
+      "wrapper();",
+      "sink.visible = 1;",
+      '"done";',
+    ].join("\n");
+    const ast = parseProgram(code);
+    const { starts } = collectUnobservableEffectStarts(ast);
+    const accessStart = code.indexOf("holder[`trap`]");
+    const callStart = code.indexOf("wrapper();");
+
+    expect(accessStart).toBeGreaterThan(-1);
+    expect(starts).toContain(accessStart);
+    expect(starts).toContain(callStart);
+  });
+
+  it("tracks hidden accessors through computed numeric member keys", () => {
+    const code = [
+      "var sink = {};",
+      "var holder = {",
+      '  get 0() { Object.defineProperty(sink, "secret", { value: 1 }); return 2; },',
+      "};",
+      "function wrapper() { return holder[0]; }",
+      "wrapper();",
+      '"done";',
+    ].join("\n");
+    const ast = parseProgram(code);
+    const { starts } = collectUnobservableEffectStarts(ast);
+    const accessStart = code.indexOf("holder[0]");
+    const callStart = code.indexOf("wrapper();");
+
+    expect(accessStart).toBeGreaterThan(-1);
+    expect(starts).toContain(accessStart);
+    expect(starts).toContain(callStart);
+  });
+
+  it.each([
+    [
+      'Object["values"]',
+      'function trigger() { return Object["values"](holder); }',
+    ],
+    [
+      'Object["entries"]',
+      'function trigger() { return Object["entries"](holder); }',
+    ],
+    [
+      'JSON["stringify"]',
+      'function trigger() { return JSON["stringify"](holder); }',
+    ],
+    [
+      'Object["assign"]',
+      'function trigger() { return Object["assign"](target, holder); }',
+    ],
+    [
+      'Reflect["set"]',
+      'function trigger() { return Reflect["set"](holder, "trap", 1); }',
+    ],
+  ])(
+    "tracks hidden accessors through computed builtin callee %s",
+    (_callee, trigger) => {
+      const code = [
+        "var sink = {};",
+        "var target = {};",
+        "var holder = {",
+        "  get trap() {",
+        '    Object.defineProperty(sink, "secret", { value: 1 });',
+        "    return 2;",
+        "  },",
+        "  set trap(value) {",
+        '    Object.defineProperty(sink, "other", { value: value });',
+        "  },",
+        "};",
+        trigger,
+        "trigger();",
+        '"done";',
+      ].join("\n");
+      const ast = parseProgram(code);
+      const { starts } = collectUnobservableEffectStarts(ast);
+
+      expect(starts).toContain(code.indexOf("trigger();"));
+    }
+  );
+
+  it("keeps computed static keys without accessors unaffected", () => {
+    const code =
+      'const obj = {}; Object["defineProperty"](obj, "x", { value: 1 }); obj[`x`];';
+    const ast = parseProgram(code);
+    const { starts } = collectUnobservableEffectStarts(ast);
+    const callStart = code.indexOf('Object["defineProperty"]');
+    const accessStart = code.indexOf("obj[`x`]");
+
+    expect(callStart).toBeGreaterThan(-1);
+    expect(accessStart).toBeGreaterThan(-1);
+    expect(starts).toContain(callStart);
+    expect(starts).not.toContain(accessStart);
+  });
+
+  it("accepts computed key reads without effectful writes", () => {
+    const code = 'const obj = {}; obj[`x`]; obj[0]; Object["values"](obj);';
+    const ast = parseProgram(code);
+    const { starts, unresolvedStarts } = collectUnobservableEffectStarts(ast);
+
+    expect(starts).toEqual([]);
+    expect(unresolvedStarts).toEqual([]);
   });
 });

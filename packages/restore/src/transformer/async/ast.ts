@@ -47,7 +47,7 @@ export function unwrapExpressionPath(path: NodePath) {
   return current;
 }
 
-/** 非计算属性名 / 字符串字面量计算属性名；动态键返回 null。 */
+/** 静态成员名 / 字符串 / 数字 / 无插值模板计算键；动态键返回 null。 */
 export function memberName(member: t.Node | null | undefined) {
   if (
     !member ||
@@ -61,13 +61,7 @@ export function memberName(member: t.Node | null | undefined) {
   }
 
   if (member.computed) {
-    if (t.isStringLiteral(member.property)) {
-      return member.property.value;
-    }
-
-    if (t.isTemplateLiteral(member.property)) {
-      return templateKeyName(member.property);
-    }
+    return staticKeyName(member.property);
   }
 
   return null;
@@ -91,7 +85,7 @@ type ClassMemberNode = t.ClassMethod | t.ClassProperty;
 /** 带静态键名的对象 / class 成员节点。 */
 type KeyedMemberNode = ObjectMemberNode | ClassMemberNode;
 
-/** 对象 / class 成员的静态键名；计算键或动态键返回 null。 */
+/** 对象 / class 成员的静态键名；动态计算键返回 null。 */
 export function propertyKeyName(node: KeyedMemberNode | null | undefined) {
   if (!node || !("key" in node) || !node.key) {
     return null;
@@ -101,15 +95,7 @@ export function propertyKeyName(node: KeyedMemberNode | null | undefined) {
     return node.key.name;
   }
 
-  if (t.isStringLiteral(node.key)) {
-    return node.key.value;
-  }
-
-  if (t.isTemplateLiteral(node.key)) {
-    return templateKeyName(node.key);
-  }
-
-  return null;
+  return staticKeyName(node.key);
 }
 
 /** 子树是否包含 `this`（不跨越函数边界判断）。 */
@@ -252,13 +238,16 @@ export function collectWriteTargetNodes(
   return targets;
 }
 
-/** 写入目标（含解构 / for-in/of 模式）是否包含 `.then` 成员写入。 */
+/** 写入目标（含解构 / for-in/of 模式）是否包含 `.then` 或潜在动态键写入。 */
 export function writesThenTarget(target: t.Node | null | undefined) {
   for (const leaf of collectWriteTargetNodes(target)) {
-    if (
-      (t.isMemberExpression(leaf) || t.isOptionalMemberExpression(leaf)) &&
-      memberName(leaf) === "then"
-    ) {
+    if (!t.isMemberExpression(leaf) && !t.isOptionalMemberExpression(leaf)) {
+      continue;
+    }
+
+    const name = memberName(leaf);
+
+    if (name === "then" || (leaf.computed && name === null)) {
       return true;
     }
   }

@@ -300,11 +300,7 @@ function objectMethodKey(path: NodePath<t.ObjectMethod>) {
   if (!binding?.constant || !binding.path.isVariableDeclarator()) {
     return null;
   }
-  const init = binding.path.node.init;
-  if (t.isStringLiteral(init)) {
-    return init.value;
-  }
-  return t.isNumericLiteral(init) ? String(init.value) : null;
+  return staticKeyValue(binding.path.node.init);
 }
 function recordCallAccessor(
   path: NodePath<t.CallExpression | t.OptionalCallExpression>,
@@ -681,17 +677,39 @@ function addAccessor(
   }
   kinds[kind].push(node);
 }
+/** 静态键值：字符串 / 数字 / 无插值模板字面量；未知键返回 null。 */
+function staticKeyName(node: t.Node | null | undefined = null) {
+  let current = node;
+  while (current && t.isParenthesizedExpression(current)) {
+    current = current.expression ?? null;
+  }
+  if (t.isStringLiteral(current)) {
+    return current.value;
+  }
+  if (t.isNumericLiteral(current)) {
+    return String(current.value);
+  }
+  if (t.isTemplateLiteral(current) && current.expressions.length === 0) {
+    const quasi = current.quasis[0];
+    return quasi?.value.cooked ?? quasi?.value.raw ?? null;
+  }
+  return null;
+}
+/** 成员 / 属性静态键名：非计算标识符或静态字面量（含计算键）。 */
+function staticPropertyName(key: t.Node | null | undefined, computed: boolean) {
+  if (!computed && t.isIdentifier(key)) {
+    return key.name;
+  }
+  return staticKeyName(key);
+}
 function staticCalleeName(callee: t.Node | null | undefined) {
-  if (
-    (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) ||
-    callee.computed
-  ) {
+  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee)) {
     return null;
   }
-  return t.isIdentifier(callee.property) ? callee.property.name : null;
+  return staticPropertyName(callee.property, callee.computed);
 }
 function staticKeyValue(node: t.Node | null | undefined) {
-  return t.isStringLiteral(node) ? node.value : null;
+  return staticKeyName(node);
 }
 function recordClassMembers(path: NodePath<t.Class>, classes: ClassMap) {
   const members: ClassMembers = {
@@ -752,16 +770,7 @@ function pushClassMember(
   }
 }
 function staticClassKey(member: t.ClassMethod | t.ClassProperty) {
-  if (!member.computed && t.isIdentifier(member.key)) {
-    return member.key.name;
-  }
-  if (t.isStringLiteral(member.key)) {
-    return member.key.value;
-  }
-  if (t.isNumericLiteral(member.key)) {
-    return String(member.key.value);
-  }
-  return null;
+  return staticPropertyName(member.key, member.computed);
 }
 function addKind(
   map: AccessorKindsMap,
@@ -1258,25 +1267,10 @@ const resolveMemberTargets: (
 function staticMemberKey(
   member: t.MemberExpression | t.OptionalMemberExpression
 ) {
-  if (!member.computed && t.isIdentifier(member.property)) {
-    return member.property.name;
-  }
-  if (member.computed && t.isStringLiteral(member.property)) {
-    return member.property.value;
-  }
-  return null;
+  return staticPropertyName(member.property, member.computed);
 }
 function staticPropertyKey(property: t.ObjectMethod | t.ObjectProperty) {
-  if (!property.computed && t.isIdentifier(property.key)) {
-    return property.key.name;
-  }
-  if (t.isStringLiteral(property.key)) {
-    return property.key.value;
-  }
-  if (t.isNumericLiteral(property.key)) {
-    return String(property.key.value);
-  }
-  return null;
+  return staticPropertyName(property.key, property.computed);
 }
 /** 候选的删除 / 改写范围是否覆盖不可观测写入。 */
 export { rangeContainsUnobservableWrite } from "./reduction-observability-range.js";
