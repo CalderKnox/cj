@@ -2,7 +2,7 @@
 
 **先看哪些样本进入分母，再分别判断行为验证率和结构恢复程度。候选通过重放不意味着恢复了目标结构；接受次数也不等于成功的样本数。**
 
-> 状态：现行基线。语料与脚本由 L0 建立，指标只新增、不替代任何既有 oracle。
+> 状态：现行基线。语料与脚本由 L0 建立，指标只新增、不替代任何既有 oracle。§8 另定义 P2-G 的合成 / 真实语料性能实验、opt-in 能力门禁与 RSS / 超时协议；完整 heavy 真实语料基准尚未执行，`opFacts` / Cut3 默认启用 / CFG frontier 保持 `not-measured`，且不改变默认语义。
 > 相关规格：[restore-spec](restore-spec.md) §R3/§R4、[reconstruction-closed-scope](reconstruction-closed-scope.md) §1.3、[verification-validation](verification-validation.md)。
 
 ## 1. 目的
@@ -198,3 +198,71 @@ pnpm build
 第八轮加固：`packages/verification/src/reconstruction/real-corpus.ts` 对 manifest / entries / failures / 路径 / 字节范围 / 重复条目做严格校验并重新核对源文件 SHA-256 与字节数，`corpusHash` 绑定条目验证结果、failures、limit 与 config，`real-cli.ts` 未知参数 / 缺失值 / 非法数值失败关闭并以独占临时文件原子写入结果；`scripts/{bundle-cj,clean-cj-dist}.mjs` 在构建锁内拒绝过新或不可读锁误删、回收遗留旧 dist、过滤临时 / 隐藏条目并拒绝编译树中的意外 symlink；`scripts/fetch-real-corpus.mjs` 严格解析选项、`--only` 合并保留未选中条目与历史 failures、原子写入保留文件模式并限制响应体与临时文件大小；`packages/verification/src/optimization/{cfa-scale-benchmark,investigate-bundle-benchmark}.ts` 严格解析选项与边界并把请求身份和文件摘要绑定进结果行。
 
 第九轮加固：`scripts/bundle-cj.mjs` 拒绝复制后编译树中的任意 symlink（不再豁免 `.bundle-cli.js`），过滤所有 `.bundle-cli*` 条目，并把遗留 `.cj-dist-swap-*` 校验为真实目录而非 symlink；`z3-solver` 不再作为 bundle external，`packages/cj/package.json` 移除未使用的 `z3-solver` 依赖，根 `pnpm build` 在 `tsc -b --force` 前先执行 `tsc -b --clean`；`packages/verification/src/optimization/cfa-scale-benchmark.ts` 校验子进程测量行的 `legacy` / `requestedNodes` / `repeat` 与父请求身份一致，否则记为失败行。
+
+## 8. 性能与可扩展性实验（P2-G）
+
+> 状态：实验协议与失败关闭的报告校验已落地；默认语义未改变。**完整 heavy 真实语料基准未在本变更中执行**，`opFacts`、Cut3 默认启用与 CFG frontier 的默认状态仍为 `not-measured`（`defaultEligible: false`）。任何性能结论都必须绑定
+> 机器 / Node / heap 身份，并与语义正确性、拒绝、证据完整性、输出大小、延迟、内存分别报告。
+> 没有测量的值只能写 `n/a` 或 `inconclusive`，不得补零或取平均掩盖。
+
+实现位于 `packages/verification/src/optimization/perf-metrics.ts`（报告 schema、环境身份、
+门禁与校验）、`packages/verification/src/optimization/perf-workloads.ts`（workload 测量）、 `packages/verification/src/optimization/perf-experiments.ts`（受控复用实验）、 `packages/verification/src/optimization/perf-capabilities.ts`（opt-in 能力门禁实验）与 `packages/verification/src/optimization/perf-benchmark.ts`（CLI 编排）。测试在 `packages/verification/src/optimization/perf-benchmark.test.ts`。
+
+### 8.1 测量对象与字段
+
+- 合成语料（`corpus.synthetic`）：`rebuild`、`analysis`、`equivalence-replay`、`quickjs-cache`；
+  快速模式 `analysis` 选择完全可收敛的 `dataflow` / `abstract` / `symbolic` 层；
+  可选 `--cfa` 复用 `packages/verification/src/optimization/cfa-scale-benchmark.ts` 的 `buildDiamondChain` / `loadAnalyzer`。
+- 真实语料（`corpus.real`）：`real-corpus-loader` 测量 `loadRealCorpus()`、manifest 校验与 `readBundleSource()`；`--real-bundles` 额外在选定 bundle 上运行 rebuild / analysis； `--investigate-bundle` 复用 `packages/verification/src/optimization/investigate-bundle-benchmark.ts` 的 `measureInvestigateFile` 框架。两类语料在报告中分开存放，不混合聚合。
+- 每条记录分开报告：
+  - `counters.parse` / `counters.pass` / `counters.round`：可观测的解析尝试、分析/变换 pass、
+    固定点轮次或重放次数；内部未暴露的计数为 `n/a`（例如 rebuild 的 parse、analysis 的 round）。 `real-corpus-loader` 的 parse 按重复次数实际累计：`repeat × (1 次 manifest JSON 解析 + 每个选中 bundle 1 次 classify Babel 解析)`， `round` 记录重复的 loader pass 数。
+  - `counters.hits` / `counters.evictions`：命中与淘汰。QuickJS 缓存命中由重复 `prepare` 不增加执行次数推断，淘汰由收窄缓存字节上限后重新 `prepare` 旧源码观察到重新执行推断；
+    不修改引擎内部缓存。真实语料 loader 与只读缓存实验使用真正的 LRU 只读缓存（命中刷新最近使用顺序，淘汰最久未用条目）。
+  - `latency`：每次运行的 p50 / p95 / min / max（ms）；空样本为 `n/a`；已知超时 / 截断（包括事后判定超预算或 symbolic/decision 截断）时四个分位数为 `inconclusive`，校验器拒绝数值分位数。
+  - `memory`：峰值 RSS（KB）、采样范围（`process-cumulative` / `child-process` / `n/a`）、超时标记、墙钟时间与吞吐量；
+    吞吐量在时长为 0 或缺失时为 `inconclusive`。当前 in-process workload 的 `peakRssKb` 是进程累计 `maxRSS`，不是单 workload 独立归因。
+  - `outputSize`、`correctness`（`correct` / `incorrect` / `inconclusive` / `n/a`）、 `refusals`（状态、计数、去重码）、`evidence`（完整/不完整/不确定、截断、缺失原因）与 `determinism`（逐次 `outputHash`、`auditHash`、`status`、`decisionOrderHash`）。
+    证据状态一致性：`complete` 要求 `complete: true`、`truncated: "none"`、`missing: []`；`incomplete` 要求 `complete: false` 且给出截断或缺失原因；`inconclusive` 要求 `complete` 与 `truncated` 为 `inconclusive`/`n/a` 且 `missing` 非空。
+- 受控复用实验记录 `baselineOutputHash` / `candidateOutputHash`、`baselineAuditHash` / `candidateAuditHash`、`baselineDecisionOrderHash` / `candidateDecisionOrderHash`、`baselineStatus` / `candidateStatus`、`identityPreserved` 与 `orderPreserved`；通过要求两侧输出、audit、status、decision order 一致且各侧重复运行稳定，并保持输入顺序。受控 snapshot 复用与受控 runtime 复用仍保留证据所需的重复执行（runtime 复用仍为每个源码在两个全新 VM 中各执行一次）。
+- 环境身份包含 platform / arch / osRelease / cpuModel / cpuCount / totalMemoryBytes、 Node 与 V8 版本、实际 `heapSizeLimitBytes`、`execArgv` 与 `NODE_OPTIONS`，并写入 `environmentHash`；配置写入 `configHash`；整份载荷写入 `reportHash`。`config.maxOldSpaceMb` 只是记录的声明预算，不会修改当前进程 V8 heap 上限。
+
+### 8.2 门禁与接受 / 拒绝证据
+
+- `gates.semanticCorrectness`、`determinism`、`evidenceCompleteness`、 `resourceDegradation` 与 `overall` 均取最差项（任一 `fail` 即 `fail`，否则任一 `inconclusive` 即 `inconclusive`），不使用平均分；校验器按记录、受控实验与显式 opt-in 能力检查重新计算每个门禁的最差状态，要求报告中的门禁状态与之精确一致。
+- 确定性证据要求同输入重复运行输出 hash、audit hash、status 与 decision order hash 完全一致：全部 run 完整时 `identical` 必须为布尔值且与逐次记录一致；run 不完整且完全相同只能为 `inconclusive`；任一 run 不同时必须为 `false`，否则拒绝。`status: pass` 还要求所有记录 `correctness: correct`、证据 `complete`、`timeout: false`、`identical: true`、成功解析数值延迟与峰值 RSS、无误差，以及所有受控实验通过。
+- 超时（`--timeout-ms` 预算）是**事后**判定：workload 完成后再比较墙钟时间，不会抢占或中断挂起任务；超预算后记录 `timeout: true`、证据不完整、延迟置为 `inconclusive` 并阻止 `pass`。截断、证据不完整、语义不正确、`inconclusive`/未知标记或非确定性同样阻止 `status: pass`；设置 `--rss-budget-kb` 后按进程累计 `peakRssKb` 对照预算，任一记录超预算会使资源门禁失败；该预算不是单 workload 独立 RSS 测量。
+- opt-in 能力（`opFacts`、Cut3 的默认启用、CFG frontier）默认列为 `not-measured` 且 `defaultEligible: false`；未列入 `config.optIn` 的能力必须保持 `not-measured`。显式 `--opt-in` 实验的质量门禁包括语义正确性、确定性、证据完整性、refusal 策略与重复运行证据：确定性证据要求每侧至少 2 次完整且一致的输出 / audit / decision order hash，并与报告中的首轮 hash 字段绑定，缺失或不一致拒绝或降级为不确定；成本门禁为 p95 <= +10%、峰值 RSS <= +15%（无超时/截断）。
+- 峰值 RSS 成本比较只有在 baseline 与 candidate 分别在独立子进程归因（`rssAttribution: "isolated-child-process"`）时才可判定；当前能力实验在单进程内运行，只能标记 `"shared-process"`，因此 `peak-rss` 检查为 `inconclusive`，能力永远不能进入 `eligible-for-default-review`。这防止进程累计 `maxRSS` 伪造成约 1.0 的比例。
+- Cut3 的 refusal 策略在能力声明中显式禁用（`policy: "not-required"`、`disabled: true`）：候选 scalar pass 在拒绝语料上预期新增 scalar refusal，拒绝期望由语料语义断言检查；因此 Cut3 不把 refusal 计数列为默认资格审查门禁，文档与 capability check 消息都明确说明该禁用。opFacts 使用 `no-new` refusal 策略。
+- 显式 opt-in 的门禁结果会并入报告门禁与 `status`：opt-in 能力为 `rejected` 时报告必须 `fail`，为 `inconclusive`/`not-measured` 时报告不能 `pass`；CLI 对任何非 `pass` 状态设置非零退出码。默认无 opt-in 报告保持 `not-measured`、`defaultEligible: false` 且 `status: pass`。CFG frontier 尚无替换消费者，保持 `not-measured`。
+- 显式 `--opt-in` 的 `cut3` 仍受上述成本/质量门禁与共享进程 RSS 限制；报告校验拒绝伪造的 `eligible-for-default-review`、非 `complete`/`correct` 的 `pass` 标记、不一致确定性证据、非法 `rssBudgetKb` 与未知字段。
+
+### 8.3 运行
+
+```bash
+# 快速确定性模式：合成语料 + 真实语料 loader（默认 limit 2，不执行真实 bundle）
+node packages/verification/dist/optimization/perf-benchmark.js --mode fast --json
+
+# 重基准：显式提高重复次数并按需包含真实 bundle（--heavy 只是报告标签，需显式给参数）
+node packages/verification/dist/optimization/perf-benchmark.js --mode heavy --repeat 5 \
+  --corpora synthetic,real --limit 5 --real-bundles --json
+
+# 显式能力门禁实验（不改变默认开关；当前共享进程 RSS 使能力保持非 eligible）
+node packages/verification/dist/optimization/perf-benchmark.js --mode heavy \
+  --opt-in opFacts,cut3,cfgFrontier --json
+```
+
+`--mode fast|heavy`（及 `--heavy` / `--fast`）只记录为报告标签，不改变默认语料、repeat、limit 或 workload 选择；重基准、真实 bundle 与能力实验需要显式参数，不在默认慢路径中运行。`--max-old-space-mb` 只写入配置，不改变当前进程 V8 heap 上限；`--rss-budget-kb` 比较进程累计峰值 RSS；`--timeout-ms` 是事后超预算判定而非提前抢占。快速模式的报告 schema / 身份 / 失败关闭行为由上述测试锁定；测试中的门禁样例覆盖接受与拒绝：身份失配、确定性证据篡改（含 `identical` 为 `inconclusive` 但 run 不同）、伪造 pass 标记、伪造能力资格、非法预算、平均分掩盖单项超时/截断、缺失测量伪造数字均失败关闭。
+
+本文件不固化新的绝对延迟基线：绝对数值依赖机器 / Node / heap 与语料抽样，每次实验的 `environmentHash`、`configHash`、`reportHash` 与逐条记录才是可比较证据。
+
+### 8.4 同步清单（P2-G）
+
+改动性能协议、workload、门禁或 opt-in 能力时同步：
+
+- `packages/verification/src/optimization/perf-metrics.ts` 的 schema / 门禁 / 校验；
+- `packages/verification/src/optimization/perf-benchmark.test.ts` 的接受与拒绝样例；
+- `packages/verification/src/vv/baselines/test-files.json` 的测试文件下限（新增测试文件时）；
+- 本文件的字段、门禁与命令；
+- `CHANGELOG.md` 与 `ontology/facts/cj-facts.ttl`（若新增可执行能力或观测面）。

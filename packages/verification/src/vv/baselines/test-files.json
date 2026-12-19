@@ -250,6 +250,7 @@
     "packages/verification/src/vv/improvement-p0a-evidence.test.ts": 20,
     "packages/verification/src/improvement-p0b-provenance.test.ts": 22,
     "packages/verification/src/vv/improvement-p1d-test-assets.test.ts": 26,
-    "packages/verification/src/vv/improvement-p1d-production-smoke.test.ts": 4
+    "packages/verification/src/vv/improvement-p1d-production-smoke.test.ts": 4,
+    "packages/verification/src/optimization/perf-benchmark.test.ts": 16
   }
 }

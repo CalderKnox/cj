@@ -234,6 +234,22 @@ function measureInvestigate(
 }
 
 /**
+ * 供性能实验复用的单文件 investigate 测量入口。
+ *
+ * 复用本文件的默认模块路径、配置解析、重复采样与峰值 RSS 框架。
+ */
+export async function measureInvestigateFile(
+  file: string,
+  configName = "default",
+  repeat = 3
+) {
+  const modulePath = DEFAULT_MODULE;
+  const investigate = await loadInvestigate(modulePath);
+
+  return measureInvestigate(file, configName, repeat, investigate, modulePath);
+}
+
+/**
  * 子进程：测量同一 bundle 的 CFA 阶段。
  */
 async function measureCfa(file: string, legacy: boolean, repeat: number) {
