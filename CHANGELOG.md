@@ -6,7 +6,7 @@
 
 ## [Unreleased]
 
-**最新条目结论（2026-12-20，第二轮并行精修批次）：公开 API、CLI 默认输出与变换默认开关保持兼容；22 项分析 / 运行时 / 恢复 / V&V / CI / 本体失败关闭修正已落地，本地 270 个测试文件 / 5,239 个测试、`tsc -b`、oxlint / oxfmt 与本体 SHACL + 14 条 ASK SPARQL 不变量通过；完整六阶段 V&V 与 hosted CI 结果见推送后的实际运行。** 交付证据见下方“并行精修批次（2026-12-20，第二轮：22 项失败关闭修正）”条目。
+**最新条目结论（2026-12-20，第二轮并行精修批次）：公开 API、CLI 默认输出与变换默认开关保持兼容；22 项分析 / 运行时 / 恢复 / V&V / CI / 本体失败关闭修正已落地，本地 270 个测试文件 / 5,239 个测试、`tsc -b`、oxlint / oxfmt 与本体 SHACL + 14 条 ASK SPARQL 不变量通过；推送 `main` 后 hosted CI（含可信六阶段 V&V）run `50536127514`、CodeQL run `50536127509` 与 CD run `50537042883` 均成功。** 交付证据见下方“并行精修批次（2026-12-20，第二轮：22 项失败关闭修正）”条目。
 
 - **上一条目结论（2026-12-20，第一轮并行精修批次）：** 默认 API、CLI 默认输出与变换默认开关保持兼容；14 个工作包完成精修，本地 5,185 个测试通过；完整六阶段 V&V 验收与 hosted CI / CD / Node 矩阵、完整真实语料 heavy 基准当时尚未运行。
 
@@ -48,13 +48,13 @@
 | 本体 | `open-ontologies` 合并图 validate / lint / SHACL 与 14 条 ASK 不变量通过；`ontology-facts.test.ts` 新增 resolution reason 反向核对 |
 | 基线 | analysis LOC 47,714 → 47,715（+1，`loc-budget.test.ts` 同步）；`analyze-golden.json` 单条用例随保守符号语义更新；`test-files.json` 无需新增文件条目；`api.json`、检测基线与 V&V 阈值未变 |
 | 文档 | 同步 `program-analysis` / `analysis-ir` / `engine-verification` / `restore-spec` / `clean-spec` / `verification-validation` / `historical-residuals` 与两个 IR 文档金字塔摘要；记录 IR 强转求值顺序与 Candidate V&V `GITHUB_*` 两项残余 |
-| 未在本地执行 | 完整六阶段 `vv all`、完整真实语料 heavy 基准；hosted CI 由推送 `main` 后实际运行结果为准 |
+| Hosted 验证 | 推送 `main` 后 CI（含可信六阶段 V&V）run `50536127514` 成功（8m59s）；CodeQL run `50536127509` 成功；CD run `50537042883` 成功；完整真实语料 heavy 基准本地未运行 |
 
 #### 变更详情
 
 - **分析层**：`packages/analysis/src/provenance.ts` 的 `runProvenance` 同时要求调用方 complete 与合并 state complete；`symbolic.ts` 仅在 equality 极性生成 `typeof` 约束并新增 `isEqualityKind`；`symbolic-shared.ts` 的 `mayRunUserCodeOnCoercion` 对 `symbol` / `unknown` 保守返回 true；`ir-cfg.ts` 修复无 `test` 的 `for` 循环回边、continue 目标与无条件出口边；测试与 golden / LOC 基线同步。
 - **引擎运行时**：`packages/engine/src/runtime/vm.ts` 用 `v8.promiseHooks.createHook` 在 guest 入口跟踪 Promise → sink，移除 `async_hooks` 依赖与 symbol 泄漏；`quickjs.ts` 的 `settleQuickJS` 调用 `executePendingJobs(budget)` 并据剩余作业置 `settleTruncated`。
-- **引擎序列化**：`packages/engine/src/shim/prelude-serializer.ts`、`runtime/serialize.ts`、`runtime/dump.ts` 对所有协议字段做 `maxStringLength` 截断并保留 truncated 标记；bigint typed array 使用显式 `itemType:"bigint"` 与 64 位范围校验；`dump.ts` 仅放行引擎固定协议字段名与字面量。
+- **引擎序列化**：`packages/engine/src/shim/prelude-serializer.ts`、`runtime/serialize.ts`、`runtime/dump.ts` 对所有协议字段做 `maxStringLength` 截断并保留 truncated 标记；bigint typed array 使用显式 `itemType:"bigint"` 与 64 位范围校验；`dump.ts` 仅放行引擎固定协议字段名与字面量；为满足 1,300 行硬门禁将 limits / describe 与 thenable 键检测拆至 `serialize-limits.ts`、`serialize-describe.ts` 与 `async/thenable-keys.ts`。
 - **核心原语**：`packages/core/src/utils/globals-alias-values.ts` 的数组解构解析在目标前 / 目标位置出现 spread 或 RHS 非静态数组字面量时返回 `UNKNOWN_VALUE_NODE`，稳定数组绑定按只读稳定性解析。
 - **恢复模型 / 可观测性 / 异步**：`contract-targets.ts` 增加别名感知全局对象与接收者解析；`async/{ast,promise-safety}.ts` 将动态计算键视为潜在 thenable（保留静态 Symbol 键）；`reduction-observability.ts` 统一静态键辅助覆盖计算内建调用与模板 / 数字键；`clean.ts` 在 `audit.clean.overrides` 记录 `dynamicConstants`。
 - **V&V 门禁**：`vv/checks/ontology.ts` 显式校验 validate / lint / SHACL 结果；`restore/output-lint.ts` 与 `vv/{checks,harness}/output-lint.ts` 校验诊断形状与退出状态；`vv/test-lanes/tiers.ts` 校验 lane 集合精确相等；`vv/test-lanes/coverage.ts` 拒绝原型键；`vv/test-lanes/helpers.ts` 与 `vv/validate/rebuild.ts` 将超时排除出可比较结果。
@@ -73,6 +73,7 @@
 | V&V 门禁 | ontology 结果校验 / output-lint 诊断与退出码 / tier lane 集合 / coverage 原型键 / 超时不可比较 |
 | CI 与脚本 | 可信 `ls-files` 物化 + 构建 / 清理锁回收竞态修复 |
 | 本体与文档 | INV-7 24 条 reason 与事实证据、规格 / 金字塔 / CHANGELOG / 残余同步 |
+| 代码质量拆分 | 序列化 limits / describe 与 async thenable 键检测拆至独立 helper，满足 code-smell 1,300 行硬上限 |
 
 ### 并行精修批次（2026-12-20，14 个工作包）
 
