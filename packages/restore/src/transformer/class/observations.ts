@@ -125,23 +125,10 @@ export function findScopeObservations(
       return;
     }
 
-    if (key === "caller" || key === "arguments") {
-      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
-      return;
-    }
+    const keyIssue = reflectionKeyIssue(key);
 
-    if (key === "constructor") {
-      issue = reject(GUARD_CONSTRUCTOR_IDENTITY, CODE_CONSTRUCTOR_ESCAPE);
-      return;
-    }
-
-    if (key === "__proto__") {
-      issue = reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_REFLECTION);
-      return;
-    }
-
-    if (key === "prototype") {
-      issue = reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_ESCAPED);
+    if (keyIssue) {
+      issue = keyIssue;
       return;
     }
 
@@ -181,24 +168,18 @@ export function findScopeObservations(
       return;
     }
 
-    // class body 是 strict：函数体内创建的函数对象访问 `.caller` /
-    // `.arguments` 会从 sloppy 的 null 变成抛 TypeError；内部函数可能
-    // 逃逸到任意位置再被观察，因此在整程序范围内拒绝。
-    if (property === "caller" || property === "arguments") {
-      const parentPath = path.parentPath;
-      const invoked =
-        (parentPath?.isCallExpression?.() ||
-          parentPath?.isOptionalCallExpression?.()) &&
-        parentPath.node.callee === node;
+    const callerIssue = callerArgumentsMemberIssue(
+      path.parentPath,
+      property,
+      node,
+      allowedMemberNodes,
+      methodNames
+    );
 
-      if (
-        !allowedMemberNodes.has(node) &&
-        !(invoked && methodNames.has(property))
-      ) {
-        issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
+    if (callerIssue) {
+      issue = callerIssue;
 
-        return;
-      }
+      return;
     }
 
     // 除已吸收的 `Foo.prototype` 方法赋值外，任何原型读取都拒绝：
@@ -335,6 +316,51 @@ export function findScopeObservations(
   });
 
   return issue;
+}
+
+/** Reflect.get / call / apply 特殊键的统一拒绝（含 strict caller / arguments）。 */
+function reflectionKeyIssue(key: string) {
+  if (key === "caller" || key === "arguments") {
+    return reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
+  }
+
+  if (key === "constructor") {
+    return reject(GUARD_CONSTRUCTOR_IDENTITY, CODE_CONSTRUCTOR_ESCAPE);
+  }
+
+  if (key === "__proto__") {
+    return reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_REFLECTION);
+  }
+
+  if (key === "prototype") {
+    return reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_ESCAPED);
+  }
+
+  return null;
+}
+
+/** class 严格模式下的 caller / arguments 观察拒绝；允许已吸收节点与同名方法直接调用。 */
+function callerArgumentsMemberIssue(
+  parentPath: NodePath | null,
+  property: string | null,
+  node: t.MemberExpression | t.OptionalMemberExpression,
+  allowedMemberNodes: ReadonlySet<t.Node>,
+  methodNames: ReadonlySet<string>
+) {
+  if (property !== "caller" && property !== "arguments") {
+    return null;
+  }
+
+  const invoked =
+    (parentPath?.isCallExpression?.() ||
+      parentPath?.isOptionalCallExpression?.()) &&
+    parentPath.node.callee === node;
+
+  if (allowedMemberNodes.has(node) || (invoked && methodNames.has(property))) {
+    return null;
+  }
+
+  return reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
 }
 
 /** Static property key of a call argument (non-computed / literal). */

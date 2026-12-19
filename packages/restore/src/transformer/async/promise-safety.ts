@@ -8,6 +8,7 @@ import {
 } from "@cj/core/utils/globals.js";
 
 import {
+  collectWriteTargetNodes,
   containsIdentifier,
   containsNewTarget,
   containsSuper,
@@ -16,6 +17,7 @@ import {
   propertyKeyName,
   staticKeyName,
   unwrapNode,
+  writesThenTarget,
 } from "./ast.js";
 import type { AsyncChain } from "./chain.js";
 import {
@@ -145,59 +147,6 @@ function classifyPromiseWriteTarget(
   }
 
   return null;
-}
-
-/**
- * 展开赋值模式，返回实际写入的叶子目标节点。
- *
- * 解构赋值（`[Promise.resolve] = [fn]`）与 `for-in/of` 左值可以写成员
- * 表达式，只看顶层节点会漏掉 Promise / thenable 改写。
- */
-function collectWriteTargetNodes(
-  node: t.Node | null | undefined,
-  targets: t.Node[] = []
-) {
-  const current = unwrapNode(node);
-
-  if (!current) {
-    return targets;
-  }
-
-  if (t.isAssignmentPattern(current)) {
-    collectWriteTargetNodes(current.left, targets);
-    return targets;
-  }
-
-  if (t.isRestElement(current)) {
-    collectWriteTargetNodes(current.argument, targets);
-    return targets;
-  }
-
-  if (t.isArrayPattern(current)) {
-    for (const element of current.elements) {
-      if (element) {
-        collectWriteTargetNodes(element, targets);
-      }
-    }
-
-    return targets;
-  }
-
-  if (t.isObjectPattern(current)) {
-    for (const property of current.properties) {
-      if (t.isRestElement(property)) {
-        collectWriteTargetNodes(property.argument, targets);
-      } else if (t.isObjectProperty(property)) {
-        collectWriteTargetNodes(property.value, targets);
-      }
-    }
-
-    return targets;
-  }
-
-  targets.push(current);
-
-  return targets;
 }
 
 /**
@@ -1104,19 +1053,6 @@ function isThenDefineCall(
     const key = staticKeyName(invocation.args[1]);
 
     if (key === null || key === "then") {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function writesThenTarget(target: t.Node | null | undefined) {
-  for (const leaf of collectWriteTargetNodes(target)) {
-    if (
-      (t.isMemberExpression(leaf) || t.isOptionalMemberExpression(leaf)) &&
-      memberName(leaf) === "then"
-    ) {
       return true;
     }
   }

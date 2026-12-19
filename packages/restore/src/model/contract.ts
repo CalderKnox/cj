@@ -668,7 +668,6 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
   };
   const aliasNamesFor = (binding: Binding | null | undefined) =>
     collectAliasNames(binding, nameSet, programBinding, new Set<Binding>());
-  const expandedBindings = new Map<Binding, Set<keyof InternalBindingSafety>>();
   const markIdentifier = (
     nodePath: NodePath<t.Identifier>,
     flag: keyof InternalBindingSafety
@@ -706,37 +705,7 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
       },
     });
   };
-  const expandBinding = (
-    binding: Binding,
-    flag: keyof InternalBindingSafety
-  ) => {
-    let flags = expandedBindings.get(binding);
-    if (!flags) {
-      flags = new Set();
-      expandedBindings.set(binding, flags);
-    }
-    if (flags.has(flag)) {
-      return;
-    }
-    flags.add(flag);
-    const bindingPath = binding.path;
-    if (bindingPath.isVariableDeclarator()) {
-      markReferences(declaratorInitPath(bindingPath), flag);
-    } else if (
-      bindingPath.isFunctionDeclaration() ||
-      bindingPath.isFunctionExpression() ||
-      bindingPath.isClassDeclaration() ||
-      bindingPath.isClassExpression()
-    ) {
-      markReferences(bindingPath, flag);
-    }
-    for (const violation of binding.constantViolations) {
-      const assignment = violationAssignmentForBinding(violation, binding);
-      if (assignment) {
-        markReferences(assignmentRightPath(assignment), flag);
-      }
-    }
-  };
+  const expandBinding = createBindingExpander(markReferences);
   const markReferencesExported = (nodePath: NodePath | null | undefined) =>
     markReferences(nodePath, "exported");
   const markExportedExpression = (
@@ -924,6 +893,40 @@ type SafetyMarkReferences = (
   flag: keyof InternalBindingSafety
 ) => void;
 type SafetyMarkExported = (nodePath: NodePath | null | undefined) => void;
+
+/** 沿绑定定义、函数 / 类体与重赋值 RHS 传递标记，防止内部绑定经引用逃逸。 */
+function createBindingExpander(markReferences: SafetyMarkReferences) {
+  const expandedBindings = new Map<Binding, Set<keyof InternalBindingSafety>>();
+
+  return (binding: Binding, flag: keyof InternalBindingSafety) => {
+    let flags = expandedBindings.get(binding);
+    if (!flags) {
+      flags = new Set();
+      expandedBindings.set(binding, flags);
+    }
+    if (flags.has(flag)) {
+      return;
+    }
+    flags.add(flag);
+    const bindingPath = binding.path;
+    if (bindingPath.isVariableDeclarator()) {
+      markReferences(declaratorInitPath(bindingPath), flag);
+    } else if (
+      bindingPath.isFunctionDeclaration() ||
+      bindingPath.isFunctionExpression() ||
+      bindingPath.isClassDeclaration() ||
+      bindingPath.isClassExpression()
+    ) {
+      markReferences(bindingPath, flag);
+    }
+    for (const violation of binding.constantViolations) {
+      const assignment = violationAssignmentForBinding(violation, binding);
+      if (assignment) {
+        markReferences(assignmentRightPath(assignment), flag);
+      }
+    }
+  };
+}
 
 function markGlobalMemberRead(
   path: NodePath<t.MemberExpression | t.OptionalMemberExpression>,
