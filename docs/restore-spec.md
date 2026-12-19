@@ -1,6 +1,6 @@
 # SDD：封闭运行时 + 等价变换的代码还原工具（`packages/restore/src`）
 
-**`restore` 用封闭重放检查静态重建的候选。先看审计状态，再核对输入、环境与观测面；严格模式下，证据不充分就保留原始输入。**
+**`restore` 用封闭重放检查静态重建的候选。先看审计状态，再核对输入、环境与观测面；严格模式下，证据不充分就保留原始输入。降级 / 截断 / 带 limitation 的 reduction 状态一律为 `unverified`；`restoreProgram` 在非完整路径回退原输入或移除 `verified-reduction` 保证；顶层审计始终暴露 `state` / `complete` / `verified`。**
 
 本文件是 `packages/restore/src` 的规格（spec-first）。实现与测试必须逐条对应 §4 的验收标准；任何未满足项只能以 `unverified` / `reverted` 显式暴露，
 不能静默通过。
@@ -234,7 +234,12 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 
 `audit.reduction` 的形状见 `packages/restore/src/verified-reduction.ts` 的 `reduceVerified()` 返回的 `audit`；预算默认值见同文件的 `DEFAULT_REDUCTION`。
 
-最终仍走 `restoreProgram` 的原始输入 × 最终输出等价验证；任何一步失败都按 strict 语义回退。`guarantees` 在至少接受一个候选时追加 `verified-reduction`。
+最终仍走 `restoreProgram` 的原始输入 × 最终输出等价验证；任何一步失败都按 strict 语义回退。`audit.reduction` 暴露顶层 `state` / `complete` / `verified` 与 `provenance`，规则如下：
+
+- **状态分类**：`state` 取 `complete` / `degraded` / `contradictory`；降级（`degraded` / `truncated` / 带 limitation）或未完整证明的 reduction 状态为 `unverified`，绝不再报告 `verified`。
+- **strict vs 非 strict**：`restoreProgram` 对降级 reduction 在 strict 下以 `reduction-incomplete` 回退原输入，非 strict 下降级为 `unverified`。
+- **guarantee 条件**：所有非完整路径都移除 `verified-reduction` guarantee；只有 reduction `state === "complete"`、`complete === true`、`verified === true` 且未降级时才追加 `verified-reduction`。
+- **顶层暴露**：顶层 audit 同样暴露 `state` / `complete` / `verified`。
 
 `converged` 只在 `stopReason === "fixed-point"`（本轮没有任何可接受候选）时为 `true`；`round-budget` / `candidate-budget` / `accepted-budget` 表示预算耗尽，审计不再声称收敛。动态作用域 skip 时 `stopReason` 为 `dynamic-scope`。
 

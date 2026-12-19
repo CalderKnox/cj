@@ -45,6 +45,107 @@ export interface ReductionEvidence {
   };
 }
 
+/** 候选对不可观测副作用的观测分类。 */
+export type UnobservableEffectClass =
+  | "observed"
+  | "partial"
+  | "opaque"
+  | "static-guard-required";
+
+/** 归约种类 × 不可观测副作用矩阵的单行。 */
+export interface ReductionEffectPolicy {
+  readonly classification: UnobservableEffectClass;
+  readonly staticGuard: string;
+  readonly reason: string;
+}
+
+const STATIC_GUARD_REASON =
+  "candidate-range-can-delete-or-rewrite-unobservable-effects";
+
+/**
+ * 归约种类 × 不可观测副作用矩阵。
+ *
+ * 每一类候选必须明确归类；门禁只读取该矩阵，不以 limitation 文案代替拒绝。
+ * 未知种类按 `opaque` 失败关闭。
+ */
+export const REDUCTION_EFFECT_MATRIX: Readonly<
+  Record<string, ReductionEffectPolicy>
+> = Object.freeze({
+  "inline-iife-expression": Object.freeze({
+    classification: "static-guard-required",
+    staticGuard: "range-unobservable-write",
+    reason: STATIC_GUARD_REASON,
+  }),
+  "remove-declarator": Object.freeze({
+    classification: "static-guard-required",
+    staticGuard: "range-unobservable-write",
+    reason: STATIC_GUARD_REASON,
+  }),
+  "remove-statement": Object.freeze({
+    classification: "static-guard-required",
+    staticGuard: "range-unobservable-write",
+    reason: STATIC_GUARD_REASON,
+  }),
+  "stub-function-body": Object.freeze({
+    classification: "static-guard-required",
+    staticGuard: "range-unobservable-write",
+    reason: STATIC_GUARD_REASON,
+  }),
+  "stub-initializer": Object.freeze({
+    classification: "static-guard-required",
+    staticGuard: "range-unobservable-write",
+    reason: STATIC_GUARD_REASON,
+  }),
+  "unwrap-if-assignment": Object.freeze({
+    classification: "static-guard-required",
+    staticGuard: "range-unobservable-write",
+    reason: STATIC_GUARD_REASON,
+  }),
+  "hoist-iife-initializer": Object.freeze({
+    classification: "static-guard-required",
+    staticGuard: "range-unobservable-write",
+    reason: STATIC_GUARD_REASON,
+  }),
+  "hoist-iife-assignment": Object.freeze({
+    classification: "static-guard-required",
+    staticGuard: "range-unobservable-write",
+    reason: STATIC_GUARD_REASON,
+  }),
+  "unwrap-iife": Object.freeze({
+    classification: "static-guard-required",
+    staticGuard: "range-unobservable-write",
+    reason: STATIC_GUARD_REASON,
+  }),
+  "unwrap-iife-return": Object.freeze({
+    classification: "static-guard-required",
+    staticGuard: "range-unobservable-write",
+    reason: STATIC_GUARD_REASON,
+  }),
+  "strip-initializer": Object.freeze({
+    classification: "observed",
+    staticGuard: "primitive-literal-only",
+    reason: "primitive-literal-initializer-cannot-write-hidden-state",
+  }),
+  "inline-simple-functions": Object.freeze({
+    classification: "partial",
+    staticGuard: "internal-purity-and-argument-guards",
+    reason: "whole-program-candidate-guarded-by-purity-and-argument-guards",
+  }),
+});
+
+const OPAQUE_EFFECT_POLICY: ReductionEffectPolicy = Object.freeze({
+  classification: "opaque",
+  staticGuard: "reject-unknown-kind",
+  reason: "unknown-reduction-kind-cannot-classify-unobservable-effects",
+});
+
+/** 查找候选种类的不可观测副作用分类；未知种类返回 opaque。 */
+export function reductionEffectPolicy(kind: string) {
+  return Object.hasOwn(REDUCTION_EFFECT_MATRIX, kind)
+    ? (REDUCTION_EFFECT_MATRIX[kind] ?? OPAQUE_EFFECT_POLICY)
+    : OPAQUE_EFFECT_POLICY;
+}
+
 /** 一条删除 / 桩化候选。 */
 export interface ReductionCandidate {
   kind: string;
@@ -57,6 +158,8 @@ export interface ReductionCandidate {
   staticallyDead?: boolean;
   literalKind?: "array" | "object";
   unresolvedHiddenCall?: boolean;
+  unobservableEffect?: UnobservableEffectClass;
+  staticGuard?: string;
 }
 
 /**
@@ -328,6 +431,12 @@ export function discoverCandidates(ast: t.File, settings: ReductionSettings) {
       estimate: 500,
       label: "inline",
     });
+  }
+
+  for (const candidate of candidates) {
+    const policy = reductionEffectPolicy(candidate.kind);
+    candidate.unobservableEffect = policy.classification;
+    candidate.staticGuard = policy.staticGuard;
   }
 
   return candidates;

@@ -253,6 +253,7 @@
     "packages/verification/src/vv/improvement-p1d-production-smoke.test.ts": 4,
     "packages/verification/src/optimization/perf-benchmark.test.ts": 16,
     "packages/verification/src/improvement-p1f-contracts.test.ts": 8,
-    "packages/verification/src/analysis/improvement-p1e-analysis-semantics.test.ts": 12
+    "packages/verification/src/analysis/improvement-p1e-analysis-semantics.test.ts": 12,
+    "packages/verification/src/restore/improvement-p1e-restore-semantics.test.ts": 7
   }
 }

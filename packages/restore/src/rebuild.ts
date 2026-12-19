@@ -296,6 +296,7 @@ export function rebuildBundle(code: string, options: RebuildOptions = {}) {
     : settings.strict === false
       ? "unverified"
       : "reverted";
+  const complete = status === "verified";
 
   const snapshot = snapshotStats(stats);
 
@@ -306,6 +307,9 @@ export function rebuildBundle(code: string, options: RebuildOptions = {}) {
       schemaVersion: 1,
       engine: "cj-rebuild",
       status,
+      state: complete ? "complete" : "degraded",
+      complete,
+      verified: complete,
       rejection,
       inputHash: sha256(code),
       outputHash: sha256(finalCode),

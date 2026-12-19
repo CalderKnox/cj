@@ -108,6 +108,9 @@ interface RevertExtra {
 
 interface RevertAudit {
   status: "reverted";
+  state: "degraded";
+  complete: false;
+  verified: false;
   rejection: CleanRejection;
   inputHash: string;
   outputHash: string;
@@ -261,6 +264,9 @@ async function cleanWithoutSandbox(
       audit: {
         ...result.audit,
         status: "reverted",
+        state: "degraded",
+        complete: false,
+        verified: false,
         rejection,
         outputHash: result.audit.inputHash,
         adjudication: rebindAdjudication(result, {
@@ -775,6 +781,9 @@ function revertClean(
     ...extra,
     ...(prepare ? { prepare } : {}),
     status: "reverted",
+    state: "degraded",
+    complete: false,
+    verified: false,
     rejection,
     inputHash,
     outputHash: inputHash,

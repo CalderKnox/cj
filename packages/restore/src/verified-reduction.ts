@@ -35,6 +35,7 @@ import { inlineSimpleFunctions } from "./transformer/inline/index.js";
 import {
   discoverCandidates,
   evidenceHint,
+  reductionEffectPolicy,
   unwrapIfAssignment,
 } from "./verified-reduction-candidates.js";
 import type {
@@ -44,6 +45,14 @@ import type {
 } from "./verified-reduction-candidates.js";
 
 export type { ReductionEvidence } from "./verified-reduction-candidates.js";
+export {
+  REDUCTION_EFFECT_MATRIX,
+  reductionEffectPolicy,
+} from "./verified-reduction-candidates.js";
+export type {
+  ReductionEffectPolicy,
+  UnobservableEffectClass,
+} from "./verified-reduction-candidates.js";
 
 const traverse = traverseModule;
 
@@ -57,35 +66,11 @@ const DEFAULT_REDUCTION = Object.freeze({
 });
 
 /**
- * 原型状态、非枚举 / accessor 描述符、__proto__ 与原型链替换都不在封闭运行时
- * 指纹的观测范围内（`observable.state` 记录全局自有字符串 / 符号键、受监控的
- * 环境描述符、存储、位置与定时器）。删除或改写范围覆盖这类写入的候选即使
- * 重放等价也不得接受：运行时一致不构成隐藏通道的证明。
- *
- * Phase 2/3 审计补充：
- * - `hoist-iife-initializer` / `hoist-iife-assignment` / `unwrap-iife` /
- *   `unwrap-iife-return` 会把 IIFE body 搬到外层作用域；虽然 body 语句被保留，
- *   但候选范围覆盖隐藏写入时仍按 fail-closed 拒绝（保守，不尝试证明搬移
- *   是否改变隐藏写入的触发时机）。
- * - `strip-initializer` 只删除 primitive literal 初始化器，不可能包含隐藏
- *   写入，因此不加入集合。
- * - `inline-simple-functions` 是整程序候选（span 为 null）；它只内联单 return
- *   纯表达式体 + 常量 / 纯实参，隐藏写入既无法通过函数体纯度守卫，也无法
- *   通过实参纯度守卫，因此不会删除 / 改写隐藏写入。该理由由
- *   `packages/verification/src/restore/reduction.test.ts` 的 targeted test 覆盖。
+ * 不可观测副作用的门禁统一由 `REDUCTION_EFFECT_MATRIX` 决定：
+ * - `static-guard-required` 候选在覆盖不可观测写入 / 未解析隐藏调用时拒绝；
+ * - `opaque` 候选一律失败关闭；
+ * - `observed` / `partial` 候选依赖内部守卫，不把 limitation 文案当作门禁。
  */
-const UNOBSERVABLE_SENSITIVE_KINDS = new Set([
-  "inline-iife-expression",
-  "remove-declarator",
-  "remove-statement",
-  "stub-function-body",
-  "stub-initializer",
-  "unwrap-if-assignment",
-  "hoist-iife-initializer",
-  "hoist-iife-assignment",
-  "unwrap-iife",
-  "unwrap-iife-return",
-]);
 
 /** 裁决日志里标识本 pass 的稳定名字。 */
 const REDUCTION_PASS = "verifiedReduction";
@@ -142,7 +127,53 @@ export interface ReduceVerifiedOptions {
   evidence?: ReductionEvidence | null;
   filename?: string;
   compact?: boolean;
+  /** 显式 opt-in：单次运行内共享 parse AST（默认关闭）。 */
+  parseCache?: boolean;
+  /** 显式 opt-in：在结果上附带遍历测量计数（默认关闭，不进入 audit）。 */
+  metrics?: boolean;
 }
+
+/** 重复 parse 测量计数。 */
+export interface ReductionTraversalMetrics {
+  readonly parses: number;
+  readonly cacheHits: number;
+  readonly rounds: number;
+}
+
+type ParseSource = (
+  code: string,
+  options: ReduceVerifiedOptions
+) => ReturnType<typeof parse>;
+
+interface ReductionProvenance {
+  readonly sourceHash: string | null;
+  readonly binding: "not-applicable";
+  readonly truncated: boolean;
+  readonly conflicts: readonly string[];
+  readonly limitations: readonly string[];
+  readonly state: "complete" | "degraded" | "contradictory";
+}
+
+const reductionProvenance: (input: {
+  readonly sourceHash: string;
+  readonly complete: boolean;
+  readonly truncated: boolean;
+  readonly limitations: readonly string[];
+}) => ReductionProvenance = (input) => {
+  const state: ReductionProvenance["state"] =
+    input.complete && !input.truncated && input.limitations.length === 0
+      ? "complete"
+      : "degraded";
+
+  return {
+    sourceHash: input.sourceHash,
+    binding: "not-applicable",
+    truncated: input.truncated,
+    conflicts: [],
+    limitations: [...input.limitations].sort(),
+    state,
+  } satisfies ReductionProvenance;
+};
 
 /**
  * 为一次候选尝试记录一条 A0 裁决。
@@ -285,16 +316,55 @@ export async function reduceVerified(
     ...DEFAULT_REDUCTION,
     ...options.reduction,
   };
+  const metrics = { parses: 0, cacheHits: 0, rounds: 0 };
+  const parseCache = new Map<string, ReturnType<typeof parse>>();
+  const parseSource: ParseSource = (source, parseOptionsInput) => {
+    const cacheKey = parseCacheKey(source, parseOptionsInput);
+
+    if (options.parseCache === true) {
+      const cached = parseCache.get(cacheKey);
+
+      if (cached) {
+        metrics.cacheHits += 1;
+
+        return cached;
+      }
+    }
+
+    metrics.parses += 1;
+
+    const ast = parse(source, parseOptions(parseOptionsInput));
+
+    if (options.parseCache === true) {
+      parseCache.set(cacheKey, ast);
+    }
+
+    return ast;
+  };
+  const withMetrics = <T extends object>(result: T) => ({
+    ...result,
+    ...(options.metrics === true
+      ? {
+          metrics: {
+            parses: metrics.parses,
+            cacheHits: metrics.cacheHits,
+            rounds: metrics.rounds,
+          } satisfies ReductionTraversalMetrics,
+        }
+      : {}),
+  });
   const dynamicReason =
-    dynamicScopeReason(code, options) ??
-    (original === code ? null : dynamicScopeReason(original, options));
+    dynamicScopeReason(code, options, parseSource) ??
+    (original === code
+      ? null
+      : dynamicScopeReason(original, options, parseSource));
 
   if (dynamicReason) {
-    return {
+    return withMetrics({
       code,
       changed: false,
       audit: skippedAudit(code, original, settings, dynamicReason),
-    };
+    });
   }
 
   const attempts: ReductionAttempt[] = [];
@@ -318,8 +388,9 @@ export async function reduceVerified(
   ) {
     progressed = false;
     rounds += 1;
+    metrics.rounds = rounds;
 
-    const candidates = collectCandidates(current, options, stats);
+    const candidates = collectCandidates(current, options, stats, parseSource);
 
     for (const candidate of candidates) {
       if (accepted >= settings.maxAccepted) {
@@ -334,104 +405,20 @@ export async function reduceVerified(
 
       tried += 1;
 
-      if (candidate.unresolvedHiddenCall) {
-        stats.unresolvedHiddenEdge = true;
+      const outcome = await attemptCandidate(current, candidate, {
+        original,
+        options,
+        decisions,
+        stats,
+        attempts,
+        parseSource,
+      });
 
-        if (
-          candidate.kind === "stub-function-body" &&
-          !candidate.staticallyDead
-        ) {
-          stats.replayOnlyStub = true;
-        }
-
-        recordReductionDecision(decisions, candidate, {
-          verdict: "reject",
-          check: "unresolved-hidden-effect",
-          code: "unresolved-hidden-effect",
-        });
-        attempts.push({
-          ...summarizeCandidate(candidate),
-          status: "rejected",
-          reason: "unresolved-hidden-effect",
-        });
+      if (!outcome.accepted) {
         continue;
       }
 
-      let next: string | null;
-
-      try {
-        next = applyCandidate(current, candidate, options);
-      } catch (error) {
-        recordReductionDecision(decisions, candidate, {
-          verdict: "reject",
-          check: "apply",
-          code: "error",
-        });
-        attempts.push({
-          ...summarizeCandidate(candidate),
-          status: "error",
-          reason: errorMessage(error),
-        });
-        continue;
-      }
-
-      if (!next || next === current || sameProgram(current, next, options)) {
-        // 变换没有产生新程序：没有发生等价判定，记 defer 而不是伪造
-        // reject/error。使用独立 kind，防止该 anchor 与同一候选后续的
-        // accept/reject 冲突后被 A0 的优先级吞掉。
-        recordReductionDecision(decisions, candidate, {
-          verdict: "defer",
-          check: "apply",
-          code: null,
-          kind: "no-change",
-        });
-        attempts.push({
-          ...summarizeCandidate(candidate),
-          status: "no-change",
-        });
-        continue;
-      }
-
-      let equivalence: EquivalenceResult | null = null;
-
-      try {
-        equivalence = await verifyEquivalence(
-          original,
-          next,
-          verificationOptions(original, next, options)
-        );
-      } catch (error) {
-        recordReductionDecision(decisions, candidate, {
-          verdict: "reject",
-          check: "equivalence",
-          code: "error",
-        });
-        attempts.push({
-          ...summarizeCandidate(candidate),
-          status: "error",
-          reason: errorMessage(error),
-        });
-        continue;
-      }
-
-      if (!equivalence) {
-        continue;
-      }
-
-      if (equivalence.status !== "equivalent") {
-        recordReductionDecision(decisions, candidate, {
-          verdict: "reject",
-          check: "equivalence",
-          code: equivalence.status,
-          evidenceHash: equivalence.evidenceHash,
-        });
-        attempts.push({
-          ...summarizeCandidate(candidate),
-          status: "rejected",
-          reason: equivalence.status,
-        });
-        continue;
-      }
+      const { next, equivalence } = outcome;
 
       current = next;
       accepted += 1;
@@ -479,33 +466,186 @@ export async function reduceVerified(
     }
   }
 
-  return {
+  const inputHash = sha256(code);
+  const outputHash = sha256(current);
+  const originalHash = sha256(original);
+  const limitations = reductionLimitations(stats);
+  const provenance = reductionProvenance({
+    sourceHash: originalHash,
+    complete: stopReason === "fixed-point" && limitations.length === 0,
+    truncated: stopReason !== "fixed-point",
+    limitations,
+  });
+  const state = provenance.state;
+  const complete = state === "complete";
+  const changed = current !== code;
+  // 失败关闭：只有完整（无 limitation / 截断）的归约才能标记 verified；
+  // 任何 degraded / contradictory 状态都不能沿用旧 status。
+  const status = changed ? (complete ? "verified" : "unverified") : "unchanged";
+
+  return withMetrics({
     code: current,
-    changed: current !== code,
+    changed,
     audit: {
       schemaVersion: 1,
       engine: "cj-verified-reduction",
-      status: current === code ? "unchanged" : "verified",
-      inputHash: sha256(code),
-      outputHash: sha256(current),
-      originalHash: sha256(original),
+      status,
+      state,
+      verified: status === "verified" && complete,
+      complete,
+      provenance,
+      inputHash,
+      outputHash,
+      originalHash,
       rounds,
       candidatesTried: tried,
       accepted,
       rejected: tried - accepted,
       staticRefused: stats.staticRefused,
-      limitations: reductionLimitations(stats),
+      limitations,
       converged: stopReason === "fixed-point",
       stopReason,
       reduction: settings,
       attempts: attempts.slice(0, settings.maxAttemptsInAudit),
     },
-  };
+  });
 }
 
+interface CandidateAttemptContext {
+  original: string;
+  options: ReduceVerifiedOptions;
+  decisions: DecisionLog | null;
+  stats: ReductionStats;
+  attempts: ReductionAttempt[];
+  parseSource: ParseSource;
+}
+
+type CandidateAttemptOutcome =
+  | { accepted: false }
+  | {
+      accepted: true;
+      next: string;
+      equivalence: EquivalenceResult;
+    };
+
+const attemptCandidate: (
+  current: string,
+  candidate: ReductionCandidate,
+  context: CandidateAttemptContext
+) => Promise<CandidateAttemptOutcome> = async (current, candidate, context) => {
+  const { original, options, decisions, stats, attempts, parseSource } =
+    context;
+
+  if (candidate.unresolvedHiddenCall) {
+    stats.unresolvedHiddenEdge = true;
+
+    if (candidate.kind === "stub-function-body" && !candidate.staticallyDead) {
+      stats.replayOnlyStub = true;
+    }
+
+    recordReductionDecision(decisions, candidate, {
+      verdict: "reject",
+      check: "unresolved-hidden-effect",
+      code: "unresolved-hidden-effect",
+    });
+    attempts.push({
+      ...summarizeCandidate(candidate),
+      status: "rejected",
+      reason: "unresolved-hidden-effect",
+    });
+    return { accepted: false };
+  }
+
+  let next: string | null;
+
+  try {
+    next = applyCandidate(current, candidate, options);
+  } catch (error) {
+    recordReductionDecision(decisions, candidate, {
+      verdict: "reject",
+      check: "apply",
+      code: "error",
+    });
+    attempts.push({
+      ...summarizeCandidate(candidate),
+      status: "error",
+      reason: errorMessage(error),
+    });
+    return { accepted: false };
+  }
+
+  if (
+    !next ||
+    next === current ||
+    sameProgram(current, next, options, parseSource)
+  ) {
+    // 变换没有产生新程序：没有发生等价判定，记 defer 而不是伪造
+    // reject/error。使用独立 kind，防止该 anchor 与同一候选后续的
+    // accept/reject 冲突后被 A0 的优先级吞掉。
+    recordReductionDecision(decisions, candidate, {
+      verdict: "defer",
+      check: "apply",
+      code: null,
+      kind: "no-change",
+    });
+    attempts.push({
+      ...summarizeCandidate(candidate),
+      status: "no-change",
+    });
+    return { accepted: false };
+  }
+
+  let equivalence: EquivalenceResult | null = null;
+
+  try {
+    equivalence = await verifyEquivalence(
+      original,
+      next,
+      verificationOptions(original, next, options)
+    );
+  } catch (error) {
+    recordReductionDecision(decisions, candidate, {
+      verdict: "reject",
+      check: "equivalence",
+      code: "error",
+    });
+    attempts.push({
+      ...summarizeCandidate(candidate),
+      status: "error",
+      reason: errorMessage(error),
+    });
+    return { accepted: false };
+  }
+
+  if (!equivalence) {
+    return { accepted: false };
+  }
+
+  if (equivalence.status !== "equivalent") {
+    recordReductionDecision(decisions, candidate, {
+      verdict: "reject",
+      check: "equivalence",
+      code: equivalence.status,
+      evidenceHash: equivalence.evidenceHash,
+    });
+    attempts.push({
+      ...summarizeCandidate(candidate),
+      status: "rejected",
+      reason: equivalence.status,
+    });
+    return { accepted: false };
+  }
+
+  return { accepted: true, next, equivalence };
+};
+
 /** 动态作用域会重定向标识符解析：与其它结构 pass 一样，整体 fail closed。 */
-function dynamicScopeReason(code: string, options: ReduceVerifiedOptions) {
-  const ast = parse(code, parseOptions(options));
+function dynamicScopeReason(
+  code: string,
+  options: ReduceVerifiedOptions,
+  parseSource: ParseSource = defaultParseSource
+) {
+  const ast = parseSource(code, options);
   let reason: string | null = null;
 
   traverse(ast, {
@@ -524,14 +664,27 @@ function skippedAudit(
   settings: ReductionSettings,
   reason: string
 ) {
+  const inputHash = sha256(code);
+  const originalHash = sha256(original);
+  const provenance = reductionProvenance({
+    sourceHash: originalHash,
+    complete: false,
+    truncated: false,
+    limitations: ["dynamic-scope"],
+  });
+
   return {
     schemaVersion: 1,
     engine: "cj-verified-reduction",
     status: "skipped",
+    state: provenance.state,
+    verified: false,
+    complete: false,
+    provenance,
     reason,
-    inputHash: sha256(code),
-    outputHash: sha256(code),
-    originalHash: sha256(original),
+    inputHash,
+    outputHash: inputHash,
+    originalHash,
     rounds: 0,
     candidatesTried: 0,
     accepted: 0,
@@ -549,22 +702,38 @@ function skippedAudit(
 export function collectCandidates(
   code: string,
   options: ReduceVerifiedOptions = {},
-  stats: ReductionStats | null = null
+  stats: ReductionStats | null = null,
+  parseSource: ParseSource = defaultParseSource
 ) {
   const settings: ReductionSettings = {
     ...DEFAULT_REDUCTION,
     ...options.reduction,
   };
   const decisions = options.decisions ?? null;
-  const ast = parse(code, parseOptions(options));
+  const ast = parseSource(code, options);
   const { starts: unobservableWrites, unresolvedStarts } =
     collectUnobservableEffectStarts(ast);
   const candidates = new Map<string, ReductionCandidate>();
   let staticRefused = 0;
 
   for (const candidate of discoverCandidates(ast, settings)) {
+    const policy = reductionEffectPolicy(candidate.kind);
+    candidate.unobservableEffect = policy.classification;
+    candidate.staticGuard = policy.staticGuard;
+
+    if (policy.classification === "opaque") {
+      staticRefused += 1;
+      recordReductionDecision(decisions, candidate, {
+        verdict: "reject",
+        check: "unobservable-effect-matrix",
+        code: "opaque-unobservable-effect",
+      });
+
+      continue;
+    }
+
     if (
-      UNOBSERVABLE_SENSITIVE_KINDS.has(candidate.kind) &&
+      policy.classification === "static-guard-required" &&
       rangeContainsUnobservableWrite(unobservableWrites, candidate)
     ) {
       staticRefused += 1;
@@ -578,7 +747,7 @@ export function collectCandidates(
     }
 
     if (
-      UNOBSERVABLE_SENSITIVE_KINDS.has(candidate.kind) &&
+      policy.classification === "static-guard-required" &&
       rangeContainsUnobservableWrite(unresolvedStarts, candidate)
     ) {
       candidate.unresolvedHiddenCall = true;
@@ -906,6 +1075,17 @@ function reductionLimitations(stats: ReductionStats) {
   return limitations;
 }
 
+const defaultParseSource: ParseSource = (source, options) =>
+  parse(source, parseOptions(options));
+
+function parseCacheKey(code: string, options: ReduceVerifiedOptions) {
+  return JSON.stringify([
+    code,
+    options.sourceType ?? "unambiguous",
+    options.parserPlugins ?? [],
+  ]);
+}
+
 function summarizeCandidate(candidate: ReductionCandidate) {
   return {
     kind: candidate.kind,
@@ -914,6 +1094,8 @@ function summarizeCandidate(candidate: ReductionCandidate) {
     start: candidate.start,
     end: candidate.end,
     estimate: candidate.estimate,
+    unobservableEffect: candidate.unobservableEffect ?? "opaque",
+    staticGuard: candidate.staticGuard ?? null,
   };
 }
 
@@ -937,11 +1119,12 @@ type StructuralInput = t.Node | JsonSerializable | null | undefined;
 function sameProgram(
   leftCode: string,
   rightCode: string,
-  options: ReduceVerifiedOptions
+  options: ReduceVerifiedOptions,
+  parseSource: ParseSource = defaultParseSource
 ) {
   try {
-    const left = parse(leftCode, parseOptions(options)).program;
-    const right = parse(rightCode, parseOptions(options)).program;
+    const left = parseSource(leftCode, options).program;
+    const right = parseSource(rightCode, options).program;
 
     return (
       stableStringify(structuralKey(left)) ===

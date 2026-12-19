@@ -117,6 +117,41 @@ export interface ReductionView {
   limitations?: string[];
   accepted?: number;
   error?: { name: string; message: string };
+  schemaVersion?: number;
+  engine?: string;
+  state?: string;
+  verified?: boolean;
+  complete?: boolean;
+  provenance?: {
+    readonly sourceHash?: string | null;
+    readonly binding?: string;
+    readonly truncated?: boolean;
+    readonly conflicts?: readonly string[];
+    readonly limitations?: readonly string[];
+    readonly state?: string;
+  } | null;
+  inputHash?: string;
+  outputHash?: string;
+  originalHash?: string;
+  rounds?: number;
+  candidatesTried?: number;
+  rejected?: number;
+  staticRefused?: number;
+  converged?: boolean;
+  stopReason?: string;
+  reduction?: unknown;
+  attempts?: readonly {
+    kind: string;
+    nodeType?: string;
+    label?: string;
+    start?: number | null;
+    end?: number | null;
+    estimate?: number;
+    status?: string;
+    reason?: string;
+    unobservableEffect?: string;
+    staticGuard?: string;
+  }[];
 }
 
 interface VerifiedReductionRun {
@@ -150,6 +185,8 @@ interface DecideStatusContext {
   rebuild: RebuildResult;
   reductionFailure?: ReductionFailure | null;
   fuzzConflict?: FuzzRejection | null;
+  reductionDegraded?: boolean;
+  reductionState?: string | null;
 }
 
 interface GuaranteeContext {
@@ -342,6 +379,7 @@ export async function restoreProgram(
     reduceRequested && reduction?.status === "failed"
       ? { message: reduction?.error?.message }
       : null;
+  const reductionDegraded = reductionIsDegraded(reduction);
   const { status, rejection } = decideStatus({
     strict,
     rebuildVerified,
@@ -352,11 +390,14 @@ export async function restoreProgram(
     rebuild,
     reductionFailure,
     fuzzConflict: fuzzRejection(dynamicEvidence.fuzz),
+    reductionDegraded,
+    reductionState: reduction?.state ?? null,
   });
 
   const finalCode = status === "reverted" ? code : candidateCode;
   const inputHash = sha256(code);
   const outputHash = sha256(finalCode);
+  const derived = derivedAuditState(status, reduction);
 
   // 最终裁决汇总绑定输入 / 输出 / 运行时配置与环境；若 rebuild 已产生
   // `audit.adjudication`，这里以合并后的完整日志重算，旧聚合只作为嵌套
@@ -378,6 +419,7 @@ export async function restoreProgram(
       schemaVersion: 1,
       tool: "cj-restore",
       status,
+      ...derived,
       rejection,
       inputHash,
       outputHash,
@@ -596,8 +638,11 @@ async function runVerifiedReduction({
       evidence: (rebuild.audit.insight ?? null) as ReductionEvidence | null,
       decisions: decisionLog,
     });
+    // 失败关闭：降级 / 截断 / 带 limitation 的归约不能作为已验证输出，
+    // 保留 rebuild 输出并把它明确标记为未验证（由 decideStatus 处理）。
+    const degraded = reductionIsDegraded(reduced.audit);
     const run: VerifiedReductionRun = {
-      candidateCode: reduced.changed ? reduced.code : rebuild.code,
+      candidateCode: !degraded && reduced.changed ? reduced.code : rebuild.code,
       reduction: reduced.audit,
     };
 
@@ -628,6 +673,8 @@ function decideStatus({
   rebuild,
   reductionFailure = null,
   fuzzConflict = null,
+  reductionDegraded = false,
+  reductionState = null,
 }: DecideStatusContext) {
   if (!rebuildVerified) {
     return {
@@ -668,6 +715,17 @@ function decideStatus({
       };
     }
 
+    if (reductionDegraded) {
+      return {
+        status: strict ? "reverted" : "unverified",
+        rejection: {
+          code: "reduction-incomplete",
+          check: "reduction",
+          message: `verified reduction is incomplete (${reductionState ?? "degraded"})`,
+        },
+      };
+    }
+
     return { status: "verified", rejection: null };
   }
 
@@ -684,6 +742,76 @@ function decideStatus({
           check: "equivalence",
           message: `closed-runtime equivalence is ${equivalence.status}`,
         },
+  };
+}
+
+/**
+ * 归约审计是否处于失败关闭状态：state 非 complete、存在 limitation 或截断。
+ * 旧版 / 模拟对象缺少 state 时只按明确字段判断，避免误伤未请求归约路径。
+ */
+function reductionIsDegraded(reduction: ReductionView | null) {
+  if (!reduction || reduction.status === "failed") {
+    return false;
+  }
+
+  if (
+    reduction.state === "degraded" ||
+    reduction.state === "contradictory" ||
+    reduction.status === "unverified" ||
+    reduction.status === "reverted"
+  ) {
+    return true;
+  }
+
+  if (reduction.complete === false) {
+    return true;
+  }
+
+  if ((reduction.limitations ?? []).length > 0) {
+    return true;
+  }
+
+  if (
+    reduction.status === "verified" &&
+    (reduction.complete !== true || reduction.verified !== true)
+  ) {
+    return true;
+  }
+
+  const provenance = reduction.provenance;
+
+  if (
+    provenance &&
+    typeof provenance === "object" &&
+    !Array.isArray(provenance)
+  ) {
+    if (Reflect.get(provenance, "truncated") === true) {
+      return true;
+    }
+
+    const state = Reflect.get(provenance, "state");
+
+    if (state === "degraded" || state === "contradictory") {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function derivedAuditState(status: string, reduction: ReductionView | null) {
+  const contradictory = reduction?.state === "contradictory";
+  const complete =
+    status === "verified" && !contradictory && !reductionIsDegraded(reduction);
+
+  return {
+    state: contradictory
+      ? ("contradictory" as const)
+      : complete
+        ? ("complete" as const)
+        : ("degraded" as const),
+    complete,
+    verified: complete,
   };
 }
 
@@ -710,7 +838,13 @@ function buildGuarantees({
     guarantees.push("no-change-identity");
   }
 
-  if ((reduction?.accepted ?? 0) > 0) {
+  if (
+    (reduction?.accepted ?? 0) > 0 &&
+    reduction?.state === "complete" &&
+    reduction?.complete === true &&
+    reduction?.verified === true &&
+    !reductionIsDegraded(reduction)
+  ) {
     guarantees.push("verified-reduction");
   }
 
@@ -792,6 +926,9 @@ function rejectedInput(code: string, cause: ErrorLike) {
       schemaVersion: 1,
       tool: "cj-restore",
       status: "reverted",
+      state: "degraded",
+      complete: false,
+      verified: false,
       rejection: {
         code: "input-error",
         check: "parse",

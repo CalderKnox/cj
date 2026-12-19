@@ -1710,20 +1710,29 @@ ${readResult}`
 });
 
 describe("verified reduction integration", () => {
-  it("runs through restoreProgram and keeps the verified status", async () => {
+  it("fails closed through restoreProgram when reduction carries limitations", async () => {
     const result = await restoreProgram(UNUSED_FUNCTION, {
       reduce: true,
       replays: 2,
     });
 
-    expect(result.audit.status).toBe("verified");
-    expect(reductionOf(result)?.status).toBe("verified");
+    expect(result.audit.status).toBe("reverted");
+    expect(result.audit.status).not.toBe("verified");
+    expect(result.audit.state).toBe("degraded");
+    expect(result.audit.complete).toBe(false);
+    expect(result.audit.verified).toBe(false);
+    expect(result.audit.rejection).toMatchObject({
+      code: "reduction-incomplete",
+      check: "reduction",
+    });
+    expect(reductionOf(result)?.status).toBe("unverified");
     expect(reductionOf(result)?.accepted).toBeGreaterThan(0);
-    expect(result.audit.guarantees).toContain("verified-reduction");
+    expect(result.audit.guarantees).not.toContain("verified-reduction");
     expect(reductionOf(result)?.limitations).toContain(
       "replay-only-stub-reachability"
     );
     expect(limitationsOf(result)).toContain("replay-only-stub-reachability");
+    expect(result.code).toBe(UNUSED_FUNCTION);
   });
 
   it("skips reduction when verification is disabled", async () => {
