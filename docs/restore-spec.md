@@ -270,3 +270,10 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 - 未实现的 Web 平台能力、未知宿主检测不在等价性范围内。
 - ES module 源码不能在脚本式封闭运行时中执行；`restoreProgram` 会以 `module-source-not-executable` 回退（严格模式），需要模块级变换时使用 `rebuildBundle` / `--rebuild`。
 - 闭环境验证只执行输入；不可信样本仍依赖 quickjs-wasi 的隔离边界。
+
+### 第四轮并行精修批次（2026-12-20）
+
+- **契约与写入闭包**：`packages/restore/src/model/contract-targets.ts` 跟踪 `module` 别名与 `module.exports` 别名，`packages/restore/src/model/contract.ts` 与拆出的 `packages/restore/src/model/contract-writes.ts` 递归标记解构模式、默认值、rest 与 `for-in/of` 写目标，并解析 `Object.defineProperty` / `Reflect` 等反射方法的别名调用；别名反射读取与动态导出方法名继续保守标记。
+- **可观测性**：`packages/restore/src/reduction-observability.ts` 与 `packages/restore/src/reduction-observability-keys.ts` 将 `Reflect.get`、动态 `Reflect.set`、多源 `Object.assign`、计算类键 / 字段纳入隐藏 accessor 闭包，未知键保持失败关闭。
+- **常量传播与 var 绑定**：`packages/restore/src/transformer/expression/constant-propagation.ts` 在带标签 `break` / `continue` 逃逸时清空环境，并为 `for` 的 test / body / update 与 `do-while` 的 body / test 使用独立环境副本；`packages/restore/src/transformer/syntax/es6/var-bindings.ts` 拒绝把循环体内未初始化且仍有实时引用的 `var` 改写为 `let`。
+- **证据**：`packages/verification/src/refine-restore-model.test.ts`、`refine-restore-expr-stmt.test.ts`、`constant-propagation.test.ts`。

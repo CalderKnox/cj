@@ -266,3 +266,10 @@ pnpm vv                                # 全仓库 V&V（含 validate/engine）
 
 所有探针定义都在 `packages/engine/src/verify/probes`，可逐条阅读其 guest 代码与宿主
 预言机；不存在“隐藏的通过条件”。
+
+### 第四轮并行精修批次（2026-12-20）
+
+- **shim 内建捕获**：`packages/engine/src/shim/prelude-serializer.ts`、`packages/engine/src/shim/prelude.ts`、`packages/engine/src/shim/installers/console.ts`、`packages/engine/src/shim/installers/timers.ts`、`packages/engine/src/shim/prelude-date.ts` 与 `packages/engine/src/snapshot.ts` 在引导期捕获数组 / 字符串 / 正则 / WeakSet / Number / Reflect 等内建，经 `Reflect.apply` 与自有属性定义写入内部数组，避免 guest 改写 `Array.prototype.push` / `String.prototype.slice` / `Function.prototype.call` 等影响序列化、日志捕获、计时器调度或快照；`packages/verification/src/refine-engine-runtime.test.ts` 覆盖接受与拒绝场景。
+- **QuickJS own-key 枚举**：`packages/engine/src/runtime/quickjs.ts`、`packages/engine/src/runtime/dump.ts` 与 `packages/engine/src/shim/prelude.ts` 捕获 `Object.getOwnPropertyNames` 并按自有描述符读取返回数组，避免 `Array.prototype` 索引 accessor 使键丢失；dump 协议数据时暂时解除中断预算。
+- **探针定义与结果校验**：`packages/engine/src/verify/probes/normalize-tokens.ts` / `normalize.ts` 保留受限换行符与 legacy 八进制解码差异，词法失败返回独立 unparsed 形状；`packages/engine/src/verify/proof-obligations.ts` 以自有数据描述符快照 subject / probe 定义并拒绝 accessor / Proxy；`packages/engine/src/verify/runner.ts` 对 outcome / log / error / asyncError 做一次自有描述符快照，缺失字段与 accessor 失败关闭，`droppedLogs > 0` 记截断并使 digest 变化。
+- **证据**：`packages/verification/src/refine-engine-runtime.test.ts`、`refine-engine-verify.test.ts`、`packages/verification/src/engine/{probes,adversarial,improvement-p0c-proof-obligations,runtime-boundary-guards}.test.ts`。

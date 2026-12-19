@@ -6,7 +6,9 @@
 
 ## [Unreleased]
 
-**最新条目结论（2026-12-20，第三轮并行精修批次）：公开 API、CLI 默认输出与变换默认开关保持兼容；26 项分析 IR / taint / 引擎运行时与序列化 / 恢复契约 / V&V 门禁 / 测试质量 / CI 工作流失败关闭修正已落地，本地 270 个测试文件 / 5,282 个测试、`tsc -b`、oxlint / oxfmt 与本体 SHACL + 14 条 ASK SPARQL 不变量通过；推送 `main` 后 hosted CI（含可信六阶段 V&V 与 Node 矩阵）run `50542960357`、CodeQL run `50542960314` 与 CD run `50544251191` 均成功。** 交付证据见下方“并行精修批次（2026-12-20，第三轮：26 项失败关闭修正）”条目。
+**最新条目结论（2026-12-20，第四轮并行精修批次）：公开 API、CLI 默认输出与变换默认开关保持兼容；10 个并行审计域交付的分析 IR / taint / 核心全局 / 引擎运行时与探针 / 恢复契约与常量传播 / V&V 门禁 / CD 断言 / 测试辅助失败关闭修正已落地，本地 270 个测试文件 / 5,353 个测试、`tsc -b`、oxlint / oxfmt、本体 SHACL + 14 条 ASK SPARQL 不变量与本地 `vv detect` 13/13 通过；hosted CI / CodeQL / CD 结果待本批推送 `main` 后记录。** 交付证据见下方“并行精修批次（2026-12-20，第四轮：10 域失败关闭修正）”条目。
+
+- **上一条目结论（2026-12-20，第三轮并行精修批次）：** 公开 API、CLI 默认输出与变换默认开关保持兼容；26 项分析 IR / taint / 引擎运行时与序列化 / 恢复契约 / V&V 门禁 / 测试质量 / CI 工作流失败关闭修正已落地，本地 270 个测试文件 / 5,282 个测试、`tsc -b`、oxlint / oxfmt 与本体 SHACL + 14 条 ASK SPARQL 不变量通过；推送 `main` 后 hosted CI（含可信六阶段 V&V 与 Node 矩阵）run `50542960357`、CodeQL run `50542960314` 与 CD run `50544251191` 均成功。** 交付证据见下方“并行精修批次（2026-12-20，第三轮：26 项失败关闭修正）”条目。
 
 - **上一条目结论（2026-12-20，第二轮并行精修批次）：** 公开 API、CLI 默认输出与变换默认开关保持兼容；22 项分析 / 运行时 / 恢复 / V&V / CI / 本体失败关闭修正已落地，本地 270 个测试文件 / 5,239 个测试、`tsc -b`、oxlint / oxfmt 与本体 SHACL + 14 条 ASK SPARQL 不变量通过；推送 `main` 后 hosted CI（含可信六阶段 V&V）run `50536127514`、CodeQL run `50536127509` 与 CD run `50537042883` 均成功。** 交付证据见下方“并行精修批次（2026-12-20，第二轮：22 项失败关闭修正）”条目。
 
@@ -16,6 +18,67 @@
 - **上一条目升级结论（2026-12-18，语义可靠性与验证改进集成）：** 默认 API、CLI 默认值与发布契约保持不变；该批收紧的是改写条件、运行时观测、证据链与 CI 门禁。升级后若发现改写减少，先检查方法简写与资源声明的拒绝记录；若验证失败，先核对输入字节、工作树摘要与审计证据是否来自同一次运行。
 
 需要复核分支时，按需开启[分支证据与来源追溯](docs/insight-engine.md)。下方先给结论与升级影响，再列交付证据、变更详情与历史批次。
+
+### 并行精修批次（2026-12-20，第四轮：10 域失败关闭修正）
+
+**本批在不改变公开 API、CLI 默认输出与变换默认开关的前提下，由 10 个并行审计团队对核心原语、分析 IR / taint / 符号与动态证据、引擎 shim / 探针 / 结果校验、恢复契约与常量传播、V&V 阶段门禁与扫描根、测试辅助、CD 断言与 CI 基线理由实施失败关闭修正；每项均附带接受 / 拒绝回归，并同步本体事实、规格文档与残余登记。**
+
+```text
+交付目标：把求值顺序、环境隔离、观察闭包、探针/结果校验与证据链的隐含假设改为可审查、可回滚的失败关闭不变量
+│
+├── 1. 语义与观测    core 全局原型精度 / 解构覆盖 / 错误 cause 脱敏 · analysis IR 顺序与 export 区域 / taint 短路与导出类
+│                    symbolic for-of 绑定 · dynamic 完整性 · probe 槽位 · engine shim 内建捕获 / QuickJS own-key / 探针归一化与结果快照
+├── 2. 变换与守卫    restore module 别名 / 解构与循环写目标 / 反射别名 / 可观测性隐藏 accessor / 常量传播控制流 / 循环 var 绑定
+│                    property observer 宿主隔离 · real-corpus ESM 排除 · 性能报告缺失 hash 拒绝 · agent-text 删除检测与分数校验
+└── 3. 门禁与证据    V&V confirm 信封 / accept 覆盖策略绑定 / statistical 空集合拒绝 / format·lint 缺失根
+                    CD 独立 assert-stage 与 ACCEPTED 裁决 · baseline-rationale --no-renames · 本体事实与文档金字塔
+```
+
+**一句话结论：** 10 个审计域覆盖分析、引擎、核心、恢复、验证与 CI，新增 71 个回归用例（5,282 → 5,353，全部追加到既有测试文件）；本地 `tsc -b`、oxlint、oxfmt、本体 SHACL + 14 条 ASK 不变量与 `vv detect` 13/13 通过；移除 CD 阶段状态复核残余，保留 `describeValue` 与 decode 预算口径残余。
+
+#### 升级影响
+
+- **无公开 API 迁移。** `api.json`、CLI 默认模式与变换默认开关不变；`@cj/*` 私有包保持 internal/experimental。
+- **core 与错误输出更精确。** 静态已知普通对象 / 数组目标上的同名方法写入不再污染原型命名空间，未知 / 原型目标仍失败关闭；对象解构按最后覆盖值解析，`.apply` 数组元素按声明作用域解析；错误 cause 的 `name` / `code` 同样脱敏。
+- **分析 IR / taint / 符号 / 动态更保守。** for-in/of 先降低右侧集合、每轮按右侧 → 目标 → body 路由，export 声明注册运行时区域，成员目标迭代写使捕获失效，覆盖校验拒绝 `family/*` 绕过；taint 保留逻辑赋值短路旧污点、跳过可选链未求值子表达式并求值导出类静态副作用；symbolic 每轮重新绑定 `for-of` 声明变量；dynamic 的 completeness 排除 unbound / truncated / limitations 并拒绝畸形分支裁决。
+- **引擎观测更抗 guest 篡改。** shim 在引导期捕获内建并通过 `Reflect.apply` / 自有属性定义写入，guest 改写 `Array.prototype.push` / `String.prototype.slice` / `Function.prototype.call` 不再破坏序列化、日志、计时器、Date 或快照；QuickJS own-key 枚举在 `Array.prototype` 索引 accessor 下仍完整；probe 规范化区分受限换行符与 legacy 八进制，词法失败返回 unparsed；proof subject / probe 定义与 outcome 通过自有描述符快照，缺失字段 / accessor / Proxy 失败关闭，`droppedLogs > 0` 记截断。
+- **恢复与测试辅助更保守。** `module` 别名与反射方法别名纳入导出 / 宿主观察闭包，解构 / 循环写目标与隐藏 accessor（含 `Reflect.get`、动态 `Reflect.set`、多源 `Object.assign`、计算类键）纳入闭包；常量传播在 labeled break 逃逸与循环子句间隔离环境，未初始化循环 `var` 不再误改 `let`；property observer 隔离宿主 realm；ESM 语料按 `excludedModule` 排除；性能报告拒绝缺失 hash 标记；agent-text 覆盖被删除的非文本路径并拒绝非 0/1 probe 分数。
+- **V&V 与 CD 更严格。** `confirm` 校验阶段证据信封，`accept` 将 `coverage.required` 绑定到配置 `minDifferentialCases` 并检查 `semantic.executed`，statistical 无合格案例时拒绝静默通过，format / lint 缺失配置根输出 `check-root-missing`；CD 复制可信 `stage-order.json` 并独立运行 `assert-stage.mjs`，要求每阶段 pass 与 `accept.verdict === "ACCEPTED"`；baseline-rationale 使用 `--no-renames` 防止重命名绕过。
+
+#### 交付证据（2026-12-20，第四轮）
+
+| 门禁 | 结果 |
+| --- | --- |
+| 检查与类型 | `tsc -b --pretty false`、oxlint、oxfmt 通过；发布 bundle 构建通过 |
+| 完整测试 | 270 个测试文件 / 5,353 个测试通过（5,282 → 5,353，新增用例均位于既有测试文件） |
+| 本体 | `open-ontologies` 合并图 validate（4,574 triples）/ lint 0 issue / SHACL conforms + 14 条 ASK 不变量通过；`ontology-facts.test.ts` 16 个用例通过 |
+| 基线 | analysis LOC 47,974 → 48,114（+140，`loc-budget.test.ts` 同步）；`test-files.json` 无需新增文件条目；`api.json`、检测基线与 V&V 阈值未变 |
+| 本地检测 | `vv detect` 13/13 检查通过，drift 0、errors 0；新增 `contract-writes.ts` 与 `reduction-observability-keys.ts` 保持 1,300 行硬上限 |
+| 文档 | 同步 `program-analysis` / `analysis-ir` / `engine-verification` / `restore-spec` / `verification-validation` / `vv-runbook` / `historical-residuals` 与 `.github/GITHUB.md`；关闭 CD 阶段状态复核残余 |
+| Hosted 验证 | hosted CI / CodeQL / CD 待推送 `main` 后记录；完整真实语料 heavy 基准本地未运行 |
+
+#### 变更详情
+
+- **核心与错误**：`packages/core/src/utils/globals.ts` 增加静态普通对象目标判定；`globals-alias-values.ts` 修正 `.apply` 数组绑定作用域与对象解构覆盖语义；`packages/core/src/errors.ts` 对 cause `name` / `code` 脱敏。
+- **分析 IR / taint / 符号 / 动态 / 探针**：`packages/analysis/src/{ir-lower,ir-cfg,ir-dataflow,ir-verify,taint-flow,symbolic,dynamic,cross-validate,probe-plan}.ts` 实现上述求值顺序、捕获失效、短路、绑定、完整性与畸形裁决校验；测试见 `packages/verification/src/analysis/{ir-dataflow,taint,symbolic,dynamic,probe-plan}.test.ts`、`refine-analysis-ir.test.ts`。
+- **引擎运行时 / shim / 探针**：`packages/engine/src/shim/{prelude,prelude-serializer,prelude-date,installers/console,installers/timers}.ts`、`snapshot.ts`、`runtime/{quickjs,dump}.ts` 捕获内建并加固 own-key 枚举；`verify/{probes/{normalize,normalize-tokens,intrinsics,state,types},proof-obligations,runner}.ts` 加固归一化、自有描述符快照、缺失字段与 `droppedLogs` 截断；测试见 `refine-engine-runtime.test.ts`、`refine-engine-verify.test.ts` 与 `engine/*`。
+- **恢复契约 / 可观测性 / 变换**：`packages/restore/src/model/{contract,contract-targets,contract-writes}.ts`、`reduction-observability.ts`、`reduction-observability-keys.ts`、`transformer/expression/constant-propagation.ts`、`transformer/syntax/es6/var-bindings.ts`；测试见 `refine-restore-model.test.ts`、`refine-restore-expr-stmt.test.ts`、`constant-propagation.test.ts`。
+- **V&V / 测试辅助 / CI**：`packages/verification/src/vv/{stages/{confirm,accept},validate/statistical,checks/{format,lint}}.ts`、`.github/workflows/{cd,reusable-ci}.yml`、`.github/scripts/assert-stage.mjs`、`properties/{observe,errors}.ts`、`reconstruction/real-corpus.ts`、`optimization/perf-metrics.ts`、`agent-text/{audit.py,grade.py}`；测试见 `vv.test.ts`、`refine-vv-gates.test.ts`、`ci-workflow-contract.test.ts`、`improvement-p0b-provenance.test.ts`、`properties/observable-equivalence.test.ts`、`reconstruction/real-corpus.test.ts`、`optimization/perf-benchmark.test.ts`、`improvement-p0c-agent-text.test.ts`。
+- **本体与文档**：`ontology/facts/cj-facts.ttl` 刷新核心、分析、引擎、恢复、V&V、性能、语料与 CI 事实及证据绑定；上述规格文档、运行手册、历史残余与 `.github/GITHUB.md` 同步。
+
+#### 原子提交地图（第四轮）
+
+| 领域 | 提交单元 |
+| --- | --- |
+| 核心原语 | 全局原型精度 / 解构覆盖 / `.apply` 作用域 / 错误 cause 脱敏 + 回归 |
+| 分析 IR | for-in/of 顺序 / export 区域 / 目标顺序 / 迭代失效 / 覆盖校验 + 回归与 LOC 基线 |
+| 分析 taint 与抽象/符号/动态 | 短路与导出类 / for-of 绑定 / 完整性 / 畸形裁决 / probe 槽位 + 回归 |
+| 引擎运行时与 shim | 内建捕获 / QuickJS own-key / 计时器与快照 / 协议加固 + 回归 |
+| 引擎探针与证明义务 | 归一化差异 / 自有描述符快照 / outcome 与 droppedLogs + 回归 |
+| 恢复模型与变换 | module/反射别名 / 写入闭包 / 隐藏 accessor / 常量传播 / 循环 var + 回归 |
+| V&V 与测试辅助 | confirm/accept/statistical/扫描根 / observer / real-corpus / perf / agent-text + 回归 |
+| CD 与 CI 契约 | CD 独立 assert-stage / ACCEPTED / baseline-rationale `--no-renames` + 契约测试 |
+| 本体与文档 | 事实证据刷新 / 规格与运行手册 / 残余 / CHANGELOG 金字塔 |
 
 ### 并行精修批次（2026-12-20，第三轮：26 项失败关闭修正）
 

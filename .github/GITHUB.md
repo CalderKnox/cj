@@ -121,3 +121,9 @@
 - [ ] 没有在自动路径上放宽 fail-closed 或跳过 V&V。
 - [ ] 标签、Dependabot 分组与 release 分类保持一致。
 - [ ] 改动 V&V 阶段或 lane 后，本体事实已同步并通过 SHACL / ASK。
+
+### 第四轮并行精修补充（2026-12-20）
+
+- CD 除 provenance 与证据链外，复制可信 `stage-order.json` 并对六阶段独立运行 `assert-stage.mjs`，要求每阶段 `status === "pass"` 与 `accept.verdict === "ACCEPTED"`。
+- baseline-rationale 使用 `--no-renames` 的 diff 输出，重命名受守卫基线 / 配置路径不能绕过理由检查。
+- 候选 / 可信 setup 与证据核验边界保持不变；新增 V&V 检查需继续通过 `ci-workflow-contract.test.ts` 与 `improvement-p0b-provenance.test.ts`。

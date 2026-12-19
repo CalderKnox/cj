@@ -98,3 +98,9 @@
 3. 运行完整 `pnpm vv`（或 CI 对应路径），记录 runId；需要运行时证据时同时运行 `pnpm engine:verify`。若使用 tier / coverage 检查，先确认 `@vitest/coverage-v8` 已安装，否则 coverage 证据按失败关闭。
 4. 检查六阶段状态、lane 结果、遥测、criteria / requirements 与失败归因；保留完整证据目录（含失败时的 `aborted.json`）。
 5. 更新验收记录、[状态登记表](status-registry.md)、文档与 [本体事实](../ontology/facts/cj-facts.ttl) 时引用同一 runId，不回填旧链。
+
+### 第四轮并行精修补充（2026-12-20）
+
+- CD 现在复制可信 `stage-order.json` 并对六阶段独立运行 `assert-stage.mjs`，同时要求每阶段 `status === "pass"` 与 `accept.verdict === "ACCEPTED"`；此前“CD 只依赖 CI 成功状态”的残余已关闭。
+- `check/format` / `check/lint` 对配置扫描根执行存在性检查，缺失根以 `check-root-missing` 失败；`confirm` 对阶段证据信封、`accept` 对 `coverage.required` 与 `semantic.executed` 的校验均失败关闭。
+- baseline-rationale 检查使用 `git diff --no-renames`，重命名受守卫基线文件不能绕过阈值理由要求。

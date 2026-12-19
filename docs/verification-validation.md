@@ -567,3 +567,11 @@ node --experimental-strip-types --input-type=module -e "import { runMutationSuit
 4. 若它应阻止验收，在 `packages/verification/src/vv/stages/accept.ts` 增加 criterion。
 
 证据格式变更时同步更新 `packages/verification/src/vv/evidence.ts` 的 `EVIDENCE_SCHEMA_VERSION`；旧的证据目录会被 `confirm` / `accept` 按当前配置 / 语料重新校验，配置或语料哈希不匹配时独立运行直接失败关闭且不重写证据，通常应视为失效而不是兼容。
+
+### 第四轮并行精修批次（2026-12-20）
+
+- **阶段门禁**：`packages/verification/src/vv/stages/confirm.ts` 对每个已存在阶段产物校验 evidence 信封；`packages/verification/src/vv/stages/accept.ts` 将 `verify.semantic` 的 `coverage.required` 绑定到 `config.verify.minDifferentialCases` 并要求 `semantic.executed` 不低于该阈值；`packages/verification/src/vv/validate/statistical.ts` 在无合格可重复案例时拒绝静默通过。
+- **扫描根**：`packages/verification/src/vv/checks/format.ts` 与 `lint.ts` 复用 `packages/verification/src/vv/harness/files.ts` 的缺失根检查，配置根不存在时输出 `check-root-missing` 失败而不是被工具忽略。
+- **CD 与基线理由**：`.github/workflows/cd.yml` 与 `.github/scripts/assert-stage.mjs` 在 CD 中复制可信 `stage-order.json`、对六阶段运行独立断言并要求每阶段 `status === "pass"` 与 `accept.verdict === "ACCEPTED"`；`.github/workflows/reusable-ci.yml` 的 baseline-rationale diff 使用 `--no-renames`，防止通过重命名隐藏受守卫基线路径。
+- **测试资产与辅助**：`packages/verification/src/properties/observe.ts` 在隔离上下文中执行观察程序，拒绝 `this.constructor.constructor` 宿主 realm 逃逸；`packages/verification/src/reconstruction/real-corpus.ts` 将 ESM 语料条目按 `excludedModule` 排除而非记为测量错误；`packages/verification/src/optimization/perf-metrics.ts` 拒绝 `n/a` / `inconclusive` 缺失 hash 标记被当作完整确定性证据；`packages/verification/src/agent-text/audit.py` 覆盖被删除的非文本路径，`grade.py` 只接受布尔或 0/1 probe 分数。
+- **证据**：`packages/verification/src/vv.test.ts`、`packages/verification/src/refine-vv-gates.test.ts`、`ci-workflow-contract.test.ts`、`improvement-p0b-provenance.test.ts`、`packages/verification/src/properties/observable-equivalence.test.ts`、`packages/verification/src/reconstruction/real-corpus.test.ts`、`packages/verification/src/optimization/perf-benchmark.test.ts`、`improvement-p0c-agent-text.test.ts`。

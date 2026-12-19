@@ -320,3 +320,12 @@ key  = sha256(sourceHash + ":" + irVersion + ":" + passName + ":" + stableOption
 ### A.7 v1 已拍板（2026-12-05）
 
 IR-0a 接受 +≤120；IR-1 / IR-2 的净 ≤ 0 是硬门禁；第二个 op 选 `js.tagged_template`；不暴露 `--ir`。
+
+### A.8 第四轮并行精修批次（2026-12-20）
+
+- **for-in/of 求值顺序**：`packages/analysis/src/ir-lower.ts` 将右侧集合字段排在左侧目标之前；`packages/analysis/src/ir-cfg.ts` 按每轮 right-last → loop op → left-segment → body 路由，避免目标写先于集合求值。
+- **AssignmentPattern 顺序**：仅 `ObjectPattern` / `ArrayPattern` 左侧重排为右侧默认值先于模式；成员引用目标（`p[k] = default`）保持目标先于默认值求值。
+- **export 声明区域**：`export_named_declaration` / `export_default_declaration` 的 `declaration` 注册为运行时区域，导出声明初始化与默认表达式的副作用不再在 op CFG / 数据流中丢失。
+- **迭代边界**：`packages/analysis/src/ir-dataflow.ts` 将成员目标（及未知目标）视为可能调用 setter / 用户代码，在 `for-in/of` 离开时使捕获失效。
+- **覆盖校验**：`packages/analysis/src/ir-verify.ts` 对覆盖状态为 lowered 的未降低 op 不再豁免 `family/*` 原因，统一报告 `ir/unlowered-covered`。
+- **证据**：`packages/verification/src/analysis/ir-dataflow.test.ts`、`packages/verification/src/refine-analysis-ir.test.ts`；analysis LOC 基线 48,114（`packages/verification/src/analysis/loc-budget.test.ts`）。

@@ -7,7 +7,6 @@
 | 残余项 | 当前边界（不是支持声明） | 重新进入条件 |
 | --- | --- | --- |
 | Span 对称 / 范围校验 | 当前工作树已修复：`packages/verification/src/vv/validate/adjudication.ts` 的 `isSpan(start, end)` 强制 `null/null` 或有序非负整数（`end >= start`），拒绝非对称、负值、倒置与非整数，且 `spanValid` 同时门控 anchor 重算；`packages/verification/src/refine-vv-gates.test.ts` 覆盖接受 / 拒绝样例；尚未加入定向变异用例，也尚未在当前提交运行完整六阶段验收，因此不作为已验收结论。 | 加入 `isSpan` 定向变异用例，运行完整六阶段并记录新的 runId；在验收记录回填前保持本行工作树状态说明，不得引用历史 runId。 |
-| CD 证据阶段状态复核 | CD 只依赖成功 CI run 的 provenance 与完整六阶段 manifest / artifact / 累计哈希链（`verify-evidence-run.mjs`），不另行对各阶段证据状态与 ACCEPTED 裁决运行 `assert-stage.mjs`；阶段门禁由触发它的 CI run 成功状态保证。 | 在 CD 中纳入 base `assert-stage.mjs` 对每阶段的独立断言（或复用可信断言脚本）并覆盖契约测试后再关闭本行。 |
 | `describeValue` 与 decode 预算口径 | `packages/engine/src/runtime/serialize-describe.ts` 的 JSON replacer 以属性键 / 嵌套对象计节点和字符预算，而 `decodeValue` 以协议节点 / 字符串试探计费；两者在边界附近可能一个截断而另一个接受（安全但观测不完全对称）。未改变其语义。 | 抽取共享预算记账辅助并对接近阈值的数组 / 对象做双向一致性回归后再统一口径。 |
 | `-1 → null` changelog | Phase 1 把 verified reduction `audit.reduction.attempts[].start/end` 的 `-1` 归一为 `null`；`docs/acceptance-adjudication.md` §8.4 指出该形状变化未在当时 `CHANGELOG.md` 单列，历史验收记录仍保留这一缺口。 | 下次版本化变更记录中显式写出字段形状变化与迁移含义（若仍相关），并在验收记录中标注已补记；在此之前不要把现有 `CHANGELOG.md` 当作该变化的独立说明。 |
 | Synthetic-only 行为比较 | `docs/acceptance-adjudication.md` §8.5 记录行为对比只覆盖 8 个合成 fixture；V&V 语料与单元测试提供额外覆盖，但不能推断真实 bundle 或任意输入的等价性。 | 为目标真实输入建立配对基线或独立 oracle，固定来源、许可、字节哈希、配置、seed 与环境标识；与合成语料分开报告，记录新的 runId；不得把有限样本结论外推为全称等价。 |
