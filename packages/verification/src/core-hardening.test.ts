@@ -248,3 +248,108 @@ describe("global mutation channels and property deletion", () => {
     expect(deletedPrototype.unobservableWrites.length).toBeGreaterThan(0);
   });
 });
+
+describe("pure string method taint through builtin write helpers", () => {
+  it("taints whitelisted method names written via Object and Reflect helpers", () => {
+    for (const [code, method] of [
+      [
+        'function write(holder) { Reflect.set(holder, "slice", function () {}); }',
+        "slice",
+      ],
+      [
+        'function write(holder) { Reflect.defineProperty(holder, "charAt", { value: 1 }); }',
+        "charAt",
+      ],
+      [
+        'function write(holder) { Reflect.deleteProperty(holder, "trim"); }',
+        "trim",
+      ],
+      [
+        'function write(holder) { Object.defineProperty(holder, "repeat", { value: 1 }); }',
+        "repeat",
+      ],
+      [
+        "function write(holder) { Object.defineProperties(holder, { startsWith: { value: 1 } }); }",
+        "startsWith",
+      ],
+      [
+        "function write(holder) { Object.assign(holder, { includes: function () {} }); }",
+        "includes",
+      ],
+      [
+        "function write(holder) { Object.setPrototypeOf(holder, { endsWith: function () {} }); }",
+        "endsWith",
+      ],
+    ] as const) {
+      const taint = collectGlobalTaint(programPathOf(code));
+
+      expect(taint.prototypeTainted.has(method), code).toBe(true);
+      expect(taint.tainted.has(method), code).toBe(true);
+    }
+  });
+
+  it("does not taint prototypes for ordinary names, plain objects or shadowed receivers", () => {
+    for (const code of [
+      'var holder = {}; Object.defineProperty(holder, "custom", { value: 1, enumerable: true });',
+      'var holder = {}; Reflect.set(holder, "custom", 1);',
+      "var holder = {}; Object.assign(holder, { custom: 1 });",
+      'var holder = {}; Object.defineProperty(holder, "slice", { value: 1 });',
+      'var holder = {}; Reflect.set(holder, "slice", 1);',
+      "var holder = {}; Object.assign(holder, { slice: 1 });",
+      'function f(Object) { Object.defineProperty({}, "slice", { value: 1 }); }',
+      'const O = {}; O.defineProperty({}, "slice", { value: 1 });',
+    ]) {
+      const taint = collectGlobalTaint(programPathOf(code));
+
+      expect(taint.prototypeTainted.has("custom"), code).toBe(false);
+      expect(taint.prototypeTainted.has("slice"), code).toBe(false);
+      expect(taint.prototypeTainted.has("*"), code).toBe(false);
+    }
+  });
+});
+
+describe("destructuring source override semantics", () => {
+  it("uses the last matching object literal property for member targets", () => {
+    const leaked = collectGlobalMemberWrites(
+      programPathOf(
+        'var h = {}; ({ x: h.y } = { x: {}, x: globalThis }); var k = "a"; h.y[k] = 1;'
+      )
+    );
+
+    expect(leaked.has("*")).toBe(true);
+    expect(
+      collectGlobalTaint(
+        programPathOf(
+          'var h = {}; ({ x: h.y } = { x: {}, x: globalThis }); var k = "a"; h.y[k] = 1;'
+        )
+      ).tainted.has("*")
+    ).toBe(true);
+
+    for (const code of [
+      'var h = {}; ({ x: h.y } = { x: globalThis, x: {} }); var k = "a"; h.y[k] = 1;',
+      'var h = {}; ({ x: h.y } = { ...{ x: globalThis }, x: {} }); var k = "a"; h.y[k] = 1;',
+    ]) {
+      expect(
+        collectGlobalMemberWrites(programPathOf(code)).has("*"),
+        code
+      ).toBe(false);
+      expect(
+        collectGlobalTaint(programPathOf(code)).tainted.has("*"),
+        code
+      ).toBe(false);
+    }
+  });
+
+  it("treats getter sources, later spreads and dynamic keys as unknown", () => {
+    for (const code of [
+      'var h = {}; ({ x: h.y } = { get x() { return globalThis; } }); var k = "a"; h.y[k] = 1;',
+      'var h = {}; ({ x: h.y } = { x: globalThis, ...{} }); var k = "a"; h.y[k] = 1;',
+      'var h = {}; ({ x: h.y } = { x: {}, [key]: globalThis }); var k = "a"; h.y[k] = 1;',
+    ]) {
+      expect(
+        collectGlobalMemberWrites(programPathOf(code)).has("*"),
+        code
+      ).toBe(true);
+    }
+  });
+});

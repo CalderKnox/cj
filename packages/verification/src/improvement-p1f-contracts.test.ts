@@ -141,6 +141,49 @@ describe("stable domain error model", () => {
     });
     expect(json.output).not.toContain("abc");
   });
+
+  it("redacts secret-shaped names and codes in error cause chains", () => {
+    const named = Object.assign(new Error("outer"), {
+      code: "Bearer secret-code",
+      name: "token=secret-name",
+    });
+    const envelope = createErrorEnvelope("CJ_CLI_USAGE", "failed", {
+      cause: named,
+    });
+    const line = serializeErrorEnvelope(envelope);
+
+    expect(line).not.toContain("secret-name");
+    expect(line).not.toContain("secret-code");
+    expect(envelope.error.cause).toMatchObject({
+      code: "Bearer [REDACTED]",
+      message: "outer",
+      name: "token=[REDACTED]",
+    });
+
+    const plainEnvelope = createErrorEnvelope("CJ_CLI_USAGE", "failed", {
+      cause: {
+        code: "api_key=secret-key",
+        message: "token=secret-message",
+        name: "password=secret-name",
+      },
+    });
+    const plainLine = serializeErrorEnvelope(plainEnvelope);
+
+    expect(plainLine).not.toContain("secret-key");
+    expect(plainLine).not.toContain("secret-message");
+    expect(plainLine).not.toContain("secret-name");
+    expect(plainEnvelope.error.cause).toMatchObject({
+      code: "api_key=[REDACTED]",
+      message: "token=[REDACTED]",
+      name: "password=[REDACTED]",
+    });
+
+    expect(
+      createErrorEnvelope("CJ_CLI_USAGE", "failed", {
+        cause: new Error("ordinary"),
+      }).error.cause
+    ).toMatchObject({ code: null, message: "ordinary", name: "Error" });
+  });
 });
 
 describe("schema version registry and compatibility matrix", () => {

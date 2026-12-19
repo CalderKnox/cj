@@ -609,6 +609,13 @@ function handleReflectMutation(
 
   if (keyName != null) {
     state.tainted.add(keyName);
+
+    if (
+      isPureStringMethodName(keyName) &&
+      !isPlainObjectTarget(target, path.scope)
+    ) {
+      state.prototypeTainted.add(keyName);
+    }
   } else if (isGlobalObjectExpression(target, path.scope)) {
     state.tainted.add(GLOBAL_MEMBER_WILDCARD);
   }
@@ -653,9 +660,13 @@ function handleObjectDefineProperty(
   if (keyName != null) {
     state.tainted.add(keyName);
 
-    // 只有目标可解析为原型对象时才污染方法名。目标无关时写入只影响
-    // 该对象本身；原型实参经由调用边界传入的情况由上面的实参规则覆盖。
-    if (targetIsPrototype) {
+    // 只有目标可能为原型对象（显式原型或未知目标）时才污染方法名；静态
+    // 已知的普通对象写入只影响该对象本身，避免破坏无关折叠精度。
+    if (
+      targetIsPrototype ||
+      (isPureStringMethodName(keyName) &&
+        !isPlainObjectTarget(target, path.scope))
+    ) {
       state.prototypeTainted.add(keyName);
     }
   } else if (
@@ -748,6 +759,8 @@ function handleObjectAggregate(
   );
   const targetIsGlobal = isGlobalObjectExpression(args[0], path.scope);
   const uncertainTarget = targetIsGlobal || targetIsPrototype;
+  const taintPrototypeNames =
+    targetIsPrototype || !isPlainObjectTarget(args[0], path.scope);
 
   if (targetIsPrototype) {
     state.prototypeTainted.add(PROTOTYPE_WILDCARD);
@@ -755,13 +768,31 @@ function handleObjectAggregate(
   }
 
   if (method === "defineProperties") {
-    addSourcePropertyNames(args[1], state.tainted, uncertainTarget);
+    addSourcePropertyNames(
+      args[1],
+      state.tainted,
+      state.prototypeTainted,
+      uncertainTarget,
+      taintPrototypeNames
+    );
   } else if (method === "assign") {
     for (const source of args.slice(1)) {
-      addSourcePropertyNames(source, state.tainted, uncertainTarget);
+      addSourcePropertyNames(
+        source,
+        state.tainted,
+        state.prototypeTainted,
+        uncertainTarget,
+        taintPrototypeNames
+      );
     }
   } else if (method === "setPrototypeOf" && args[1]?.type !== "NullLiteral") {
-    addSourcePropertyNames(args[1], state.tainted, uncertainTarget);
+    addSourcePropertyNames(
+      args[1],
+      state.tainted,
+      state.prototypeTainted,
+      uncertainTarget,
+      taintPrototypeNames
+    );
   }
 
   // 原型链替换对指纹不透明；描述符表里的非枚举 / accessor 同理。
@@ -926,7 +957,9 @@ function sourcePropertyName(property: t.ObjectProperty | t.ObjectMethod) {
 function addSourcePropertyNames(
   node: t.Node | null | undefined,
   tainted: Set<string>,
-  uncertainTarget: boolean
+  prototypeTainted: Set<string>,
+  uncertainTarget: boolean,
+  taintPrototypeNames: boolean
 ) {
   if (!node) {
     return;
@@ -953,10 +986,56 @@ function addSourcePropertyNames(
 
     if (name != null) {
       tainted.add(name);
+
+      if (taintPrototypeNames && isPureStringMethodName(name)) {
+        prototypeTainted.add(name);
+      }
     } else if (uncertainTarget) {
       tainted.add(GLOBAL_MEMBER_WILDCARD);
     }
   }
+}
+
+function isPlainObjectTarget(
+  node: t.Node | null | undefined,
+  scope: Scope,
+  depth = 0
+): boolean {
+  if (!node || depth > 8) {
+    return false;
+  }
+
+  if (t.isObjectExpression(node) || t.isArrayExpression(node)) {
+    return true;
+  }
+
+  if (t.isParenthesizedExpression(node)) {
+    return isPlainObjectTarget(node.expression, scope, depth + 1);
+  }
+
+  if (t.isSequenceExpression(node) && node.expressions.length > 0) {
+    return isPlainObjectTarget(node.expressions.at(-1), scope, depth + 1);
+  }
+
+  if (!t.isIdentifier(node)) {
+    return false;
+  }
+
+  const binding = scope.getBinding(node.name);
+
+  if (!binding || binding.constantViolations.length > 0) {
+    return false;
+  }
+
+  if (!binding.path.isVariableDeclarator()) {
+    return false;
+  }
+
+  return isPlainObjectTarget(
+    binding.path.node.init,
+    binding.path.scope,
+    depth + 1
+  );
 }
 
 function addAssignmentTarget(

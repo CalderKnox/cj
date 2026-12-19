@@ -160,6 +160,38 @@ describe("apply array binding stability", () => {
       ).toBe(false);
     }
   });
+
+  it("resolves apply array elements in the binding declaration scope", () => {
+    const leaked = collectGlobalMemberWrites(
+      programPathOf(
+        'function f(g) { var k = "x"; g[k] = 1; } function outer() { const x = globalThis; const args = [x]; function inner() { const x = {}; f.apply(null, args); } inner(); } outer();'
+      )
+    );
+
+    expect(leaked.has("*")).toBe(true);
+    expect(
+      collectGlobalTaint(
+        programPathOf(
+          'function f(g) { var k = "x"; g[k] = 1; } function outer() { const x = globalThis; const args = [x]; function inner() { const x = {}; f.apply(null, args); } inner(); } outer();'
+        )
+      ).tainted.has("*")
+    ).toBe(true);
+
+    const shadowed = collectGlobalMemberWrites(
+      programPathOf(
+        'function f(g) { var k = "x"; g[k] = 1; } function outer() { const x = {}; const args = [x]; function inner() { const x = globalThis; f.apply(null, args); } inner(); } outer();'
+      )
+    );
+
+    expect(shadowed.has("*")).toBe(false);
+    expect(
+      collectGlobalTaint(
+        programPathOf(
+          'function f(g) { var k = "x"; g[k] = 1; } function outer() { const x = {}; const args = [x]; function inner() { const x = globalThis; f.apply(null, args); } inner(); } outer();'
+        )
+      ).tainted.has("*")
+    ).toBe(false);
+  });
 });
 
 describe("array destructuring pattern resolution", () => {

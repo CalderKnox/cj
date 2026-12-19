@@ -224,7 +224,9 @@ function recordCallSitesAtValuePath(
 
   sites.push({
     arguments: [],
-    scope: callPath.scope,
+    // The array literal lives at the binding declaration, not the call site;
+    // resolving its elements in the call-site scope can bind shadowed names.
+    scope: arrayBinding?.path.scope ?? callPath.scope,
     argumentStart: 0,
     applyArray: staticArray,
     applyUnknown: staticArray === null,
@@ -772,22 +774,59 @@ function matchObjectPatternValue(
     return UNKNOWN_VALUE_NODE;
   }
 
+  // Object literal properties are evaluated in order and later keys override
+  // earlier keys; spreads after a match may also override it.
+  let matched: t.Node | null = null;
+
   for (const rhs of value.properties) {
     if (t.isSpreadElement(rhs)) {
-      return UNKNOWN_VALUE_NODE;
+      matched = UNKNOWN_VALUE_NODE;
+      continue;
+    }
+
+    if (t.isObjectMethod(rhs)) {
+      const rhsKey = staticObjectMethodKey(rhs);
+
+      if (rhsKey === null) {
+        matched = UNKNOWN_VALUE_NODE;
+      } else if (rhsKey === key) {
+        matched = rhs.kind === "get" ? UNKNOWN_VALUE_NODE : null;
+      }
+
+      continue;
     }
 
     if (t.isObjectProperty(rhs)) {
       const rhsKey = staticObjectPropertyName(rhs);
 
       if (rhsKey === null) {
-        return UNKNOWN_VALUE_NODE;
-      }
-
-      if (rhsKey === key) {
-        return rhs.value;
+        matched = UNKNOWN_VALUE_NODE;
+      } else if (rhsKey === key) {
+        matched = rhs.value;
       }
     }
+  }
+
+  return matched;
+}
+
+function staticObjectMethodKey(method: t.ObjectMethod) {
+  if (!method.computed) {
+    if (t.isIdentifier(method.key)) {
+      return method.key.name;
+    }
+
+    if (t.isBigIntLiteral(method.key)) {
+      return String(method.key.value);
+    }
+  }
+
+  if (t.isStringLiteral(method.key)) {
+    return method.key.value;
+  }
+
+  if (t.isNumericLiteral(method.key)) {
+    return String(method.key.value);
   }
 
   return null;

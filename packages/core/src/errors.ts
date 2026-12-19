@@ -540,10 +540,10 @@ export function describeErrorCause(
       const base: SafeErrorCause = {
         code:
           typeof code === "string"
-            ? sanitizeText(code, { maxLength: 128, redact: false })
+            ? sanitizeText(code, { maxLength: 128 })
             : null,
         message: sanitizeText(cause.message),
-        name: sanitizeText(cause.name, { maxLength: 128, redact: false }),
+        name: sanitizeText(cause.name, { maxLength: 128 }),
       };
       const child = describeErrorCause(nested, depth + 1);
 
@@ -558,14 +558,13 @@ export function describeErrorCause(
       return {
         code:
           typeof code === "string"
-            ? sanitizeText(code, { maxLength: 128, redact: false })
+            ? sanitizeText(code, { maxLength: 128 })
             : null,
         message: sanitizeText(
           typeof message === "string" ? message : String(cause)
         ),
         name: sanitizeText(typeof name === "string" ? name : "Cause", {
           maxLength: 128,
-          redact: false,
         }),
       };
     }
