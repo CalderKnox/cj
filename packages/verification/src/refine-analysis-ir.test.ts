@@ -559,3 +559,27 @@ describe("cfa call-graph unresolved edges", () => {
     expect(cfa.limitations).toContain("cfa-callgraph-incomplete");
   });
 });
+
+describe("verifyModule family-reason unlowered coverage", () => {
+  it("accepts a genuine passthrough op", () => {
+    const module = lowerModule("const node = <div />;", { plugins: ["jsx"] });
+
+    expect(verifyModule(module)).toEqual([]);
+  });
+
+  it("rejects covered node types whose reason claims a family", () => {
+    const module = lowerModule("const node = <div />;", { plugins: ["jsx"] });
+    const unlowered = module.ops.find((op) => op.name === UNLOWERED);
+
+    if (!unlowered) {
+      throw new Error("fixture has no unlowered op");
+    }
+
+    unlowered.attributes.node_type = "Identifier";
+    unlowered.attributes.reason = "family/core";
+
+    expect(verifyModule(module).map((entry) => entry.code)).toContain(
+      "ir/unlowered-covered"
+    );
+  });
+});

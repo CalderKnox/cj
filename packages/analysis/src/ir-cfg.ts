@@ -128,6 +128,24 @@ const simpleRef = (segment: IRSegment | undefined) => {
   );
 };
 
+const valueDef = (segment: IRSegment | undefined) => {
+  if (!segment || typeof segment !== "object" || !("def" in segment)) {
+    return null;
+  }
+  const def = Reflect.get(segment, "def");
+  // SAFETY: IR value segments are produced with an IROp definition.
+  return def && typeof def === "object" ? (def as IROp) : null;
+};
+/** for-in/of 左值段在块内的范围：右侧表达式之后、循环 op 之前。 */
+function iterationLeft(op: IROp) {
+  const l = valueDef(op.segments.left);
+  const r = valueDef(op.segments.right);
+  const b = op.block;
+  if (!l || !r || !b || l.block !== b || r.block !== b) return null;
+  const f = b.ops[r.index + 1];
+  if (!f || f.index > l.index || op.index !== l.index + 1) return null;
+  return { first: f, left: l, right: r };
+}
 const mayThrowOp = (op: IROp) => {
   if (MAY_THROW.has(op.name)) {
     return true;
@@ -168,6 +186,8 @@ const RUNTIME_REGIONS = {
   "jsir.labeled_statement": ["body"],
   "jsir.class_declaration": ["body"],
   "jsir.class_expression": ["body"],
+  "jsir.export_named_declaration": ["declaration"],
+  "jsir.export_default_declaration": ["declaration"],
 } satisfies Readonly<Record<string, readonly string[]>>;
 
 interface Ancestor {
@@ -781,7 +801,6 @@ class OpCFGBuilder {
       if (bodyOp.name !== "jsir.class_body") {
         continue;
       }
-
       const ops = bodyOp.regions.body?.block?.ops ?? [];
       const keys: { entry: number; exit: number }[] = [];
       const statics: { entry: number; exit: number }[] = [];
@@ -882,6 +901,19 @@ class OpCFGBuilder {
           body: bodyOp,
         });
       }
+    }
+  };
+
+  private readonly buildIterationOverrides = () => {
+    for (const op of this.module.ops) {
+      if (!LOOP.has(op.name)) continue;
+      const left = iterationLeft(op);
+      if (!left) continue;
+      this.classOverrides.set(left.right.id, { next: op.id, body: op });
+      this.classOverrides.set(left.left.id, {
+        next: regionEntry(op.regions.body) ?? op.id,
+        body: op,
+      });
     }
   };
 
@@ -993,6 +1025,7 @@ class OpCFGBuilder {
     }
 
     this.buildClassPlans();
+    this.buildIterationOverrides();
   }
 }
 
@@ -1215,12 +1248,12 @@ const HANDLERS = {
  *
  */
 function forEachHandler(op: IROp, targets: readonly number[], add: AddEdge) {
-  const entry = regionEntry(op.regions.left) ?? regionEntry(op.regions.body);
-
-  if (entry != null) {
-    add(op.id, entry, "next");
-  }
-
+  const left = iterationLeft(op);
+  const entry =
+    (left ? runtimeEntryId(left.first) : null) ??
+    regionEntry(op.regions.left) ??
+    regionEntry(op.regions.body);
+  if (entry != null) add(op.id, entry, "next");
   addAll(op.id, targets, "next", add);
 }
 

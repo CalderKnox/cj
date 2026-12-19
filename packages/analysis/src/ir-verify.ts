@@ -1058,10 +1058,7 @@ function verifyCoverageOfOp(
     return;
   }
 
-  if (
-    coverages.get(type)?.status === "lowered" &&
-    !reason.startsWith("family/")
-  ) {
+  if (coverages.get(type)?.status === "lowered") {
     diagnostics.push(
       diagnostic(op.id, "ir/unlowered-covered", `${type} is declared lowered`)
     );

@@ -790,3 +790,94 @@ describe("CJIR v2 IteratorClose abrupt completion boundaries", () => {
     expect(constantAt(innerFinally.flow, reads[1]).ok).toBe(false);
   });
 });
+
+describe("CJIR v2 for-in/of target evaluation order", () => {
+  it("evaluates the right collection before each left target", () => {
+    const ofLoop = analyze(
+      "let k=0; const o={}; for (o[(k=1)] of ((k=2), [1])) { k; break; }"
+    );
+    const inLoop = analyze(
+      "let k=0; const o={}; for (o[(k=1)] in ((k=2), {a:1})) { k; break; }"
+    );
+
+    for (const [result, label] of [
+      [ofLoop, "for-of"],
+      [inLoop, "for-in"],
+    ] as const) {
+      const value = constantAt(result.flow, lastRead(result.module, "k"));
+
+      expect(value, label).toEqual({ ok: true, value: 1 });
+      expect(value, label).not.toEqual({ ok: true, value: 2 });
+    }
+  });
+
+  it("invalidates captures on member iteration targets with primitive iterables", () => {
+    const ofMember = analyze(
+      `let x=0; const o={set p(v){x=2}}; for (o.p of "a") {} x;`
+    );
+    const inMember = analyze(
+      `let x=0; const o={set p(v){x=2}}; for (o.p in "a") {} x;`
+    );
+    const primitive = analyze(
+      `let x=1; function g(){x=9}; for (const c of "ab"){ x=1; break; } x;`
+    );
+
+    expect(constantAt(ofMember.flow, lastRead(ofMember.module, "x")).ok).toBe(
+      false
+    );
+    expect(constantAt(inMember.flow, lastRead(inMember.module, "x")).ok).toBe(
+      false
+    );
+    expect(constantAt(primitive.flow, lastRead(primitive.module, "x"))).toEqual(
+      { ok: true, value: 1 }
+    );
+  });
+});
+
+describe("CJIR v2 assignment-pattern evaluation order", () => {
+  it("evaluates target references before default initializers", () => {
+    const objectPattern = analyze(
+      "let k=0; const p={}; ({a: p[(k=1)] = (k=2)} = {a: undefined}); k;"
+    );
+    const arrayPattern = analyze(
+      "let k=0; const p={}; [p[(k=1)] = (k=2)] = [undefined]; k;"
+    );
+
+    for (const [result, label] of [
+      [objectPattern, "object pattern"],
+      [arrayPattern, "array pattern"],
+    ] as const) {
+      const value = constantAt(result.flow, lastRead(result.module, "k"));
+
+      expect(value, label).toEqual({ ok: true, value: 2 });
+      expect(value, label).not.toEqual({ ok: true, value: 1 });
+    }
+  });
+});
+
+describe("CJIR v2 export declaration evaluation", () => {
+  it("evaluates exported declarations and default expressions", () => {
+    const named = analyze("let x=0; export const y = (x=1); y; x;", {
+      sourceType: "module",
+    });
+    const fallback = analyze("let x=0; export default (x=1); x;", {
+      sourceType: "module",
+    });
+
+    expect(constantAt(named.flow, lastRead(named.module, "y"))).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(constantAt(named.flow, lastRead(named.module, "x"))).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(constantAt(fallback.flow, lastRead(fallback.module, "x"))).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(
+      constantAt(fallback.flow, lastRead(fallback.module, "x"))
+    ).not.toEqual({ ok: true, value: 0 });
+  });
+});

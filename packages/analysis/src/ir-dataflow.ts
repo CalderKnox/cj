@@ -696,13 +696,12 @@ function iterationBoundaryTransfer(
   values: AbstractValues,
   capturedKeys?: ReadonlySet<string>
 ) {
-  const mayInvoke = !segmentIsDefinitelyPrimitive(
-    op.segments.right,
-    state,
-    values
-  );
-  let next = conditionalBoundary(state, mayInvoke, capturedKeys);
   const target = assignmentTargetOf(op.segments.left);
+  const mayInvoke =
+    target.kind === "member" ||
+    (target.kind === "unknown" && definitionOf(op.segments.left) != null) ||
+    !segmentIsDefinitelyPrimitive(op.segments.right, state, values);
+  let next = conditionalBoundary(state, mayInvoke, capturedKeys);
   const keys =
     target.kind === "identifier"
       ? [target.key]

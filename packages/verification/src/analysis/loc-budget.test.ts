@@ -190,7 +190,14 @@ const ANALYSIS = path.resolve(
 // iterator-close boundary invalidation; measured +253 lines (47,715 before
 // batch, 47,974 after, including +6 concurrent taint-flow changes) with
 // acceptance/refusal tests and no relaxed analysis gate.
-const BASELINE = 47974;
+// Fourth refinement batch (2026-12-20): for-in/of target/right order, export
+// declaration regions, destructuring default target order, member-target
+// iterator invalidation, probe-plan destructured slots, symbolic per-iteration
+// for-of bindings, dynamic completeness/malformed verdict validation, and
+// taint logical-assignment/optional-chain/exported-class effects; measured
+// +139 lines (47,974 to 48,113) with acceptance/refusal tests and no relaxed
+// analysis gate. Cross-validation helper typing added 1 line (48,114).
+const BASELINE = 48114;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));

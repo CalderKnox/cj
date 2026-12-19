@@ -157,7 +157,11 @@ function loweringFields(layout: OpLayout, node: t.Node | null) {
     return reorderFields(layout.fields, ["init", "id"]);
   }
 
-  if (layout.name === "jsir.assignment_pattern_ref") {
+  if (
+    layout.name === "jsir.assignment_pattern_ref" &&
+    t.isAssignmentPattern(node) &&
+    isDestructuringTarget(node.left)
+  ) {
     return reorderFields(layout.fields, ["right", "left"]);
   }
 
@@ -165,6 +169,13 @@ function loweringFields(layout: OpLayout, node: t.Node | null) {
     layout.name === "jsir.assignment_expression" &&
     t.isAssignmentExpression(node) &&
     isDestructuringTarget(node.left)
+  ) {
+    return reorderFields(layout.fields, ["right", "left"]);
+  }
+
+  if (
+    layout.name === "jsir.for_in_statement" ||
+    layout.name === "jsir.for_of_statement"
   ) {
     return reorderFields(layout.fields, ["right", "left"]);
   }
