@@ -179,7 +179,12 @@ const ANALYSIS = path.resolve(
 // empty-finalizer CFG completion, IR coverage validation, normalized dynamic
 // type evidence and CFA callee:null handling; measured +141 (47,573 to 47,714)
 // with acceptance/refusal tests and no relaxed analysis gate.
-const BASELINE = 47714;
+// Soundness fix batch (2026-12-20): fail-closed run provenance aggregation,
+// polarity-aware typeof branch constraints, conservative symbolic coercion
+// lattice parity, and test-less for-loop CFG routing without re-running init
+// or synthetic exits; measured +1 (47,714 to 47,715) with acceptance/refusal
+// tests and no relaxed analysis gate.
+const BASELINE = 47715;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));

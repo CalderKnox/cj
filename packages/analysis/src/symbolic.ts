@@ -954,11 +954,14 @@ function branchConstraint(
           ctx
         );
       }
-      if (positive && isTypeofString(left, right)) {
-        return makeConstraint(nodeId, "typeof", left.args[0], right, ctx);
-      }
-      if (positive && isTypeofString(right, left)) {
-        return makeConstraint(nodeId, "typeof", right.args[0], left, ctx);
+      const kind = positive ? mapping.true : mapping.false;
+      if (isEqualityKind(kind)) {
+        if (isTypeofString(left, right)) {
+          return makeConstraint(nodeId, "typeof", left.args[0], right, ctx);
+        }
+        if (isTypeofString(right, left)) {
+          return makeConstraint(nodeId, "typeof", right.args[0], left, ctx);
+        }
       }
       if (!positive && isRelationalKind(mapping.true)) {
         // 关系比较的否定不能改写为反向关系：JS 中任何与 NaN 的关系比较都
@@ -966,13 +969,7 @@ function branchConstraint(
         // 保留为“比较项为 falsy”的不透明约束，避免误剪 NaN 路径。
         return makeConstraint(nodeId, "falsy", value, undefined, ctx);
       }
-      return makeConstraint(
-        nodeId,
-        positive ? mapping.true : mapping.false,
-        left,
-        right,
-        ctx
-      );
+      return makeConstraint(nodeId, kind, left, right, ctx);
     }
     if (value.operator === "!" && value.args.length === 1) {
       return makeConstraint(
@@ -1072,6 +1069,10 @@ function isStringConstant(value: SymbolicValue | undefined) {
 
 function isRelationalKind(kind: ConstraintKind) {
   return kind === "lt" || kind === "lte" || kind === "gt" || kind === "gte";
+}
+
+function isEqualityKind(kind: ConstraintKind) {
+  return kind === "eq" || kind === "looseEq";
 }
 
 function constraintKey(constraint: PathConstraint) {

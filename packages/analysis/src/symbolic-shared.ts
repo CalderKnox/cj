@@ -505,16 +505,8 @@ export function mayRunUserCodeOnCoercion(
     return true;
   }
 
-  if (
-    value.kind === "constant" ||
-    value.kind === "symbol" ||
-    value.kind === "unknown"
-  ) {
+  if (value.kind === "constant") {
     return false;
-  }
-
-  if (value.kind === "object") {
-    return true;
   }
 
   if (value.kind !== "operator") {

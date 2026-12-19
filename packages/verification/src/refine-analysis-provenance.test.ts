@@ -206,6 +206,63 @@ describe("provenance source-hash binding", () => {
   });
 });
 
+describe("run provenance fail-closed aggregation", () => {
+  it("requires both caller completeness and complete merged layers", () => {
+    const degradedLayer = boundProvenance("hash-a", {
+      limitations: ["layer-gap"],
+    });
+
+    expect(degradedLayer.state).toBe("degraded");
+
+    const degradedRun = runProvenance(
+      { cpg: degradedLayer },
+      {
+        sourceHash: "hash-a",
+        complete: true,
+        limitations: ["caller-note"],
+      }
+    );
+
+    expect(degradedRun.state).toBe("degraded");
+    expect(degradedRun.limitations).toEqual(["caller-note", "layer-gap"]);
+    expect(degradedRun.layers.cpg).toBe(degradedLayer);
+
+    const callerIncomplete = runProvenance(
+      { cpg: boundProvenance("hash-a") },
+      { sourceHash: "hash-a", complete: false }
+    );
+
+    expect(callerIncomplete.state).toBe("degraded");
+
+    const noLayers = runProvenance(
+      {},
+      { sourceHash: "hash-a", binding: "bound", complete: true }
+    );
+
+    expect(noLayers.state).toBe("degraded");
+  });
+
+  it("preserves contradictory conflicts across layers and caller input", () => {
+    const contradictory = boundProvenance("hash-a", {
+      conflicts: ["layer-conflict"],
+    });
+
+    expect(contradictory.state).toBe("contradictory");
+
+    const run = runProvenance(
+      { cpg: contradictory },
+      {
+        sourceHash: "hash-a",
+        complete: true,
+        conflicts: ["caller-conflict"],
+      }
+    );
+
+    expect(run.state).toBe("contradictory");
+    expect(run.conflicts).toEqual(["caller-conflict", "layer-conflict"]);
+  });
+});
+
 describe("unbound dynamic evidence cannot drive semantic conclusions", () => {
   it("normalizes empty observation hashes to unbound null provenance", () => {
     const empty = normalizeDynamicObservations(

@@ -236,7 +236,7 @@ export const runProvenance: (
   const base = provenanceOf({
     sourceHash: nonEmptyHash(input.sourceHash) ?? merged.sourceHash,
     binding,
-    complete: input.complete === true,
+    complete: input.complete === true && merged.state === "complete",
     truncated: merged.truncated || input.truncated === true,
     conflicts,
     limitations,

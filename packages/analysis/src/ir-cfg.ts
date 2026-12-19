@@ -256,11 +256,15 @@ class OpCFGBuilder {
     return result;
   };
 
-  private readonly loopContinueTargets: (op: IROp) => number[] = (op) => [
+  private readonly loopContinueTargets: (op: IROp) => number[] = (op) =>
     op.name === "jsir.for_statement"
-      ? (regionEntry(op.regions.update ?? op.regions.test) ?? op.id)
-      : (regionEntry(op.regions.test) ?? op.id),
-  ];
+      ? [
+          regionEntry(op.regions.update) ??
+            regionEntry(op.regions.test) ??
+            regionEntry(op.regions.body) ??
+            op.id,
+        ]
+      : [regionEntry(op.regions.test) ?? op.id];
 
   private readonly continuationTargets: (op: IROp) => number[] = (op) => {
     const cached = this.continuationCache.get(op.id);
@@ -347,11 +351,16 @@ class OpCFGBuilder {
           return [
             regionEntry(parent.regions.update) ??
               regionEntry(parent.regions.test) ??
+              regionEntry(parent.regions.body) ??
               parent.id,
           ];
         }
         return field === "update"
-          ? [regionEntry(parent.regions.test) ?? parent.id]
+          ? [
+              regionEntry(parent.regions.test) ??
+                regionEntry(parent.regions.body) ??
+                parent.id,
+            ]
           : [];
       }
 
@@ -1158,7 +1167,6 @@ const HANDLERS = {
     );
 
     if (!test) {
-      addAll(op.id, targets, "next", add);
       return;
     }
 
