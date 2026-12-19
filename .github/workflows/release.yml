@@ -64,13 +64,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup environment
-        id: setup
-        uses: ./.github/actions/setup-environment
-        with:
-          node-version: "26"
-          pnpm-version: "12.26.0"
-
+      # Validate the tag before any repository code (setup action or pnpm
+      # install lifecycle) can execute. This step uses only the runner's
+      # preinstalled node and git and reads package.json as data.
       - name: Resolve and validate the tag
         id: tag
         env:
@@ -103,6 +99,13 @@ jobs:
             echo "version=${version}"
             echo "commit=${commit}"
           } >> "${GITHUB_OUTPUT}"
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-environment
+        with:
+          node-version: "26"
+          pnpm-version: "12.26.0"
 
       - name: Verify action pins
         run: |

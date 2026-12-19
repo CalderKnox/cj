@@ -13,6 +13,10 @@
  *   clean       Require a fresh run (within the 24h freshness window) on an
  *               independent clean runner that did not execute the producer.
  *
+ * Both modes require a complete six-stage evidence chain: the manifest must
+ * declare all six stages in order, every declared stage artifact must be
+ * present as a regular file, and the cumulative hash chain must cover them.
+ *
  * Exit codes: 0 valid (prints the run id), 1 invalid evidence, 2 usage error.
  */
 
@@ -460,7 +464,7 @@ function payloadHash(artifact) {
   return hashJson(Object.fromEntries(entries));
 }
 
-function verifyEvidenceChainIfPresent(manifest, runDir) {
+function verifyEvidenceChain(manifest, runDir) {
   const presentStages = [];
 
   for (const stage of STAGE_ORDER) {
@@ -481,10 +485,20 @@ function verifyEvidenceChainIfPresent(manifest, runDir) {
   }
 
   if (presentStages.length === 0) {
-    return;
+    fail(`No V&V stage artifacts found in evidence run: ${runDir}`);
   }
 
-  const declared = new Set(manifest.stages);
+  const declaredStages = new Set(manifest.stages);
+  const missingRequiredStages = STAGE_ORDER.filter(
+    (stage) => !declaredStages.has(stage)
+  );
+
+  if (missingRequiredStages.length > 0) {
+    fail(
+      `V&V manifest stages must declare all six stages in order; missing: ${missingRequiredStages.join(", ")}`
+    );
+  }
+
   let chain = sha256(
     `cj-vv/v1:${manifest.configHash}:${manifest.corpusHash}:${hashJson(manifest)}`
   );
@@ -492,7 +506,7 @@ function verifyEvidenceChainIfPresent(manifest, runDir) {
   for (const stage of STAGE_ORDER) {
     const artifactPath = path.join(runDir, STAGE_FILES[stage]);
     const isPresent = presentStages.includes(stage);
-    const isDeclared = declared.has(stage);
+    const isDeclared = declaredStages.has(stage);
 
     if (isDeclared && !isPresent) {
       fail(`Missing declared V&V artifact: ${artifactPath}`);
@@ -735,7 +749,7 @@ function verify(options) {
   }
 
   validateManifestSchema(manifest, runDir);
-  verifyEvidenceChainIfPresent(manifest, runDir);
+  verifyEvidenceChain(manifest, runDir);
 
   if (options.expectedCommit !== null) {
     const git = manifest.environment.git;

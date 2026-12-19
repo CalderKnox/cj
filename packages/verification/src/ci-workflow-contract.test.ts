@@ -861,6 +861,213 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(fs.readFileSync(sentinel, "utf-8")).toBe("keep\n");
   });
 
+  it("provisions candidate setup from a verified trusted base checkout and removes it before candidate code", () => {
+    const candidate = jobBlock("vv-candidate");
+    const indexes = stepOrder(candidate, [
+      "Checkout candidate",
+      "Remove candidate-controlled trusted setup path",
+      "Checkout trusted candidate setup action",
+      "Verify trusted candidate setup checkout",
+      "Setup environment (trusted base action)",
+      "Remove trusted candidate setup checkout",
+      "Record V&V invocation",
+      "Clear stale V&V evidence",
+      "Run candidate build and six-stage V&V",
+      "Verify single V&V evidence run",
+      "Upload candidate V&V evidence",
+    ]);
+
+    expect(indexes).toEqual([...indexes].sort((left, right) => left - right));
+
+    const checkout = stepBlock(
+      candidate,
+      "Checkout trusted candidate setup action"
+    );
+
+    expect(checkout).toContain(`ref: \${{ ${BASE_REF} }}`);
+    expect(checkout).toContain("path: .trusted-candidate-setup");
+    expect(checkout).toContain("persist-credentials: false");
+
+    const verifyBlock = stepBlock(
+      candidate,
+      "Verify trusted candidate setup checkout"
+    );
+    const verifyScript = stepRun(
+      candidate,
+      "Verify trusted candidate setup checkout"
+    );
+
+    expect(verifyBlock).toContain(`TRUSTED_SHA: \${{ ${BASE_REF} }}`);
+    expect(verifyScript).toContain(
+      'if [ "$(git -C .trusted-candidate-setup rev-parse HEAD)" != "$TRUSTED_SHA" ]'
+    );
+    expect(verifyScript).toContain(
+      "git -C .trusted-candidate-setup status --porcelain"
+    );
+    expect(verifyScript).toContain(
+      "git -C .trusted-candidate-setup ls-files -v"
+    );
+    expect(verifyScript).toContain(
+      ".trusted-candidate-setup/.git/info/exclude"
+    );
+    expect(verifyScript).toContain(
+      ".trusted-candidate-setup/.github/actions/setup-environment/action.yml"
+    );
+    expect(verifyScript).toContain(
+      ".trusted-candidate-setup/.github/scripts/install-open-ontologies.sh"
+    );
+    expect(
+      stepRun(candidate, "Remove trusted candidate setup checkout")
+    ).toContain("rm -rf -- .trusted-candidate-setup");
+
+    const setup = stepBlock(
+      candidate,
+      "Setup environment (trusted base action)"
+    );
+
+    expect(setup).toContain(
+      "uses: ./.trusted-candidate-setup/.github/actions/setup-environment"
+    );
+    expect(setup).not.toContain("GITHUB_");
+    expect(setup).not.toContain("/dev/null");
+
+    const runBlock = stepBlock(
+      candidate,
+      "Run candidate build and six-stage V&V"
+    );
+
+    for (const name of [
+      "GITHUB_ENV",
+      "GITHUB_OUTPUT",
+      "GITHUB_PATH",
+      "GITHUB_STEP_SUMMARY",
+    ]) {
+      expect(runBlock).toContain(`${name}: /dev/null`);
+    }
+    expect(runBlock).toContain(
+      "/usr/bin/env -u GITHUB_ENV -u GITHUB_OUTPUT -u GITHUB_PATH -u GITHUB_STEP_SUMMARY"
+    );
+  });
+
+  it("removes candidate-controlled trusted candidate setup paths before base checkout", () => {
+    const candidate = jobBlock("vv-candidate");
+    const script = stepRun(
+      candidate,
+      "Remove candidate-controlled trusted setup path"
+    );
+    const directory = temporaryDirectory("cj-trusted-candidate-paths-");
+    const outside = path.join(directory, "outside");
+    const sentinel = path.join(outside, "sentinel.txt");
+
+    writeFile(sentinel, "keep\n");
+    fs.symlinkSync(
+      outside,
+      path.join(directory, ".trusted-candidate-setup"),
+      "dir"
+    );
+
+    const result = runBash(script, { cwd: directory });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(
+      fs.existsSync(path.join(directory, ".trusted-candidate-setup"))
+    ).toBe(false);
+    expect(fs.readFileSync(sentinel, "utf-8")).toBe("keep\n");
+  });
+
+  it("verifies the trusted candidate setup checkout and refuses tampering", () => {
+    const candidate = jobBlock("vv-candidate");
+    const script = stepRun(
+      candidate,
+      "Verify trusted candidate setup checkout"
+    );
+    const writeFixture = (prefix: string) => {
+      const directory = temporaryDirectory(prefix);
+      const setupRoot = path.join(directory, ".trusted-candidate-setup");
+
+      writeFile(
+        path.join(setupRoot, ".github/actions/setup-environment/action.yml"),
+        "name: setup\n"
+      );
+      writeFile(
+        path.join(setupRoot, ".github/scripts/install-open-ontologies.sh"),
+        "#!/usr/bin/env bash\n"
+      );
+      return { baseSha: commitAll(setupRoot), directory, setupRoot };
+    };
+
+    const cleanFixture = writeFixture("cj-trusted-candidate-clean-");
+    const clean = runBash(script, {
+      cwd: cleanFixture.directory,
+      env: { TRUSTED_SHA: cleanFixture.baseSha },
+    });
+
+    expect(clean.status, clean.stderr).toBe(0);
+
+    const wrongHead = runBash(script, {
+      cwd: cleanFixture.directory,
+      env: { TRUSTED_SHA: "e".repeat(40) },
+    });
+
+    expect(wrongHead.status).toBe(1);
+    expect(wrongHead.stderr).toContain("HEAD does not match the base commit");
+
+    writeFile(path.join(cleanFixture.setupRoot, "untracked.txt"), "tamper\n");
+    const dirty = runBash(script, {
+      cwd: cleanFixture.directory,
+      env: { TRUSTED_SHA: cleanFixture.baseSha },
+    });
+
+    expect(dirty.status).toBe(1);
+    expect(dirty.stderr).toContain("not clean");
+    fs.rmSync(path.join(cleanFixture.setupRoot, "untracked.txt"));
+
+    const target = ".github/actions/setup-environment/action.yml";
+
+    git(cleanFixture.setupRoot, ["update-index", "--assume-unchanged", target]);
+    writeFile(path.join(cleanFixture.setupRoot, target), "name: tampered\n");
+    const assumed = runBash(script, {
+      cwd: cleanFixture.directory,
+      env: { TRUSTED_SHA: cleanFixture.baseSha },
+    });
+
+    expect(assumed.status).toBe(1);
+    expect(assumed.stderr).toContain("assume-unchanged");
+
+    const excludeFixture = writeFixture("cj-trusted-candidate-exclude-");
+
+    writeFile(
+      path.join(excludeFixture.setupRoot, ".git", "info", "exclude"),
+      "hidden.txt\n"
+    );
+    writeFile(path.join(excludeFixture.setupRoot, "hidden.txt"), "hidden\n");
+    const excluded = runBash(script, {
+      cwd: excludeFixture.directory,
+      env: { TRUSTED_SHA: excludeFixture.baseSha },
+    });
+
+    expect(excluded.status).toBe(1);
+    expect(excluded.stderr).toContain(".git/info/exclude");
+
+    const missingDirectory = temporaryDirectory(
+      "cj-trusted-candidate-missing-"
+    );
+    const missingRoot = path.join(missingDirectory, ".trusted-candidate-setup");
+
+    writeFile(
+      path.join(missingRoot, ".github/scripts/install-open-ontologies.sh"),
+      "#!/usr/bin/env bash\n"
+    );
+    const missingSha = commitAll(missingRoot);
+    const missing = runBash(script, {
+      cwd: missingDirectory,
+      env: { TRUSTED_SHA: missingSha },
+    });
+
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("Trusted candidate setup file is missing");
+  });
+
   it("candidate path invokes the real CLI directly and verifies evidence on a clean runner", () => {
     const candidate = jobBlock("vv-candidate");
     const verify = jobBlock("vv-candidate-verify");
@@ -868,6 +1075,7 @@ describe("CI dual-validator V&V workflow contract", () => {
 
     expect(candidateLines).toContain(`    if: \${{ ${PR_CONDITION} }}`);
     expect(candidate).not.toMatch(/path:\s*\.trusted\s*$/mu);
+    expect(candidate).toContain("path: .trusted-candidate-setup");
     expect(candidate).not.toMatch(/\brsync\b/u);
     expect(candidate).not.toContain("packages/verification/src/vv/");
     expect(candidate).not.toContain(".trusted-verifier");
@@ -897,9 +1105,21 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(
       stepBlock(candidate, "Run candidate build and six-stage V&V")
     ).toContain("GITHUB_PATH: /dev/null");
-    expect(stepBlock(candidate, "Setup environment")).toContain(
-      "GITHUB_PATH: /dev/null"
+    const candidateSetup = stepBlock(
+      candidate,
+      "Setup environment (trusted base action)"
     );
+
+    expect(candidateSetup).toContain(
+      "uses: ./.trusted-candidate-setup/.github/actions/setup-environment"
+    );
+    expect(candidateSetup).not.toContain("GITHUB_");
+    expect(candidateSetup).not.toContain("/dev/null");
+    expect(
+      candidateSetup
+        .split("\n")
+        .filter((line) => line.trimStart().startsWith("env:"))
+    ).toEqual([]);
 
     const runIndex = candidate.indexOf("Run candidate build and six-stage V&V");
     const clearIndex = candidate.indexOf("Clear stale V&V evidence");
@@ -1105,7 +1325,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     const runId = currentRunId();
     const realRun = path.join(reports, runId);
 
-    writeRunManifest(realRun, runId);
+    writeEvidenceRun(directory, runId);
     const fakeBin = path.join(directory, "fake-bin");
 
     writeFile(path.join(fakeBin, "node"), "#!/bin/sh\nexit 1\n");
@@ -1192,7 +1412,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     const freshId = currentRunId();
     const freshRun = path.join(reports, freshId);
 
-    writeRunManifest(freshRun, freshId);
+    writeEvidenceRun(directory, freshId);
     const fresh = runBash(script, {
       cwd: directory,
       env: { NODE_BIN: process.execPath },

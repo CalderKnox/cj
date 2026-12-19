@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createEvidenceWriter } from "./vv/evidence.js";
 import type { EnvironmentWorktree } from "./vv/harness/environment.js";
+import { STAGE_ORDER } from "./vv/stage-order.js";
 import type { StageName } from "./vv/stage-order.js";
 
 const root = process.cwd();
@@ -441,7 +442,7 @@ function makeManifest(
     schemaVersion: 1,
     runId,
     command: "all",
-    stages: ["detect", "test"],
+    stages: [...STAGE_ORDER],
     startedAt: iso,
     writtenAt: iso,
     cwd: "/repo",
@@ -508,7 +509,7 @@ function writeEvidenceChain(
   reportsDir: string,
   runId: string,
   manifest: EvidenceManifestFixture = makeManifest(runId),
-  stages: readonly StageName[] = ["detect", "test"]
+  stages: readonly StageName[] = STAGE_ORDER
 ) {
   const runDir = path.join(reportsDir, runId);
   const writer = createEvidenceWriter({
@@ -1258,7 +1259,7 @@ describe("shared evidence freshness and manifest validation", () => {
     const reports = path.join(directory, ".vv", "reports");
     const runId = freshRunId();
 
-    writeEvidenceRun(reports, runId);
+    writeEvidenceChain(reports, runId);
     const started = String(Math.floor(Date.now() / 1000));
     const invocation = runEvidenceVerifier(directory, [
       "--reports-dir",
@@ -1485,7 +1486,7 @@ describe("shared evidence freshness and manifest validation", () => {
         expected: "does not match expected",
         label: "expected commit mismatch",
         setup: (_directory, reports, runId) => {
-          writeEvidenceRun(reports, runId);
+          writeEvidenceChain(reports, runId);
         },
       },
       {
@@ -1496,7 +1497,7 @@ describe("shared evidence freshness and manifest validation", () => {
           const manifest = makeManifest(runId);
 
           manifest.environment.git.dirty = true;
-          writeEvidenceRun(reports, runId, manifest);
+          writeEvidenceChain(reports, runId, manifest);
         },
       },
       {
@@ -1593,6 +1594,89 @@ describe("shared evidence freshness and manifest validation", () => {
 
     expect(stage.status, stage.stderr).toBe(0);
     expect(stage.stdout).toContain(`evidence=${runId}`);
+  }, 30_000);
+
+  it("rejects manifest-only and partial evidence chains in the shared verifier", () => {
+    const manifestOnlyDirectory = temporaryDirectory(
+      "cj-evidence-manifest-only-"
+    );
+    const manifestOnlyReports = path.join(
+      manifestOnlyDirectory,
+      ".vv",
+      "reports"
+    );
+    const manifestOnlyRunId = freshRunId();
+
+    writeEvidenceRun(manifestOnlyReports, manifestOnlyRunId);
+
+    const manifestOnly = runEvidenceVerifier(manifestOnlyDirectory, [
+      "--reports-dir",
+      ".vv/reports",
+      "--mode",
+      "clean",
+      "--expected-commit",
+      COMMIT,
+    ]);
+
+    expect(manifestOnly.status).toBe(1);
+    expect(manifestOnly.stderr).toContain("No V&V stage artifacts found");
+    expect(manifestOnly.stdout.trim()).toBe("");
+
+    const invocation = runEvidenceVerifier(manifestOnlyDirectory, [
+      "--reports-dir",
+      ".vv/reports",
+      "--mode",
+      "invocation",
+      "--start-epoch",
+      String(Math.floor(Date.now() / 1000)),
+    ]);
+
+    expect(invocation.status).toBe(1);
+    expect(invocation.stderr).toContain("No V&V stage artifacts found");
+
+    const partialDirectory = temporaryDirectory(
+      "cj-evidence-partial-declared-"
+    );
+    const partialReports = path.join(partialDirectory, ".vv", "reports");
+    const partialRunId = freshRunId();
+    const partialManifest = makeManifest(partialRunId, { stages: ["detect"] });
+
+    writeEvidenceChain(partialReports, partialRunId, partialManifest, [
+      "detect",
+    ]);
+
+    const partialDeclared = runEvidenceVerifier(partialDirectory, [
+      "--reports-dir",
+      ".vv/reports",
+      "--mode",
+      "clean",
+      "--expected-commit",
+      COMMIT,
+    ]);
+
+    expect(partialDeclared.status).toBe(1);
+    expect(partialDeclared.stderr).toContain("must declare all six stages");
+    expect(partialDeclared.stderr).toContain("test");
+
+    const missingDirectory = temporaryDirectory("cj-evidence-missing-stage-");
+    const missingReports = path.join(missingDirectory, ".vv", "reports");
+    const missingRunId = freshRunId();
+
+    writeEvidenceChain(missingReports, missingRunId);
+    fs.rmSync(path.join(missingReports, missingRunId, "03-verify.json"));
+
+    const missingStage = runEvidenceVerifier(missingDirectory, [
+      "--reports-dir",
+      ".vv/reports",
+      "--mode",
+      "clean",
+      "--expected-commit",
+      COMMIT,
+    ]);
+
+    expect(missingStage.status).toBe(1);
+    expect(missingStage.stderr).toContain("Missing declared V&V artifact");
+    expect(missingStage.stderr).toContain("03-verify.json");
   }, 30_000);
 
   it("rejects minimal and partial manifests in both evidence scripts", () => {
@@ -2573,6 +2657,34 @@ describe("setup-environment tool platform boundary", () => {
     const script = read(".github/scripts/install-open-ontologies.sh");
 
     expect(action).toContain("install-open-ontologies.sh");
+    expect(action).toContain(
+      'bash "${{ github.action_path }}/../../scripts/install-open-ontologies.sh"'
+    );
+    expect(action).not.toContain(
+      "bash .github/scripts/install-open-ontologies.sh"
+    );
+    for (const checkout of [".", ".trusted", ".trusted-candidate-setup"]) {
+      const actionPath = path.resolve(
+        root,
+        checkout,
+        ".github",
+        "actions",
+        "setup-environment"
+      );
+
+      expect(
+        path.resolve(actionPath, "../../scripts/install-open-ontologies.sh"),
+        checkout
+      ).toBe(
+        path.resolve(
+          root,
+          checkout,
+          ".github",
+          "scripts",
+          "install-open-ontologies.sh"
+        )
+      );
+    }
     expect(action).toContain("OPEN_ONTOLOGIES_VERSION: v2.1.0");
     expect(action).toContain(
       "OPEN_ONTOLOGIES_ASSET: open-ontologies-x86_64-unknown-linux-gnu"
@@ -2608,7 +2720,9 @@ describe("reusable CI trust boundary and release policy contract", () => {
     expect(candidate).toContain("name: vv-evidence-candidate");
     expect(gate).toContain("name: vv-evidence-trusted");
     expect(gate).not.toContain("vv-evidence-candidate");
-    expect(commentless(candidate)).not.toContain(".trusted");
+    expect(commentless(candidate)).not.toMatch(
+      /\.trusted(?!-candidate-setup)/u
+    );
     expect(commentless(candidate)).not.toContain("CJ_VV_TRUSTED_BASELINE");
     expect(commentless(verify)).not.toContain("Checkout candidate");
     expect(commentless(verify)).not.toContain("pnpm run vv");
@@ -2719,6 +2833,7 @@ describe("reusable CI trust boundary and release policy contract", () => {
 
     const verifyNames = [
       "Resolve and validate the tag",
+      "Setup environment",
       "Run six-stage V&V",
       "Verify V&V evidence run",
       "Pack the CLI",
@@ -2739,10 +2854,16 @@ describe("reusable CI trust boundary and release policy contract", () => {
     expect(verifyIndexes).toEqual([...verifyIndexes].sort((a, b) => a - b));
 
     const tagStep = stepRun(verifyJob, "Resolve and validate the tag");
+    const tagIndex = verifyJob.indexOf("- name: Resolve and validate the tag");
+    const setupIndex = verifyJob.indexOf("- name: Setup environment");
 
+    expect(tagIndex).toBeGreaterThan(-1);
+    expect(setupIndex).toBeGreaterThan(tagIndex);
     expect(tagStep).toContain('if [ "${tag}" != "v${version}" ]');
     expect(tagStep).toContain("git merge-base --is-ancestor");
     expect(tagStep).toContain('echo "commit=${commit}"');
+    expect(tagStep).not.toContain("pnpm");
+    expect(tagStep).not.toContain("npm ");
 
     const publishNames = [
       "Download release candidate",

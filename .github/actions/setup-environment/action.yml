@@ -73,4 +73,4 @@ runs:
         OPEN_ONTOLOGIES_VERSION: v2.1.0
         OPEN_ONTOLOGIES_ASSET: open-ontologies-x86_64-unknown-linux-gnu
         OPEN_ONTOLOGIES_SHA256: ead03c7148a66ea0fe01cbdaa289d47361c2a4d54619a60f805a72a2c57e81bb
-      run: bash .github/scripts/install-open-ontologies.sh
+      run: bash "${{ github.action_path }}/../../scripts/install-open-ontologies.sh"

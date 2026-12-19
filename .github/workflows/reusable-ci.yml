@@ -13,11 +13,16 @@ name: Reusable CI
 #   `ontology/facts` remain the subject under test. Push / workflow_dispatch /
 #   future scheduled runs execute only this path, against the unmodified commit.
 # - Candidate V&V (`vv-candidate`): checks out the candidate commit unmodified
-#   and invokes the candidate build + `packages/verification/dist/vv/cli.js all`
-#   directly (not the candidate `vv` / `build` npm scripts), exercising the
-#   candidate validator, config and real CLI entry point. Its evidence is
-#   verified on a separate clean runner (`vv-candidate-verify`) using only the
-#   base commit's assertion script.
+#   as the subject under test. Toolchain provisioning does not execute candidate
+#   repository code: the base commit's setup-environment action is checked out
+#   at `.trusted-candidate-setup`, verified (HEAD matches base, clean, all
+#   tracked entries regular, no repo exclude), invoked without `GITHUB_*`
+#   overrides, and deleted before any candidate build or V&V. Then it invokes
+#   the candidate build + `packages/verification/dist/vv/cli.js all` directly
+#   (not the candidate `vv` / `build` npm scripts), exercising the candidate
+#   validator, config and real CLI entry point. Its evidence is verified on a
+#   separate clean runner (`vv-candidate-verify`) using only the base commit's
+#   assertion script.
 #
 # Each path runs the six stages in one process to produce one cumulative
 # SHA-256 evidence chain. Stale `.vv` output is removed before each invocation;
@@ -35,12 +40,12 @@ name: Reusable CI
 # Threat model boundary (explicit, verified by contract tests):
 # - Same-runner candidate V&V is not a hostile-code sandbox. Candidate
 #   business source and tests execute in the V&V judge process on the same
-#   runner as the trusted judge. PATH resets, disabled GITHUB_ENV/GITHUB_PATH,
-#   absolute node paths and separate work directories reduce accidental or
-#   PATH-based redirection; they do not stop malicious code from finding
-#   runner file-command paths, modifying system binaries or leaving background
-#   processes that influence later steps of the same job (including trusted
-#   evidence upload).
+#   runner as the trusted judge. Trusted-base setup provisioning, PATH resets,
+#   disabled GITHUB_ENV/GITHUB_PATH in candidate run steps, absolute node paths
+#   and separate work directories reduce accidental or PATH-based redirection;
+#   they do not stop malicious code from finding runner file-command paths,
+#   modifying system binaries or leaving background processes that influence
+#   later steps of the same job (including trusted evidence upload).
 # - Hostile PRs are out of scope for the current same-runner design. Review,
 #   CODEOWNERS and branch protection are the boundary before code reaches main.
 # - If hostile PRs become in scope, run untrusted jobs on a dedicated isolated
@@ -320,17 +325,73 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
 
-      - name: Setup environment
-        uses: ./.github/actions/setup-environment
+      # Candidate-controlled paths must be removed before the trusted base
+      # checkouts so checkout cannot follow a symlink.
+      - name: Remove candidate-controlled trusted setup path
+        run: |
+          set -euo pipefail
+          if [ -L .trusted-candidate-setup ] || [ -e .trusted-candidate-setup ]; then
+            rm -rf -- .trusted-candidate-setup
+          fi
+
+      - name: Checkout trusted candidate setup action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          path: .trusted-candidate-setup
+          persist-credentials: false
+
+      - name: Verify trusted candidate setup checkout
         env:
-          GITHUB_ENV: /dev/null
-          GITHUB_OUTPUT: /dev/null
-          GITHUB_PATH: /dev/null
-          GITHUB_STEP_SUMMARY: /dev/null
+          TRUSTED_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [ -L .trusted-candidate-setup ] || [ ! -d .trusted-candidate-setup ]; then
+            echo "::error::Trusted candidate setup checkout is missing or not a regular directory; refusing to continue." >&2
+            exit 1
+          fi
+          if [ "$(git -C .trusted-candidate-setup rev-parse HEAD)" != "$TRUSTED_SHA" ]; then
+            echo "::error::Trusted candidate setup checkout HEAD does not match the base commit; refusing to continue." >&2
+            exit 1
+          fi
+          if [ -n "$(git -C .trusted-candidate-setup status --porcelain --untracked-files=all)" ]; then
+            echo "::error::Trusted candidate setup checkout is not clean; refusing to continue." >&2
+            exit 1
+          fi
+          ls_files_tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/trusted-candidate-setup-ls-files.$$.txt"
+          trap 'rm -f -- "$ls_files_tmp"' EXIT
+          git -C .trusted-candidate-setup ls-files -v > "$ls_files_tmp"
+          if grep -qv '^H ' "$ls_files_tmp"; then
+            echo "::error::Trusted candidate setup checkout has assume-unchanged or skip-worktree entries; refusing to continue." >&2
+            exit 1
+          fi
+          if [ -f .trusted-candidate-setup/.git/info/exclude ] && grep -qv '^[[:space:]]*\(#\|$\)' .trusted-candidate-setup/.git/info/exclude; then
+            echo "::error::Trusted candidate setup checkout has unexpected .git/info/exclude entries; refusing to continue." >&2
+            exit 1
+          fi
+          for file in .trusted-candidate-setup/.github/actions/setup-environment/action.yml .trusted-candidate-setup/.github/scripts/install-open-ontologies.sh; do
+            if [ -L "$file" ] || [ ! -f "$file" ]; then
+              echo "::error::Trusted candidate setup file is missing or not a regular file: $file" >&2
+              exit 1
+            fi
+          done
+
+      # Provision the candidate job toolchain from the trusted base action.
+      # Real GITHUB_* command files stay enabled so toolchain PATH writes work;
+      # candidate run steps neutralize them explicitly with /dev/null and env -u.
+      - name: Setup environment (trusted base action)
+        uses: ./.trusted-candidate-setup/.github/actions/setup-environment
         with:
           node-version: ${{ inputs.node-version }}
           pnpm-version: ${{ inputs.pnpm-version }}
           install-open-ontologies: ${{ inputs.install-open-ontologies }}
+
+      # The base setup checkout is no longer needed once setup has completed;
+      # remove it before any candidate build or V&V code can run.
+      - name: Remove trusted candidate setup checkout
+        run: |
+          set -euo pipefail
+          rm -rf -- .trusted-candidate-setup
 
       - name: Record V&V invocation
         id: vv_invocation
