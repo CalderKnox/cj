@@ -10,6 +10,7 @@ import type { LaneFinding, LaneSummary } from "../lanes.js";
 export interface CorpusCapabilities {
   differential?: boolean;
   differentialReason?: string;
+  expectedDivergence?: boolean;
 }
 
 /** 测试 lane 消费的最小语料 case 形状。 */

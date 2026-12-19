@@ -1138,10 +1138,57 @@ describe("V&V evidence writer persistence", () => {
     const configHash = hashJson(makeConfig());
     const corpusHash = hashCorpus(CASES);
     const writer = createEvidenceWriter({ outDir, configHash, corpusHash });
-    const manifest = { configHash, corpusHash, stages: ["detect"] };
+    const contentHash = sha256("hardening-worktree");
+    const meta = {
+      schemaVersion: 1,
+      configHash,
+      corpusHash,
+      toolVersion: null,
+    };
+    const manifest = {
+      schemaVersion: 1,
+      runId: "2026-01-01T00-00-00-000Z",
+      command: "detect",
+      stages: ["detect"],
+      startedAt: NOW.toISOString(),
+      cwd: outDir,
+      configHash,
+      corpusHash,
+      contentHash,
+      strict: true,
+      options: {
+        updateBaseline: false,
+        baseline: null,
+        approver: null,
+        note: null,
+      },
+      environment: {
+        node: "v-test",
+        platform: "test",
+        arch: "test",
+        timezone: "UTC",
+        package: { name: "cj", version: "test" },
+        toolVersions: {},
+        git: {
+          available: true,
+          commit: "a".repeat(40),
+          branch: "main",
+          dirty: false,
+          reason: null,
+        },
+        worktree: {
+          available: true,
+          digestVersion: "cj-worktree-v2" as const,
+          hash: contentHash,
+          files: 0,
+          reason: null,
+        },
+      },
+      cases: [],
+    };
     const manifestFile = path.join(outDir, "run-manifest.json");
     const stageFile = path.join(outDir, "01-detect.json");
-    const detect = { stage: "detect", status: "pass" };
+    const detect = { stage: "detect", status: "pass", meta };
 
     const initial = writer.chainHash;
     fs.mkdirSync(manifestFile);

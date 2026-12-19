@@ -410,13 +410,13 @@ describe("V&V CLI skip and stale evidence hardening", () => {
   });
 
   it("marks partial all runs as non-passing and reports skipped stages", async () => {
-    const cwd = prepareCwd();
+    const cwd = prepareGitCwd();
     const outDir = path.join(cwd, "partial");
     const io = makeIo();
     const code = await runVvCli(
       ["all", "--out", outDir, "--skip", "confirm"],
       io,
-      depsFor(cwd)
+      depsFor(cwd, { environment: collectEnvironment({ cwd }) })
     );
 
     expect(code).toBe(1);
@@ -437,7 +437,7 @@ describe("V&V CLI skip and stale evidence hardening", () => {
   });
 
   it("removes stale stage artifacts when --force reuses a directory", async () => {
-    const cwd = prepareCwd();
+    const cwd = prepareGitCwd();
     const outDir = path.join(cwd, "reuse");
 
     fs.mkdirSync(outDir, { recursive: true });
@@ -451,7 +451,7 @@ describe("V&V CLI skip and stale evidence hardening", () => {
     const code = await runVvCli(
       ["detect", "--out", outDir, "--force"],
       makeIo(),
-      depsFor(cwd)
+      depsFor(cwd, { environment: collectEnvironment({ cwd }) })
     );
 
     expect(code).toBe(0);
@@ -464,7 +464,7 @@ describe("V&V CLI skip and stale evidence hardening", () => {
   });
 
   it("binds the default report directory to the manifest runId across a clock tick", async () => {
-    const cwd = prepareCwd();
+    const cwd = prepareGitCwd();
     let calls = 0;
     const tickingNow = () => {
       const value = calls === 0 ? NOW : LATER;
@@ -473,7 +473,7 @@ describe("V&V CLI skip and stale evidence hardening", () => {
     };
     const io = makeIo();
     const code = await runVvCli(["detect", "--json"], io, {
-      ...depsFor(cwd),
+      ...depsFor(cwd, { environment: collectEnvironment({ cwd }) }),
       now: tickingNow,
     });
 

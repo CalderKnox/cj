@@ -56,6 +56,8 @@ export interface TestRunnerResult {
   fileResults?: readonly TestFileResult[];
   command?: readonly string[] | null;
   exitCode?: number | null;
+  exitSignal?: string | null;
+  spawnError?: { code: string; message: string } | null;
   timedOut?: boolean;
   durationMs?: number;
   stdout?: string;
@@ -113,15 +115,28 @@ export function runVitest(options: RunVitestOptions = {}) {
     });
 
     const durationMs = roundMs(performance.now() - started);
-
     const timedOut =
       spawnErrorCode(child.error) === "ETIMEDOUT" || child.signal === "SIGTERM";
+    const exitSignal = child.signal ?? null;
+    const spawnError = child.error
+      ? {
+          code: spawnErrorCode(child.error) ?? "spawn-error",
+          message: child.error.message,
+        }
+      : null;
 
     const stdout = tail(child.stdout ?? "");
     const stderr = tail(child.stderr ?? "");
     const report = readReport(reportPath);
 
     if (!report) {
+      const missingReason = timedOut
+        ? `Test suite timed out after ${timeoutMs}ms`
+        : exitSignal === null
+          ? spawnError === null
+            ? "Vitest did not produce a JSON report"
+            : `Vitest failed to start (${spawnError.code}): ${spawnError.message}`
+          : `Vitest terminated by signal ${exitSignal}`;
       const missing: TestRunnerResult = {
         status: "fail",
         summary: {
@@ -137,26 +152,35 @@ export function runVitest(options: RunVitestOptions = {}) {
         failedTests: [],
         command,
         exitCode: child.status,
+        exitSignal,
+        spawnError,
         timedOut,
         durationMs,
         stdout,
         stderr,
         error: {
-          code: timedOut ? "test-timeout" : "missing-test-report",
-          message: timedOut
-            ? `Test suite timed out after ${timeoutMs}ms`
-            : "Vitest did not produce a JSON report",
+          code: timedOut
+            ? "test-timeout"
+            : exitSignal === null
+              ? spawnError === null
+                ? "missing-test-report"
+                : "test-runner-failed"
+              : "test-abnormal-exit",
+          message: missingReason,
         },
       };
 
       return missing;
     }
 
-    const total = numberOr(report.numTotalTests, 0);
-    const passedCount = numberOr(report.numPassedTests, 0);
-    const failedCount = numberOr(report.numFailedTests, 0);
-    const pending = numberOr(report.numPendingTests, 0);
-    const todo = numberOr(report.numTodoTests, 0);
+    const counts = readReportCounts(report);
+    const fieldIssues = validateReportFields(report);
+    const invalidReasons = [...counts.issues, ...fieldIssues];
+    const total = counts.total;
+    const passedCount = counts.passed;
+    const failedCount = counts.failed;
+    const pending = counts.pending;
+    const todo = counts.todo;
 
     // worker 中断时，尚未开始的测试可能计入 total 却不计入 pending。
     // 只有明确通过或失败的测试才能计入执行数。
@@ -177,7 +201,12 @@ export function runVitest(options: RunVitestOptions = {}) {
       fileResults.reduce((sum, file) => sum + file.tests, 0) === total;
 
     let error: TestRunnerResult["error"] = null;
-    if (skipped > 0) {
+    if (invalidReasons.length > 0) {
+      error = {
+        code: "invalid-test-report",
+        message: `Vitest report is malformed: ${invalidReasons.join("; ")}`,
+      };
+    } else if (skipped > 0) {
       error = {
         code: "skipped-tests",
         message: `${skipped} skipped / todo test(s) are not allowed`,
@@ -195,7 +224,22 @@ export function runVitest(options: RunVitestOptions = {}) {
         code: "insufficient-tests",
         message: `Expected at least ${minTests} executed tests, found ${executed}`,
       };
-    } else if (timedOut || child.status !== 0 || !reportSuccess) {
+    } else if (timedOut) {
+      error = {
+        code: "test-timeout",
+        message: `Test suite timed out after ${timeoutMs}ms`,
+      };
+    } else if (exitSignal !== null) {
+      error = {
+        code: "test-abnormal-exit",
+        message: `Vitest terminated by signal ${exitSignal}`,
+      };
+    } else if (spawnError !== null) {
+      error = {
+        code: "test-runner-failed",
+        message: `Vitest failed to start (${spawnError.code}): ${spawnError.message}`,
+      };
+    } else if (child.status !== 0 || !reportSuccess) {
       error = {
         code: "tests-failed",
         message: `${failedCount} test(s) failed`,
@@ -219,6 +263,8 @@ export function runVitest(options: RunVitestOptions = {}) {
       fileResults,
       command,
       exitCode: child.status,
+      exitSignal,
+      spawnError,
       timedOut,
       durationMs,
       stdout,
@@ -260,6 +306,8 @@ function failure(
     fileResults: [],
     command,
     exitCode: null,
+    exitSignal: null,
+    spawnError: null,
     timedOut: false,
     durationMs: 0,
     stdout: "",
@@ -268,6 +316,83 @@ function failure(
   };
 
   return result;
+}
+
+function readReportCounts(report: JsonRecord) {
+  const fields = {
+    total: "numTotalTests",
+    passed: "numPassedTests",
+    failed: "numFailedTests",
+    pending: "numPendingTests",
+    todo: "numTodoTests",
+  } as const;
+  const values = { total: 0, passed: 0, failed: 0, pending: 0, todo: 0 };
+  const issues: string[] = [];
+
+  for (const [key, field] of Object.entries(fields)) {
+    const value = report[field];
+
+    if (
+      typeof value !== "number" ||
+      !Number.isSafeInteger(value) ||
+      value < 0
+    ) {
+      issues.push(`${field} must be a non-negative integer`);
+      continue;
+    }
+
+    // SAFETY: fields enumerates the same keys as values, so the assignment stays within the count record.
+    values[key as keyof typeof values] = value;
+  }
+
+  if (typeof report.success !== "boolean") {
+    issues.push("success must be a boolean");
+  }
+
+  return { ...values, issues };
+}
+
+function validateReportFields(report: JsonRecord) {
+  const issues: string[] = [];
+  const files = report.testResults;
+
+  if (!Array.isArray(files)) {
+    issues.push("testResults must be an array");
+    return issues;
+  }
+
+  for (const [fileIndex, file] of files.entries()) {
+    if (!isRecord(file)) {
+      issues.push(`testResults[${fileIndex}] must be an object`);
+      continue;
+    }
+
+    if (
+      typeof file.name !== "string" &&
+      typeof file.testFilePath !== "string"
+    ) {
+      issues.push(
+        `testResults[${fileIndex}] must include a string name or testFilePath`
+      );
+    }
+
+    if (!Array.isArray(file.assertionResults)) {
+      issues.push(
+        `testResults[${fileIndex}].assertionResults must be an array`
+      );
+      continue;
+    }
+
+    for (const [assertionIndex, assertion] of file.assertionResults.entries()) {
+      if (!isRecord(assertion) || typeof assertion.status !== "string") {
+        issues.push(
+          `testResults[${fileIndex}].assertionResults[${assertionIndex}] must be an object with string status`
+        );
+      }
+    }
+  }
+
+  return issues;
 }
 
 function readReport(file: string) {
@@ -373,10 +498,6 @@ function assertionStatus(value: JsonSerializable) {
   const assertion = recordOf(value);
 
   return typeof assertion.status === "string" ? assertion.status : null;
-}
-
-function numberOr(value: JsonSerializable | undefined, fallback: number) {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
 function stringOrNull(value: JsonSerializable | undefined) {

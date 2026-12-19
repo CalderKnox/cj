@@ -1,3 +1,5 @@
+/* oxlint-disable landmines/no-explicit-return-types, anti-slop/require-safety-comment-for-type-assertion, jsdoc-js/require-jsdoc -- evidence verifier parses untrusted manifests and stage payloads at one boundary and pins explicit contracts */
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -7,6 +9,7 @@ import { normalizeRepoRelativePath } from "./config.js";
 import {
   collectGit,
   collectWorktree,
+  evaluateWorktreeRevalidation,
   WORKTREE_DIGEST_VERSION,
 } from "./harness/environment.js";
 import type {
@@ -32,6 +35,31 @@ export const EVIDENCE_SCHEMA_VERSION = 1;
 const MANIFEST_FILE = "run-manifest.json";
 const SUMMARY_FILE = "summary.md";
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
+const STAGE_EVIDENCE_KEYS = new Set([
+  "schemaVersion",
+  "stage",
+  "payloadHash",
+  "chainHash",
+  "artifact",
+  "writtenAt",
+  "worktreeDigestVersion",
+]);
+
+/** 未签名 SHA-256 证据链的能力边界说明；写入报告元数据与代码注释。 */
+export const EVIDENCE_INTEGRITY_NOTICE =
+  "The unsigned SHA-256 chain detects internal inconsistency and partial tampering only. " +
+  "It does not defend against an attacker who can rewrite every file and recompute every hash. " +
+  "Authenticity requires signatures or external provenance.";
+
+/** 验证结果里附带的完整性元数据。 */
+export const EVIDENCE_INTEGRITY_METADATA = {
+  algorithm: "sha256-chain",
+  signed: false,
+  consistencyOnly: true,
+  authenticity: "none",
+  notice: EVIDENCE_INTEGRITY_NOTICE,
+} as const;
 
 /** 单个阶段产物上的证据信封。 */
 export interface StageEvidence {
@@ -614,15 +642,15 @@ function requireHash(
 ) {
   const value = record[key];
 
-  if (
-    typeof value !== "string" ||
-    value.length !== 64 ||
-    ![...value].every(
-      (char) => (char >= "0" && char <= "9") || (char >= "a" && char <= "f")
-    )
-  ) {
+  if (!isSha256Hex(value)) {
     invalidManifest(file, `${prefix}${key} must be a sha256 hex digest`);
   }
+}
+
+/** 严格校验小写 SHA-256 十六进制摘要。 */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- validation accepts untrusted evidence fields
+export function isSha256Hex(value: unknown): value is string {
+  return typeof value === "string" && SHA256_HEX_PATTERN.test(value);
 }
 
 function requireTimestamp(record: ManifestObject, key: string, file: string) {
@@ -1256,15 +1284,17 @@ export function createEvidenceWriter({
     },
 
     writeSummary(markdown) {
-      fs.writeFileSync(path.join(outDir, SUMMARY_FILE), markdown, "utf-8");
+      const file = path.join(outDir, SUMMARY_FILE);
 
-      return path.join(outDir, SUMMARY_FILE);
+      writeTextAtomic(file, markdown);
+
+      return file;
     },
 
     writeText(name, contents) {
       const target = resolveEvidenceFile(outDir, name);
 
-      fs.writeFileSync(target, contents, "utf-8");
+      writeTextAtomic(target, contents);
 
       return target;
     },
@@ -1294,6 +1324,12 @@ export function validateStageEvidence(
     invalidStageEvidence(file, "evidence must be an object");
   }
 
+  for (const key of Object.keys(evidence)) {
+    if (!STAGE_EVIDENCE_KEYS.has(key)) {
+      invalidStageEvidence(file, `evidence has unknown field: ${key}`);
+    }
+  }
+
   if (Reflect.get(evidence, "schemaVersion") !== EVIDENCE_SCHEMA_VERSION) {
     invalidStageEvidence(file, "evidence.schemaVersion must be 1");
   }
@@ -1309,7 +1345,7 @@ export function validateStageEvidence(
   for (const key of ["payloadHash", "chainHash"]) {
     const digest = Reflect.get(evidence, key);
 
-    if (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)) {
+    if (!isSha256Hex(digest)) {
       invalidStageEvidence(file, `evidence.${key} must be a sha256 hex digest`);
     }
   }
@@ -1356,23 +1392,117 @@ function isValidStageEvidence(value: unknown, stage: StageName) {
   }
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- validation intentionally accepts untrusted evidence
+function isValidStageEnvelope(value: unknown, stage: StageName) {
+  try {
+    validateStageEvidence(value, stage, stageFile(stage), {
+      checkPayload: false,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // oxlint-disable-next-line landmines/no-explicit-return-types -- throwing validator narrows the loaded artifact
 function invalidStageEvidence(file: string, reason: string): never {
   throw new Error(`Invalid stage evidence ${file}: ${reason}`);
 }
 
-/** 从证据目录加载所有已知阶段产物（缺失的阶段不出现在结果里）。 */
-export function loadArtifacts(outDir: string) {
+/** 证据验证选项；未提供的锚点不做对应绑定比较。 */
+export interface EvidenceVerificationOptions {
+  configHash?: string;
+  corpusHash?: string;
+  expectedCwd?: string | null;
+  expectedRunId?: string | null;
+  requiredStages?: readonly StageName[];
+  validateManifestSchema?: boolean;
+  checkWorktreeDigest?: boolean | "when-present";
+  requireArtifactMeta?: boolean;
+  requireDeclaredStages?: boolean;
+  requireManifest?: boolean;
+  expectedEnvironment?: VvEnvironment | null;
+  expectedManifestDigest?: string | null;
+  expectedChainHash?: string | null;
+}
+
+/** 验证通过后的链信息。 */
+export interface VerifiedEvidenceChain {
+  genesis: string;
+  chainHash: string;
+  steps: EvidenceChainStep[];
+}
+
+/** 证据验证结果。 */
+export interface EvidenceVerificationResult {
+  ok: boolean;
+  issues: JsonValue[];
+  outDir: string;
+  artifacts: ArtifactMap;
+  manifest: EvidenceManifest | null;
+  chain: VerifiedEvidenceChain | null;
+  integrity: typeof EVIDENCE_INTEGRITY_METADATA;
+}
+
+/** 验证通过后的证据集合。 */
+export interface VerifiedEvidence {
+  ok: true;
+  outDir: string;
+  manifest: EvidenceManifest;
+  artifacts: ArtifactMap;
+  chain: VerifiedEvidenceChain;
+  integrity: typeof EVIDENCE_INTEGRITY_METADATA;
+}
+
+/** fail-closed 验证失败；携带结构化问题列表供 CLI 生成拒绝结果。 */
+export class EvidenceVerificationError extends Error {
+  readonly issues: JsonValue[];
+  readonly result: EvidenceVerificationResult;
+
+  constructor(result: EvidenceVerificationResult) {
+    const codes = result.issues
+      .map((issue) =>
+        typeof issue === "object" &&
+        issue !== null &&
+        !Array.isArray(issue) &&
+        typeof Reflect.get(issue, "code") === "string"
+          ? String(Reflect.get(issue, "code"))
+          : typeof issue === "object" &&
+              issue !== null &&
+              !Array.isArray(issue) &&
+              typeof Reflect.get(issue, "stage") === "string"
+            ? `${String(Reflect.get(issue, "stage"))}:${String(Reflect.get(issue, "field") ?? "issue")}`
+            : "invalid-evidence"
+      )
+      .join(", ");
+
+    super(
+      `Evidence verification failed for ${result.outDir}: ${codes || "unknown issue"}`
+    );
+    this.name = "EvidenceVerificationError";
+    this.issues = result.issues;
+    this.result = result;
+  }
+}
+
+/**
+ * 只解析并做信封结构校验，不验证 payload / chain。
+ * 独立消费者必须在展示或决策前调用 verifyEvidenceDir（或等价验证）。
+ */
+export function loadUntrustedArtifacts(outDir: string): ArtifactMap {
+  const root = resolveEvidenceRoot(outDir);
   const artifacts: ArtifactMap = {};
 
   for (const stage of STAGE_ORDER) {
-    const file = path.join(outDir, stageFile(stage));
+    const file = path.join(root, stageFile(stage));
+    const entry = safeLstat(file);
 
-    if (!fs.existsSync(file)) {
+    if (entry === null) {
       continue;
     }
 
-    const parsed = readJsonFile<unknown>(file);
+    assertSafeEvidencePath(root, file, stageFile(stage));
+    const parsed = readJsonFileStable<unknown>(file);
 
     validateStageEvidence(parsed, stage, file, { checkPayload: false });
     artifacts[stage] = parsed;
@@ -1381,17 +1511,973 @@ export function loadArtifacts(outDir: string) {
   return artifacts;
 }
 
-/** 从证据目录加载运行清单；不存在时返回 null。 */
-export function loadManifest(outDir: string) {
-  const file = path.join(outDir, MANIFEST_FILE);
+/**
+ * 独立的 fail-closed 证据目录验证器。
+ *
+ * 校验 payload hash、链式 hash、manifest 绑定、工作树摘要版本、
+ * 声明阶段完整性、确认链记录与可选外部锚点；任何问题都会抛错。
+ */
+export function verifyEvidenceDir(
+  outDir: string,
+  options: EvidenceVerificationOptions = {}
+): VerifiedEvidence {
+  const result = collectEvidenceVerification(outDir, options);
 
-  if (!fs.existsSync(file)) {
+  if (!result.ok || !result.manifest || !result.chain) {
+    throw new EvidenceVerificationError(result);
+  }
+
+  return {
+    ok: true,
+    outDir: result.outDir,
+    manifest: result.manifest,
+    artifacts: result.artifacts,
+    chain: result.chain,
+    integrity: result.integrity,
+  };
+}
+
+/** 不会因完整性 / 绑定问题抛错的验证收集器；结构损坏仍然抛错。 */
+export function collectEvidenceVerification(
+  outDir: string,
+  options: EvidenceVerificationOptions = {}
+): EvidenceVerificationResult {
+  const root = resolveEvidenceRoot(outDir);
+  const artifacts = loadUntrustedArtifacts(root);
+  const manifestFile = path.join(root, MANIFEST_FILE);
+  const manifestEntry = safeLstat(manifestFile);
+  let manifest: EvidenceManifest | null = null;
+  let rawManifest: ManifestLike | null = null;
+
+  if (manifestEntry !== null) {
+    assertSafeEvidencePath(root, manifestFile, MANIFEST_FILE);
+    const parsed = readJsonFileStable<ManifestField>(manifestFile);
+
+    if (options.validateManifestSchema === false) {
+      if (!isRecord(parsed)) {
+        throw new Error(
+          `Cannot read evidence ${manifestFile}: expected a JSON object`
+        );
+      }
+
+      // SAFETY: legacy callers opted out of full schema validation; chain
+      // verification below still reads only configHash / corpusHash / stages
+      // through explicit runtime checks.
+      rawManifest = parsed as ManifestLike;
+      manifest = parsed as EvidenceManifest;
+    } else {
+      manifest = validateManifestDocument(parsed, manifestFile);
+      rawManifest = manifest;
+    }
+  } else if (options.requireManifest !== false) {
+    throw new Error(`run-manifest.json missing in ${outDir}`);
+  }
+
+  const issues: JsonValue[] = [];
+  const chain = verifyEvidenceChain(rawManifest, artifacts, issues);
+
+  verifyArtifactEntries(artifacts, rawManifest, options, issues);
+  verifyWorktreeDigest(options, rawManifest, artifacts, issues);
+  verifyDeclaredStages(rawManifest, artifacts, options, issues);
+  verifyExpectedBindings(rawManifest, options, issues);
+  verifyTrustedAnchors(manifest, chain, options, issues);
+
+  return {
+    ok: issues.length === 0,
+    issues,
+    outDir: root,
+    artifacts,
+    manifest,
+    chain,
+    integrity: EVIDENCE_INTEGRITY_METADATA,
+  };
+}
+
+function verifyEvidenceChain(
+  manifest: ManifestLike | null,
+  artifacts: ArtifactMap,
+  issues: JsonValue[]
+) {
+  const configHash =
+    manifest && typeof manifest.configHash === "string"
+      ? manifest.configHash
+      : null;
+  const corpusHash =
+    manifest && typeof manifest.corpusHash === "string"
+      ? manifest.corpusHash
+      : null;
+
+  if (manifest && configHash !== null && !isSha256Hex(configHash)) {
+    issues.push({
+      stage: "manifest",
+      field: "configHash",
+      expected: "sha256",
+      actual: configHash,
+      code: "invalid-manifest-binding",
+    });
+  }
+
+  if (manifest && corpusHash !== null && !isSha256Hex(corpusHash)) {
+    issues.push({
+      stage: "manifest",
+      field: "corpusHash",
+      expected: "sha256",
+      actual: corpusHash,
+      code: "invalid-manifest-binding",
+    });
+  }
+
+  if (!manifest || !isSha256Hex(configHash) || !isSha256Hex(corpusHash)) {
+    if (!manifest) {
+      issues.push({
+        stage: "manifest",
+        field: "present",
+        expected: true,
+        actual: null,
+        code: "missing-manifest",
+      });
+    }
+
     return null;
   }
 
-  const parsed = readJsonFile<ManifestField>(file);
+  const genesis = genesisHash({ configHash, corpusHash, manifest });
+  let current = genesis;
+  const steps: EvidenceChainStep[] = [];
+  let upstreamChain: {
+    genesis: string;
+    chainHash: string;
+    steps: EvidenceChainStep[];
+  } | null = null;
+
+  for (const stage of STAGE_ORDER) {
+    if (stage === "confirm") {
+      upstreamChain = {
+        genesis,
+        chainHash: current,
+        steps: steps.map((step) => ({ ...step })),
+      };
+    }
+
+    const artifact = artifacts[stage];
+
+    if (!artifact) {
+      continue;
+    }
+
+    const payloadHash = computePayloadHash(artifact);
+
+    if (!isValidStageEnvelope(artifact, stage)) {
+      issues.push({
+        stage,
+        field: "evidence",
+        expected: "valid-stage-evidence",
+        actual: null,
+        code: "invalid-stage-evidence",
+      });
+      continue;
+    }
+
+    if (!artifact.evidence) {
+      issues.push({
+        stage,
+        field: "evidence",
+        expected: true,
+        actual: null,
+        code: "missing-stage-evidence",
+      });
+      continue;
+    }
+
+    if (artifact.evidence.payloadHash !== payloadHash) {
+      issues.push({
+        stage,
+        field: "payloadHash",
+        expected: payloadHash,
+        actual: artifact.evidence.payloadHash ?? null,
+        code: "payload-hash-mismatch",
+      });
+    }
+
+    current = sha256(`${current}:${payloadHash}`);
+
+    if (artifact.evidence.chainHash !== current) {
+      issues.push({
+        stage,
+        field: "chainHash",
+        expected: current,
+        actual: artifact.evidence.chainHash ?? null,
+        code: "chain-hash-mismatch",
+      });
+    }
+
+    steps.push({ stage, payloadHash, chainHash: current });
+  }
+
+  verifyConfirmChainRecord(artifacts, upstreamChain, issues);
+
+  const chain: VerifiedEvidenceChain = {
+    genesis,
+    chainHash: current,
+    steps,
+  };
+
+  return chain;
+}
+
+function verifyArtifactEntries(
+  artifacts: ArtifactMap,
+  manifest: ManifestLike | null,
+  options: EvidenceVerificationOptions,
+  issues: JsonValue[]
+) {
+  const manifestConfig =
+    manifest && typeof manifest.configHash === "string"
+      ? manifest.configHash
+      : null;
+  const manifestCorpus =
+    manifest && typeof manifest.corpusHash === "string"
+      ? manifest.corpusHash
+      : null;
+
+  for (const stage of STAGE_ORDER) {
+    const artifact = artifacts[stage];
+
+    if (!artifact) {
+      continue;
+    }
+
+    if (artifact.stage !== undefined && artifact.stage !== stage) {
+      issues.push({
+        stage,
+        field: "stage",
+        expected: stage,
+        actual: artifact.stage,
+        code: "stage-mismatch",
+      });
+    }
+
+    if (!artifact.meta) {
+      if (options.requireArtifactMeta !== false) {
+        issues.push({
+          stage,
+          field: "meta",
+          expected: true,
+          actual: null,
+          code: "missing-artifact-meta",
+        });
+      }
+
+      continue;
+    }
+
+    if (
+      manifestConfig !== null &&
+      artifact.meta.configHash !== manifestConfig
+    ) {
+      issues.push({
+        stage,
+        field: "meta.configHash",
+        expected: manifestConfig,
+        actual: artifact.meta.configHash ?? null,
+        code: "artifact-binding-mismatch",
+      });
+    }
+
+    if (
+      manifestCorpus !== null &&
+      artifact.meta.corpusHash !== manifestCorpus
+    ) {
+      issues.push({
+        stage,
+        field: "meta.corpusHash",
+        expected: manifestCorpus,
+        actual: artifact.meta.corpusHash ?? null,
+        code: "artifact-binding-mismatch",
+      });
+    }
+  }
+}
+
+function verifyWorktreeDigest(
+  options: EvidenceVerificationOptions,
+  manifest: ManifestLike | null,
+  artifacts: ArtifactMap,
+  issues: JsonValue[]
+) {
+  if (options.checkWorktreeDigest === false) {
+    return;
+  }
+
+  if (
+    options.checkWorktreeDigest === "when-present" &&
+    !manifest?.environment?.worktree
+  ) {
+    return;
+  }
+
+  issues.push(...worktreeDigestBindingIssues(manifest, artifacts));
+}
+
+function verifyDeclaredStages(
+  manifest: ManifestLike | null,
+  artifacts: ArtifactMap,
+  options: EvidenceVerificationOptions,
+  issues: JsonValue[]
+) {
+  if (options.requireDeclaredStages !== false) {
+    const rawStages: unknown =
+      manifest === null ? undefined : Reflect.get(manifest, "stages");
+    const declared: Set<string> | null =
+      Array.isArray(rawStages) &&
+      rawStages.every((stage) => typeof stage === "string")
+        ? new Set(rawStages as string[])
+        : null;
+
+    if (declared !== null) {
+      for (const stage of STAGE_ORDER) {
+        if (declared.has(stage) && !artifacts[stage]) {
+          issues.push({
+            stage,
+            field: "artifact",
+            expected: stageFile(stage),
+            actual: null,
+            code: "missing-stage",
+          });
+        }
+
+        if (!declared.has(stage) && artifacts[stage]) {
+          issues.push({
+            stage,
+            field: "manifest.stages",
+            expected: [...declared],
+            actual: stage,
+            code: "undeclared-stage",
+          });
+        }
+      }
+    }
+  }
+
+  for (const stage of options.requiredStages ?? []) {
+    if (!artifacts[stage]) {
+      issues.push({
+        stage,
+        field: "artifact",
+        expected: stageFile(stage),
+        actual: null,
+        code: "missing-stage",
+      });
+    }
+  }
+}
+
+function verifyExpectedBindings(
+  manifest: ManifestLike | null,
+  options: EvidenceVerificationOptions,
+  issues: JsonValue[]
+) {
+  if (!manifest) {
+    return;
+  }
+
+  if (
+    options.configHash !== undefined &&
+    manifest.configHash !== options.configHash
+  ) {
+    issues.push({
+      stage: "manifest",
+      field: "configHash",
+      expected: options.configHash,
+      actual: manifest.configHash ?? null,
+      code: "config-hash-mismatch",
+    });
+  }
+
+  if (
+    options.corpusHash !== undefined &&
+    manifest.corpusHash !== options.corpusHash
+  ) {
+    issues.push({
+      stage: "manifest",
+      field: "corpusHash",
+      expected: options.corpusHash,
+      actual: manifest.corpusHash ?? null,
+      code: "corpus-hash-mismatch",
+    });
+  }
+
+  if (
+    options.expectedRunId != null &&
+    manifest.runId !== options.expectedRunId
+  ) {
+    issues.push({
+      stage: "manifest",
+      field: "runId",
+      expected: options.expectedRunId,
+      actual: manifest.runId ?? null,
+      code: "run-id-mismatch",
+    });
+  }
+
+  if (options.expectedCwd != null) {
+    const rawCwd: unknown = Reflect.get(manifest, "cwd");
+    const recorded = typeof rawCwd === "string" ? rawCwd : null;
+
+    if (
+      recorded === null ||
+      path.resolve(recorded) !== path.resolve(options.expectedCwd)
+    ) {
+      issues.push({
+        stage: "manifest",
+        field: "cwd",
+        expected: path.resolve(options.expectedCwd),
+        actual: recorded,
+        code: "cross-worktree",
+      });
+    }
+  }
+
+  if (options.expectedEnvironment) {
+    const git = evaluateGitBinding(manifest, options.expectedEnvironment.git);
+    const worktree = evaluateWorktreeBinding(
+      manifest,
+      options.expectedEnvironment.worktree
+    );
+
+    issues.push(...git.issues, ...worktree.issues);
+
+    const revalidation = evaluateWorktreeRevalidation(
+      manifest.environment?.worktree,
+      options.expectedEnvironment.worktree
+    );
+
+    issues.push(...revalidation);
+  }
+}
+
+function verifyTrustedAnchors(
+  manifest: ManifestLike | null,
+  chain: VerifiedEvidenceChain | null,
+  options: EvidenceVerificationOptions,
+  issues: JsonValue[]
+) {
+  if (options.expectedManifestDigest != null) {
+    const actual = manifest ? computeManifestDigest(manifest) : null;
+
+    if (!isSha256Hex(options.expectedManifestDigest)) {
+      issues.push({
+        stage: "manifest",
+        field: "expectedManifestDigest",
+        expected: "sha256",
+        actual: options.expectedManifestDigest,
+        code: "invalid-expected-digest",
+      });
+    } else if (actual !== options.expectedManifestDigest) {
+      issues.push({
+        stage: "manifest",
+        field: "digest",
+        expected: options.expectedManifestDigest,
+        actual,
+        code: "manifest-digest-mismatch",
+      });
+    }
+  }
+
+  if (options.expectedChainHash != null) {
+    const actual = chain?.chainHash ?? null;
+
+    if (!isSha256Hex(options.expectedChainHash)) {
+      issues.push({
+        stage: "chain",
+        field: "expectedChainHash",
+        expected: "sha256",
+        actual: options.expectedChainHash,
+        code: "invalid-expected-digest",
+      });
+    } else if (actual !== options.expectedChainHash) {
+      issues.push({
+        stage: "chain",
+        field: "chainHash",
+        expected: options.expectedChainHash,
+        actual,
+        code: "chain-hash-mismatch",
+      });
+    }
+  }
+}
+
+function verifyConfirmChainRecord(
+  artifacts: ArtifactMap,
+  expected: {
+    genesis: string;
+    chainHash: string;
+    steps: EvidenceChainStep[];
+  } | null,
+  issues: JsonValue[]
+) {
+  const confirm = artifacts.confirm;
+
+  if (!confirm) {
+    return;
+  }
+
+  if (expected === null) {
+    issues.push({
+      stage: "confirm",
+      field: "chain",
+      expected: "verified upstream chain",
+      actual: null,
+      code: "invalid-confirm-chain",
+    });
+    return;
+  }
+
+  const raw = confirm.chain;
+
+  if (raw === undefined || raw === null) {
+    issues.push({
+      stage: "confirm",
+      field: "chain",
+      expected: "recorded confirm chain",
+      actual: null,
+      code: "invalid-confirm-chain",
+    });
+    return;
+  }
+
+  if (!isRecord(raw)) {
+    issues.push({
+      stage: "confirm",
+      field: "chain",
+      expected: "object",
+      actual: typeof raw,
+      code: "invalid-confirm-chain",
+    });
+    return;
+  }
+
+  const rawGenesis: unknown = Reflect.get(raw, "genesis");
+  const rawChainHash: unknown = Reflect.get(raw, "chainHash");
+  const rawSteps: unknown = Reflect.get(raw, "steps");
+
+  if (
+    typeof rawGenesis !== "string" ||
+    !isSha256Hex(rawGenesis) ||
+    typeof rawChainHash !== "string" ||
+    !isSha256Hex(rawChainHash) ||
+    !Array.isArray(rawSteps)
+  ) {
+    issues.push({
+      stage: "confirm",
+      field: "chain",
+      expected: "valid chain record",
+      actual: null,
+      code: "invalid-confirm-chain",
+    });
+    return;
+  }
+
+  if (rawGenesis !== expected.genesis) {
+    issues.push({
+      stage: "confirm",
+      field: "chain.genesis",
+      expected: expected.genesis,
+      actual: rawGenesis,
+      code: "chain-hash-mismatch",
+    });
+  }
+
+  const upstreamOrder = STAGE_ORDER.slice(0, STAGE_ORDER.indexOf("confirm"));
+  const seen = new Set<StageName>();
+  const recordedStages: StageName[] = [];
+  let previousIndex = -1;
+  let running = expected.genesis;
+  let lastChainHash: string | null = null;
+
+  for (const [index, rawStep] of rawSteps.entries()) {
+    if (!isRecord(rawStep)) {
+      issues.push({
+        stage: "confirm",
+        field: `chain.steps[${index}]`,
+        expected: "object",
+        actual: null,
+        code: "invalid-confirm-chain",
+      });
+      continue;
+    }
+
+    const stage: unknown = Reflect.get(rawStep, "stage");
+    const payloadHash: unknown = Reflect.get(rawStep, "payloadHash");
+    const chainHash: unknown = Reflect.get(rawStep, "chainHash");
+
+    if (
+      typeof stage !== "string" ||
+      !STAGE_ORDER.includes(stage as StageName) ||
+      !isSha256Hex(payloadHash) ||
+      !isSha256Hex(chainHash)
+    ) {
+      issues.push({
+        stage: "confirm",
+        field: `chain.steps[${index}]`,
+        expected: "valid chain step",
+        actual: null,
+        code: "invalid-confirm-chain",
+      });
+      continue;
+    }
+
+    // SAFETY: the membership check above restricts stage to STAGE_ORDER.
+    const stageName = stage as StageName;
+    const stageIndex = STAGE_ORDER.indexOf(stageName);
+
+    if (!upstreamOrder.includes(stageName)) {
+      issues.push({
+        stage: stageName,
+        field: "confirm.chain.steps",
+        expected: upstreamOrder,
+        actual: stageName,
+        code: "chain-order-mismatch",
+      });
+      continue;
+    }
+
+    if (seen.has(stageName)) {
+      issues.push({
+        stage: stageName,
+        field: "confirm.chain.steps",
+        expected: "unique stage",
+        actual: stageName,
+        code: "duplicate-stage",
+      });
+      continue;
+    }
+
+    seen.add(stageName);
+    recordedStages.push(stageName);
+
+    if (stageIndex <= previousIndex) {
+      issues.push({
+        stage: stageName,
+        field: "confirm.chain.steps",
+        expected: "STAGE_ORDER",
+        actual: stageName,
+        code: "chain-order-mismatch",
+      });
+    }
+
+    previousIndex = stageIndex;
+
+    const artifact = artifacts[stageName];
+
+    if (!artifact) {
+      issues.push({
+        stage: stageName,
+        field: "chain.steps",
+        expected: true,
+        actual: null,
+        code: "chain-step-missing-artifact",
+      });
+      continue;
+    }
+
+    const artifactPayload = computePayloadHash(artifact);
+
+    if (payloadHash !== artifactPayload) {
+      issues.push({
+        stage: stageName,
+        field: "confirm.chain.payloadHash",
+        expected: artifactPayload,
+        actual: payloadHash,
+        code: "payload-hash-mismatch",
+      });
+    }
+
+    const evidence = artifact.evidence;
+
+    if (evidence) {
+      if (evidence.payloadHash !== artifactPayload) {
+        issues.push({
+          stage: stageName,
+          field: "evidence.payloadHash",
+          expected: artifactPayload,
+          actual: evidence.payloadHash ?? null,
+          code: "payload-hash-mismatch",
+        });
+      }
+
+      if (evidence.chainHash !== chainHash) {
+        issues.push({
+          stage: stageName,
+          field: "confirm.chain.steps.chainHash",
+          expected: evidence.chainHash ?? null,
+          actual: chainHash,
+          code: "chain-hash-mismatch",
+        });
+      }
+    } else {
+      issues.push({
+        stage: stageName,
+        field: "evidence",
+        expected: true,
+        actual: null,
+        code: "missing-stage-evidence",
+      });
+    }
+
+    running = sha256(`${running}:${payloadHash}`);
+
+    if (chainHash !== running) {
+      issues.push({
+        stage: stageName,
+        field: `confirm.chain.steps[${index}].chainHash`,
+        expected: running,
+        actual: chainHash,
+        code: "chain-hash-mismatch",
+      });
+    }
+
+    lastChainHash = running;
+  }
+
+  const expectedStages = expected.steps.map((step) => step.stage);
+
+  if (
+    expectedStages.length !== recordedStages.length ||
+    expectedStages.some((stage, index) => stage !== recordedStages[index])
+  ) {
+    issues.push({
+      stage: "confirm",
+      field: "chain.steps",
+      expected: expectedStages,
+      actual: recordedStages,
+      code: "chain-order-mismatch",
+    });
+  }
+
+  if (rawChainHash !== expected.chainHash) {
+    issues.push({
+      stage: "confirm",
+      field: "chain.chainHash",
+      expected: expected.chainHash,
+      actual: rawChainHash,
+      code: "chain-hash-mismatch",
+    });
+  }
+
+  if (lastChainHash !== rawChainHash) {
+    issues.push({
+      stage: "confirm",
+      field: "chain.chainHash",
+      expected: rawChainHash,
+      actual: lastChainHash,
+      code: "chain-hash-mismatch",
+    });
+  }
+
+  for (const stage of upstreamOrder) {
+    if (!seen.has(stage)) {
+      issues.push({
+        stage,
+        field: "confirm.chain.steps",
+        expected: "present",
+        actual: null,
+        code: "missing-stage",
+      });
+    }
+  }
+}
+
+function resolveEvidenceRoot(outDir: string) {
+  const resolved = path.resolve(outDir);
+  const stat = safeLstat(resolved);
+
+  if (stat === null) {
+    throw new Error(`Cannot read evidence ${resolved}: directory not found`);
+  }
+
+  if (stat.isSymbolicLink()) {
+    throw new Error(
+      `Invalid evidence directory ${resolved}: symbolic links are not allowed`
+    );
+  }
+
+  if (!stat.isDirectory()) {
+    throw new Error(`Cannot read evidence ${resolved}: expected a directory`);
+  }
+
+  return resolved;
+}
+
+function assertSafeEvidencePath(root: string, target: string, name: string) {
+  const rootStat = safeLstat(root);
+
+  if (
+    rootStat === null ||
+    rootStat.isSymbolicLink() ||
+    !rootStat.isDirectory()
+  ) {
+    throw new Error(
+      `Invalid evidence directory ${root}: symbolic links are not allowed`
+    );
+  }
+
+  const relative = path.relative(root, target);
+
+  if (
+    relative === "" ||
+    relative.startsWith("..") ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error(`Invalid evidence file name: ${name}`);
+  }
+
+  let current = root;
+
+  for (const part of relative.split(path.sep)) {
+    current = path.join(current, part);
+    const stat = safeLstat(current);
+
+    if (stat === null) {
+      break;
+    }
+
+    if (stat.isSymbolicLink()) {
+      throw new Error(
+        `Invalid evidence file ${name}: symbolic links are not allowed`
+      );
+    }
+  }
+
+  const rootReal = safeRealpath(root);
+  const ancestor = deepestExistingPath(path.dirname(target));
+  const ancestorReal = safeRealpath(ancestor);
+
+  if (
+    rootReal === null ||
+    ancestorReal === null ||
+    (ancestorReal !== rootReal &&
+      !ancestorReal.startsWith(`${rootReal}${path.sep}`))
+  ) {
+    throw new Error(`Invalid evidence file name: ${name}`);
+  }
+}
+
+function readJsonFileStable<T>(file: string) {
+  let descriptor: number | null = null;
+
+  try {
+    const before = safeLstat(file);
+
+    if (before === null) {
+      throw new Error("file missing");
+    }
+
+    if (before.isSymbolicLink()) {
+      throw new Error("symbolic links are not allowed");
+    }
+
+    if (!before.isFile()) {
+      throw new Error("expected a regular file");
+    }
+
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+
+    descriptor = fs.openSync(file, flags);
+    const opened = fs.fstatSync(descriptor);
+
+    if (!opened.isFile()) {
+      throw new Error("expected a regular file");
+    }
+
+    if (opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error("file changed before it could be read");
+    }
+
+    const contents = fs.readFileSync(descriptor, "utf-8");
+    const after = fs.fstatSync(descriptor);
+
+    if (
+      after.dev !== opened.dev ||
+      after.ino !== opened.ino ||
+      after.size !== opened.size ||
+      after.mtimeMs !== opened.mtimeMs
+    ) {
+      throw new Error("concurrent modification detected while reading");
+    }
+
+    const pathAfter = safeLstat(file);
+
+    if (
+      pathAfter === null ||
+      pathAfter.isSymbolicLink() ||
+      !pathAfter.isFile() ||
+      pathAfter.dev !== opened.dev ||
+      pathAfter.ino !== opened.ino ||
+      pathAfter.size !== opened.size ||
+      pathAfter.mtimeMs !== opened.mtimeMs
+    ) {
+      throw new Error("concurrent modification detected while reading");
+    }
+
+    return JSON.parse(contents) as T;
+  } catch (error) {
+    throw new Error(`Cannot read evidence ${file}: ${errorMessage(error)}`, {
+      cause: error,
+    });
+  } finally {
+    if (descriptor !== null) {
+      try {
+        fs.closeSync(descriptor);
+      } catch {
+        // Ignore close failures while unwinding.
+      }
+    }
+  }
+}
+
+function safeLstat(target: string) {
+  try {
+    return fs.lstatSync(target);
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      return null;
+    }
+
+    throw error;
+  }
+}
+
+/** 从证据目录加载运行清单；不存在时返回 null。 */
+export function loadManifest(outDir: string) {
+  const root = path.resolve(outDir);
+  const file = path.join(root, MANIFEST_FILE);
+  const entry = safeLstat(file);
+
+  if (entry === null) {
+    return null;
+  }
+
+  assertSafeEvidencePath(root, file, MANIFEST_FILE);
+  const parsed = readJsonFileStable<ManifestField>(file);
 
   return validateManifestDocument(parsed, file);
+}
+
+/** 加载证据目录并完成 payload / 链完整性验证；任何不一致都抛错。 */
+export function loadArtifacts(outDir: string) {
+  const result = collectEvidenceVerification(outDir);
+
+  if (!result.ok) {
+    throw new EvidenceVerificationError(result);
+  }
+
+  return result.artifacts;
 }
 
 /** 在 .vv/reports 下寻找最近一次完整运行目录。 */
@@ -1430,7 +2516,11 @@ export function artifactFileName(stage: StageName) {
   return stageFile(stage);
 }
 
-function resolveEvidenceFile(outDir: string, name: string) {
+/**
+ * 解析证据目录内的相对文件名并拒绝路径逃逸、父目录或目标 symlink。
+ * 供 CLI 与证据写入器共用；合法路径仍可能指向尚未创建的目录。
+ */
+export function resolveEvidencePath(outDir: string, name: string) {
   const root = path.resolve(outDir);
   const target = path.resolve(root, name);
 
@@ -1449,8 +2539,38 @@ function resolveEvidenceFile(outDir: string, name: string) {
   return target;
 }
 
+function resolveEvidenceFile(outDir: string, name: string) {
+  return resolveEvidencePath(outDir, name);
+}
+
 function assertContainedRealPath(root: string, target: string, name: string) {
-  const rootReal = fs.realpathSync(root);
+  const rootStat = lstatOrNull(root);
+
+  if (rootStat?.isSymbolicLink()) {
+    throw new Error(`Invalid evidence file name: ${name}`);
+  }
+
+  const rootReal = safeRealpath(root);
+
+  if (rootReal === null) {
+    throw new Error(`Invalid evidence file name: ${name}`);
+  }
+
+  let current = root;
+
+  for (const part of path.relative(root, target).split(path.sep)) {
+    current = path.join(current, part);
+    const entry = lstatOrNull(current);
+
+    if (entry === null) {
+      break;
+    }
+
+    if (entry.isSymbolicLink()) {
+      throw new Error(`Invalid evidence file name: ${name}`);
+    }
+  }
+
   const parent = path.dirname(target);
   const ancestor = deepestExistingPath(parent);
   const ancestorReal = safeRealpath(ancestor);
@@ -1461,20 +2581,6 @@ function assertContainedRealPath(root: string, target: string, name: string) {
       !ancestorReal.startsWith(`${rootReal}${path.sep}`))
   ) {
     throw new Error(`Invalid evidence file name: ${name}`);
-  }
-
-  const entry = lstatOrNull(target);
-
-  if (entry?.isSymbolicLink()) {
-    const targetReal = safeRealpath(target);
-
-    if (
-      targetReal === null ||
-      targetReal === rootReal ||
-      !targetReal.startsWith(`${rootReal}${path.sep}`)
-    ) {
-      throw new Error(`Invalid evidence file name: ${name}`);
-    }
   }
 }
 
@@ -1520,31 +2626,83 @@ export function writeJsonAtomic(
   writeTextAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-/** 在目标目录写入临时文件后以重命名替换，失败时清理临时文件。 */
+/**
+ * 原子写入：同目录随机 O_EXCL 临时文件（0600）、fsync 内容、同目录 rename，
+ * 并尽力 fsync 目录；失败时清理临时文件且不删除旧目标。
+ */
 export function writeTextAtomic(file: string, contents: string) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = `${file}.tmp-${process.pid}`;
+  const resolved = path.resolve(file);
+  const directory = path.dirname(resolved);
+  fs.mkdirSync(directory, { recursive: true });
+
+  const existing = lstatOrNull(resolved);
+
+  if (existing?.isSymbolicLink()) {
+    throw new Error(
+      `Cannot write evidence ${resolved}: target is a symbolic link`
+    );
+  }
+
+  if (existing?.isDirectory()) {
+    throw new Error(`Cannot write evidence ${resolved}: target is a directory`);
+  }
+
+  const temporary = path.join(
+    directory,
+    `.${path.basename(resolved)}.${process.pid}.${randomUUID()}.tmp`
+  );
+  let descriptor: number | null = null;
 
   try {
-    fs.writeFileSync(temporary, contents, "utf-8");
-    fs.renameSync(temporary, file);
-  } finally {
-    if (fs.existsSync(temporary)) {
-      fs.rmSync(temporary, { force: true });
+    descriptor = fs.openSync(
+      temporary,
+      fs.constants.O_WRONLY |
+        fs.constants.O_CREAT |
+        fs.constants.O_EXCL |
+        (fs.constants.O_NOFOLLOW ?? 0),
+      0o600
+    );
+    fs.writeFileSync(descriptor, contents, "utf-8");
+    fs.fsyncSync(descriptor);
+    fs.closeSync(descriptor);
+    descriptor = null;
+    fs.renameSync(temporary, resolved);
+    fsyncDirectory(directory);
+  } catch (error) {
+    if (descriptor !== null) {
+      try {
+        fs.closeSync(descriptor);
+      } catch {
+        // Ignore close failures while unwinding the original error.
+      }
     }
+
+    try {
+      fs.rmSync(temporary, { force: true });
+    } catch {
+      // The temporary file may not exist if open failed.
+    }
+
+    throw error;
   }
 }
 
-function readJsonFile<T>(file: string) {
+function fsyncDirectory(directory: string) {
+  let descriptor: number | null = null;
+
   try {
-    // SAFETY: every JSON document under the evidence directory is written by
-    // writeJsonAtomic() in this module, so the requested artifact / manifest
-    // shape is the document contract; malformed JSON still throws below.
-    return JSON.parse(fs.readFileSync(file, "utf-8")) as T;
-  } catch (error) {
-    throw new Error(`Cannot read evidence ${file}: ${errorMessage(error)}`, {
-      cause: error,
-    });
+    descriptor = fs.openSync(directory, fs.constants.O_RDONLY);
+    fs.fsyncSync(descriptor);
+  } catch {
+    // Directory fsync is best effort on platforms that do not support it.
+  } finally {
+    if (descriptor !== null) {
+      try {
+        fs.closeSync(descriptor);
+      } catch {
+        // Ignore close failures on directory descriptors.
+      }
+    }
   }
 }
 

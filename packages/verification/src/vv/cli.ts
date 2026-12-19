@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -21,13 +22,14 @@ import {
   computePayloadHash,
   createEvidenceWriter,
   createRunId,
-  existingEvidenceChainIssues,
+  EVIDENCE_INTEGRITY_METADATA,
+  EvidenceVerificationError,
   findLatestReportDir,
   genesisHash,
-  loadArtifacts,
-  loadManifest,
   manifestWorktreeDigestVersion,
   persistStage,
+  resolveEvidencePath,
+  verifyEvidenceDir,
   worktreeDigestBindingIssues,
   writeJsonAtomic,
   writeTextAtomic,
@@ -482,10 +484,7 @@ async function runVvCliInternal(
       outDir = parsed.out
         ? path.resolve(cwd, parsed.out)
         : path.join(cwd, ".vv", "reports", createRunId(startedAt));
-      assertWritableOut(outDir, parsed.force);
-      if (parsed.force) {
-        clearStaleEvidence(outDir);
-      }
+      assertWritableOut(outDir, parsed.force, cwd);
     } catch (error) {
       return reportError(stderr, error);
     }
@@ -537,8 +536,10 @@ async function executeFreshRun({
 }: FreshRunInput) {
   let writer: EvidenceWriter | null = null;
   let ctx: VvContext | null = null;
+  let backup: EvidenceBackup | null = null;
 
   try {
+    backup = backupEvidenceFiles(outDir, contextOptions.cwd);
     const manifest = buildManifest({
       ...contextOptions,
       command,
@@ -571,13 +572,24 @@ async function executeFreshRun({
       StageArtifact
     >;
 
-    const markdown = renderMarkdown({
-      manifest: ctx.manifest,
-      artifacts: ctx.artifacts,
-      outDir,
-    });
+    // 旧阶段文件已备份；新证据完整写出且原证据仍在备份中时才清理陈旧产物。
+    removeStaleStageFiles(outDir, ctx.artifacts, contextOptions.cwd);
+
+    const markdown = appendIntegrityNotice(
+      renderMarkdown({
+        manifest: ctx.manifest,
+        artifacts: ctx.artifacts,
+        outDir,
+      })
+    );
 
     writer.writeSummary(markdown);
+
+    verifyEvidenceDir(outDir, {
+      configHash,
+      corpusHash: corpus.corpusHash,
+      expectedCwd: contextOptions.cwd,
+    });
 
     const acceptance: StageArtifact | null = ctx.artifacts.accept ?? null;
     let exitCode = acceptance
@@ -604,9 +616,20 @@ async function executeFreshRun({
       configHash,
     });
 
+    cleanupTemporaryFiles(outDir, contextOptions.cwd);
+    removeAbortedStatus(outDir, contextOptions.cwd);
+    discardEvidenceBackup(backup);
+
     return exitCode;
   } catch (error) {
-    closePartialRun(outDir, writer, ctx, errorMessage(error));
+    closePartialRun(
+      outDir,
+      writer,
+      ctx,
+      errorMessage(error),
+      backup,
+      contextOptions.cwd
+    );
     return reportError(stderr, error);
   }
 }
@@ -674,44 +697,49 @@ async function runAgainstExistingEvidence(
     return 2;
   }
 
-  let artifacts: ArtifactMap;
-  let manifest: EvidenceManifest | null;
-
   try {
-    artifacts = loadArtifacts(evidenceDir);
-    manifest = loadManifest(evidenceDir);
+    assertContainedEvidenceDir(cwd, evidenceDir);
   } catch (error) {
     return reportError(stderr, error);
   }
 
-  if (!manifest) {
-    stderr.write(`cj-vv: run-manifest.json missing in ${evidenceDir}\n`);
+  let artifacts: ArtifactMap;
+  let manifest: EvidenceManifest;
+  let preflightIssues: JsonValue[] = [];
 
-    return 2;
+  try {
+    const verified = verifyEvidenceDir(evidenceDir, {
+      configHash: contextOptions.configHash,
+      corpusHash: contextOptions.corpusHash,
+      expectedCwd: cwd,
+    });
+    artifacts = verified.artifacts;
+    manifest = verified.manifest;
+  } catch (error) {
+    if (!(error instanceof EvidenceVerificationError)) {
+      return reportError(stderr, error);
+    }
+
+    if (!error.result.manifest) {
+      stderr.write(`cj-vv: run-manifest.json missing in ${evidenceDir}\n`);
+
+      return 2;
+    }
+
+    artifacts = error.result.artifacts;
+    manifest = error.result.manifest;
+    preflightIssues = [...error.issues];
   }
 
   const beforeManifest = hashJson(manifest);
   const approver = parsed.approver ?? manifest.options?.approver ?? null;
   const note = parsed.note ?? manifest.options?.note ?? null;
-  const bindingMismatch =
-    manifest.configHash !== contextOptions.configHash ||
-    manifest.corpusHash !== contextOptions.corpusHash;
-  const digestBindingIssues = worktreeDigestBindingIssues(manifest, artifacts);
-  const chainIssues = existingEvidenceChainIssues(
-    artifacts,
-    manifest,
-    manifest.configHash ?? contextOptions.configHash,
-    manifest.corpusHash ?? contextOptions.corpusHash
-  );
-  const preflightIssues: JsonValue[] = [...digestBindingIssues, ...chainIssues];
-  const digestVersionMismatch = digestBindingIssues.length > 0;
-  const chainMismatch = chainIssues.length > 0;
   const commandIndex = STAGE_ORDER.indexOf(command);
   const removedStages: readonly StageName[] = STAGE_ORDER.slice(
     commandIndex + 1
   );
 
-  if (bindingMismatch || digestVersionMismatch || chainMismatch) {
+  if (preflightIssues.length > 0) {
     const visibleArtifacts: ArtifactMap = { ...artifacts };
 
     for (const stage of removedStages) {
@@ -740,7 +768,7 @@ async function runAgainstExistingEvidence(
 
     if (parsed.json) {
       stdout.write(
-        `${JSON.stringify({ command, outDir: evidenceDir, result }, null, 2)}\n`
+        `${JSON.stringify({ command, outDir: evidenceDir, result, integrity: EVIDENCE_INTEGRITY_METADATA }, null, 2)}\n`
       );
     } else {
       stdout.write(renderStandaloneSummary(command, result, evidenceDir));
@@ -752,9 +780,6 @@ async function runAgainstExistingEvidence(
 
   for (const stage of removedStages) {
     delete artifacts[stage];
-    fs.rmSync(path.join(evidenceDir, stageFile(stage)), {
-      force: true,
-    });
   }
 
   manifest.options = { ...manifest.options, approver, note };
@@ -771,8 +796,11 @@ async function runAgainstExistingEvidence(
   const manifestChanged = hashJson(manifest) !== beforeManifest;
   let writer: EvidenceWriter | null = null;
   let ctx: VvContext | null = null;
+  let backup: EvidenceBackup | null = null;
 
   try {
+    backup = backupEvidenceFiles(evidenceDir, cwd);
+
     if (manifestChanged) {
       manifest.writtenAt = new Date().toISOString();
       writeJsonAtomic(path.join(evidenceDir, "run-manifest.json"), manifest);
@@ -806,28 +834,42 @@ async function runAgainstExistingEvidence(
 
     const result = await runStage(command, ctx);
 
-    const markdown = renderMarkdown({
-      manifest: ctx.manifest ?? manifest,
-      artifacts: ctx.artifacts,
-      outDir: evidenceDir,
-    });
+    removeStaleStageFiles(evidenceDir, artifacts, cwd);
+
+    const markdown = appendIntegrityNotice(
+      renderMarkdown({
+        manifest: ctx.manifest ?? manifest,
+        artifacts: ctx.artifacts,
+        outDir: evidenceDir,
+      })
+    );
 
     writer.writeSummary(markdown);
+
+    verifyEvidenceDir(evidenceDir, {
+      configHash: contextOptions.configHash,
+      corpusHash: contextOptions.corpusHash,
+      expectedCwd: cwd,
+    });
 
     const exitCode = result.status === "pass" ? 0 : 1;
 
     if (parsed.json) {
       stdout.write(
-        `${JSON.stringify({ command, outDir: evidenceDir, result }, null, 2)}\n`
+        `${JSON.stringify({ command, outDir: evidenceDir, result, integrity: EVIDENCE_INTEGRITY_METADATA }, null, 2)}\n`
       );
     } else {
       stdout.write(renderStandaloneSummary(command, result, evidenceDir));
       stdout.write("\n");
     }
 
+    cleanupTemporaryFiles(evidenceDir, cwd);
+    removeAbortedStatus(evidenceDir, cwd);
+    discardEvidenceBackup(backup);
+
     return exitCode;
   } catch (error) {
-    closePartialRun(evidenceDir, writer, ctx, errorMessage(error));
+    closePartialRun(evidenceDir, writer, ctx, errorMessage(error), backup, cwd);
     return reportError(stderr, error);
   }
 }
@@ -850,6 +892,13 @@ const CHAIN_PREFLIGHT_CODES = new Set([
   "payload-hash-mismatch",
   "invalid-stage-evidence",
   "missing-stage-evidence",
+  "invalid-confirm-chain",
+  "duplicate-stage",
+  "chain-order-mismatch",
+  "chain-step-missing-artifact",
+  "missing-stage",
+  "undeclared-stage",
+  "stage-mismatch",
 ]);
 
 function stringFieldOf(
@@ -1160,7 +1209,7 @@ function createExistingEvidenceWriter({
     },
 
     writeText(name, contents) {
-      const target = resolveOutFile(outDir, name);
+      const target = resolveEvidencePath(outDir, name);
 
       writeTextAtomic(target, contents);
 
@@ -1177,8 +1226,9 @@ interface RebaseBinding {
 }
 
 /**
- * manifest 注解变化会改变证据链的 genesis。保持 payload hash 不变，
- * 只重算既有阶段 evidence.chainHash，使独立 confirm / accept 仍可校验。
+ * manifest 注解或阶段列表变化会改变证据链的 genesis。保持普通阶段 payload
+ * 不变，重算 envelope 的 payload / chain hash；confirm 内嵌的链记录也同步
+ * 重绑到新 genesis，避免遗留旧链值。
  */
 function rebaseExistingChain(
   outDir: string,
@@ -1192,7 +1242,13 @@ function rebaseExistingChain(
     );
   }
 
-  let chain = genesisHash({ configHash, corpusHash, manifest });
+  const genesis = genesisHash({ configHash, corpusHash, manifest });
+  let chain = genesis;
+  const steps: {
+    stage: StageName;
+    payloadHash: string;
+    chainHash: string;
+  }[] = [];
 
   for (const stage of STAGE_ORDER) {
     const artifact = artifacts[stage];
@@ -1201,17 +1257,48 @@ function rebaseExistingChain(
       continue;
     }
 
-    const payloadHash = computePayloadHash(artifact);
+    let currentArtifact = artifact;
+
+    if (stage === "confirm") {
+      const existing = artifact.chain;
+      const algorithm =
+        typeof existing === "object" &&
+        existing !== null &&
+        !Array.isArray(existing) &&
+        typeof Reflect.get(existing, "algorithm") === "string"
+          ? String(Reflect.get(existing, "algorithm"))
+          : "sha256(previousChain + ':' + payloadHash)";
+      const recordedSteps = steps.map((step) => ({ ...step }));
+
+      currentArtifact = {
+        ...artifact,
+        chain: {
+          genesis,
+          chainHash: chain,
+          steps: recordedSteps,
+          artifacts: recordedSteps,
+          algorithm,
+        },
+      };
+    }
+
+    const payloadHash = computePayloadHash(currentArtifact);
 
     chain = sha256(`${chain}:${payloadHash}`);
+    steps.push({ stage, payloadHash, chainHash: chain });
 
-    if (!artifact.evidence) {
+    if (!currentArtifact.evidence) {
+      artifacts[stage] = currentArtifact;
       continue;
     }
 
     const updated: StageArtifact = {
-      ...artifact,
-      evidence: { ...artifact.evidence, chainHash: chain },
+      ...currentArtifact,
+      evidence: {
+        ...currentArtifact.evidence,
+        payloadHash,
+        chainHash: chain,
+      },
     };
 
     writeJsonAtomic(path.join(outDir, stageFile(stage)), updated);
@@ -1253,58 +1340,445 @@ function previousChainHash(
   return genesis;
 }
 
-function resolveOutFile(outDir: string, name: string) {
-  const root = path.resolve(outDir);
-  const target = path.resolve(root, name);
+function removeStaleStageFiles(
+  outDir: string,
+  artifacts: ArtifactMap,
+  cwd: string
+) {
+  const root = safeEvidenceRoot(outDir, { create: false, cwd });
 
-  if (
-    !name ||
-    name.includes("\0") ||
-    path.isAbsolute(name) ||
-    target === root ||
-    !target.startsWith(`${root}${path.sep}`)
-  ) {
-    throw new Error(`Invalid evidence file name: ${name}`);
+  if (root === null) {
+    throw new Error(`Invalid evidence directory: ${outDir}`);
   }
 
-  return target;
+  for (const stage of STAGE_ORDER) {
+    if (artifacts[stage]) {
+      continue;
+    }
+
+    const target = resolveEvidencePath(root, stageFile(stage));
+    const entry = lstatOrNullCli(target);
+
+    if (entry !== null && !entry.isDirectory()) {
+      fs.rmSync(target, { force: true });
+    }
+  }
 }
 
-function clearStaleEvidence(outDir: string) {
-  if (!fs.existsSync(outDir)) {
+function removeAbortedStatus(outDir: string, cwd?: string) {
+  const root = safeEvidenceRoot(outDir, { create: false, cwd });
+
+  if (root === null) {
     return;
   }
 
-  for (const name of [
-    ...STAGE_ORDER.map((stage) => stageFile(stage)),
-    "run-manifest.json",
-    "summary.md",
-  ]) {
-    fs.rmSync(path.join(outDir, name), { force: true });
-  }
+  const target = resolveEvidencePath(root, "aborted.json");
+  const entry = lstatOrNullCli(target);
 
-  cleanupTemporaryFiles(outDir);
+  if (entry !== null && !entry.isDirectory()) {
+    fs.rmSync(target, { force: true });
+  }
 }
 
-function cleanupTemporaryFiles(outDir: string) {
+interface EvidenceBackup {
+  directory: string;
+  files: readonly string[];
+  hadSummary: boolean;
+}
+
+function managedEvidenceFiles() {
+  return [
+    "run-manifest.json",
+    "summary.md",
+    "aborted.json",
+    ...STAGE_ORDER.map((stage) => stageFile(stage)),
+  ];
+}
+
+/** 重跑前备份既有证据；成功前不删除旧证据，失败时回滚。 */
+function backupEvidenceFiles(outDir: string, cwd?: string) {
+  const resolved = path.resolve(outDir);
+
+  if (cwd !== undefined) {
+    assertContainedEvidenceDir(cwd, resolved);
+  }
+
+  const rootStat = lstatOrNullCli(resolved);
+
+  if (rootStat === null) {
+    return null;
+  }
+
+  if (rootStat.isSymbolicLink()) {
+    throw new Error(
+      `Invalid evidence directory ${resolved}: symbolic links are not allowed`
+    );
+  }
+
+  if (!rootStat.isDirectory()) {
+    throw new Error(`Cannot reuse evidence path ${resolved}: not a directory`);
+  }
+
+  const files: string[] = [];
+
+  for (const name of managedEvidenceFiles()) {
+    const target = path.join(resolved, name);
+    const entry = lstatOrNullCli(target);
+
+    if (entry === null) {
+      continue;
+    }
+
+    if (entry.isSymbolicLink()) {
+      throw new Error(`Invalid evidence file: ${name} is a symbolic link`);
+    }
+
+    if (entry.isFile()) {
+      files.push(name);
+    }
+  }
+
+  if (files.length === 0) {
+    return null;
+  }
+
+  // Keep backups inside the evidence directory so they stay on the same
+  // filesystem and are covered by the evidence directory's ignore rules; a
+  // sibling directory would pollute the worktree content hash during confirm /
+  // accept.
+  const directory = path.join(resolved, `.backup-${randomUUID()}`);
+
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+
+  try {
+    for (const name of files) {
+      const destination = path.join(directory, name);
+
+      fs.copyFileSync(path.join(resolved, name), destination);
+      fs.chmodSync(destination, 0o600);
+    }
+  } catch (error) {
+    fs.rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
+
+  return {
+    directory,
+    files,
+    hadSummary: files.includes("summary.md"),
+  };
+}
+
+function restoreEvidenceBackup(outDir: string, backup: EvidenceBackup | null) {
+  if (backup === null) {
+    return false;
+  }
+
+  const resolved = path.resolve(outDir);
+  let restored = false;
+
+  try {
+    for (const name of managedEvidenceFiles()) {
+      const target = path.join(resolved, name);
+      const entry = lstatOrNullCli(target);
+
+      if (entry !== null && !entry.isDirectory()) {
+        fs.rmSync(target, { force: true });
+      }
+    }
+
+    for (const name of backup.files) {
+      const contents = fs.readFileSync(
+        path.join(backup.directory, name),
+        "utf-8"
+      );
+
+      writeTextAtomic(path.join(resolved, name), contents);
+    }
+
+    restored = true;
+  } catch {
+    restored = false;
+  }
+
+  if (restored) {
+    discardEvidenceBackup(backup);
+  }
+
+  return restored ? backup.hadSummary : false;
+}
+
+function discardEvidenceBackup(backup: EvidenceBackup | null) {
+  if (backup === null) {
+    return;
+  }
+
+  try {
+    fs.rmSync(backup.directory, { recursive: true, force: true });
+  } catch {
+    // Keeping the backup is safer than failing a completed run.
+  }
+}
+
+function lstatOrNullCli(target: string) {
+  try {
+    return fs.lstatSync(target);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 校验证据目录位于 cwd 词法根内，且从 cwd 到目标的每个已存在路径段都不是
+ * symlink；拒绝 `--out link/run` 一类借父目录 symlink 逃逸到外部写证据。
+ */
+function assertContainedEvidenceDir(cwd: string, outDir: string) {
+  const cwdResolved = path.resolve(cwd);
+  const target = path.resolve(outDir);
+  const relative = path.relative(cwdResolved, target);
+
+  if (
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error(`Evidence directory escapes cwd: ${outDir}`);
+  }
+
+  let cwdReal: string;
+
+  try {
+    cwdReal = fs.realpathSync(cwdResolved);
+
+    if (!fs.statSync(cwdReal).isDirectory()) {
+      throw new Error("not a directory");
+    }
+  } catch {
+    throw new Error(`Invalid cwd for evidence directory: ${cwd}`);
+  }
+
+  let current = cwdResolved;
+  const parts = relative === "" ? [] : relative.split(path.sep);
+
+  for (const part of parts) {
+    current = path.join(current, part);
+
+    let entry: fs.Stats;
+
+    try {
+      entry = fs.lstatSync(current);
+    } catch (error) {
+      const code =
+        typeof error === "object" && error !== null && "code" in error
+          ? error.code
+          : null;
+
+      if (code === "ENOENT") {
+        break;
+      }
+
+      throw new Error(`Cannot inspect evidence directory ${outDir}`, {
+        cause: error,
+      });
+    }
+
+    if (entry.isSymbolicLink()) {
+      throw new Error(
+        `Invalid evidence directory ${outDir}: symbolic links are not allowed`
+      );
+    }
+  }
+
+  try {
+    const targetReal = fs.realpathSync(target);
+
+    if (
+      targetReal !== cwdReal &&
+      !targetReal.startsWith(`${cwdReal}${path.sep}`)
+    ) {
+      throw new Error(`Evidence directory escapes cwd: ${outDir}`);
+    }
+  } catch (error) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? error.code
+        : null;
+
+    if (code !== "ENOENT") {
+      throw error;
+    }
+  }
+}
+
+/**
+ * 解析可安全写入/清理的证据根目录：拒绝 symlink 根、非目录目标以及
+ * 已存在的最深祖先为 symlink 的路径逃逸；可选创建不存在的目录。
+ */
+function safeEvidenceRoot(
+  outDir: string,
+  options: { create: boolean; cwd?: string }
+) {
+  const resolved = path.resolve(outDir);
+
+  if (options.cwd !== undefined) {
+    try {
+      assertContainedEvidenceDir(options.cwd, resolved);
+    } catch {
+      return null;
+    }
+  }
+
+  let entry: fs.Stats | null = null;
+
+  try {
+    entry = fs.lstatSync(resolved);
+  } catch (error) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? error.code
+        : null;
+
+    if (code !== "ENOENT") {
+      return null;
+    }
+  }
+
+  if (entry !== null) {
+    if (entry.isSymbolicLink() || !entry.isDirectory()) {
+      return null;
+    }
+
+    return resolved;
+  }
+
+  let ancestor = path.dirname(resolved);
+
+  while (true) {
+    try {
+      const stat = fs.lstatSync(ancestor);
+
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        return null;
+      }
+
+      break;
+    } catch (error) {
+      const code =
+        typeof error === "object" && error !== null && "code" in error
+          ? error.code
+          : null;
+
+      if (code !== "ENOENT") {
+        return null;
+      }
+
+      const parent = path.dirname(ancestor);
+
+      if (parent === ancestor) {
+        return null;
+      }
+
+      ancestor = parent;
+    }
+  }
+
+  if (!options.create) {
+    return null;
+  }
+
+  try {
+    fs.mkdirSync(resolved, { recursive: true });
+    const created = fs.lstatSync(resolved);
+
+    if (created.isSymbolicLink() || !created.isDirectory()) {
+      return null;
+    }
+
+    return resolved;
+  } catch {
+    return null;
+  }
+}
+
+function appendIntegrityNotice(markdown: string) {
+  if (markdown.includes(EVIDENCE_INTEGRITY_METADATA.notice)) {
+    return markdown;
+  }
+
+  return `${markdown.trimEnd()}\n- Integrity: ${EVIDENCE_INTEGRITY_METADATA.notice}\n`;
+}
+
+function cleanupTemporaryFiles(outDir: string, cwd?: string) {
+  const root = safeEvidenceRoot(outDir, { create: false, cwd });
+
+  if (root === null) {
+    return;
+  }
+
   let entries: string[];
 
   try {
-    entries = fs.readdirSync(outDir);
+    entries = fs.readdirSync(root);
   } catch {
     return;
   }
 
   for (const name of entries) {
-    if (!/\.tmp-\d+$/.test(name)) {
+    if (
+      !/\.tmp-\d+$/.test(name) &&
+      !/^\..+\.[0-9]+\.[0-9a-f-]{36}\.tmp$/.test(name)
+    ) {
       continue;
     }
 
     try {
-      fs.rmSync(path.join(outDir, name), { force: true });
+      const target = resolveEvidencePath(root, name);
+      const entry = fs.lstatSync(target);
+
+      if (entry.isSymbolicLink() || !entry.isFile()) {
+        continue;
+      }
+
+      fs.rmSync(target, { force: true });
     } catch {
       continue;
     }
+  }
+}
+
+function writeAbortedStatus(
+  outDir: string,
+  ctx: VvContext | null,
+  message: string,
+  cwd?: string
+) {
+  try {
+    const resolved = safeEvidenceRoot(outDir, { create: true, cwd });
+
+    if (resolved === null) {
+      return;
+    }
+
+    const stages = ctx
+      ? STAGE_ORDER.filter((stage) => ctx.artifacts[stage])
+      : [];
+    const status = {
+      schemaVersion: 1,
+      status: "aborted",
+      runId: ctx?.manifest?.runId ?? null,
+      command: ctx?.manifest?.command ?? null,
+      completedStages: stages,
+      error: message,
+      abortedAt: new Date().toISOString(),
+      integrity: EVIDENCE_INTEGRITY_METADATA,
+    };
+
+    writeTextAtomic(
+      resolveEvidencePath(resolved, "aborted.json"),
+      `${JSON.stringify(status, null, 2)}\n`
+    );
+  } catch {
+    // Best effort: the original error still propagates to the caller.
   }
 }
 
@@ -1312,31 +1786,53 @@ function closePartialRun(
   outDir: string,
   writer: EvidenceWriter | null,
   ctx: VvContext | null,
-  message: string
+  message: string,
+  backup: EvidenceBackup | null = null,
+  cwd?: string
 ) {
-  cleanupTemporaryFiles(outDir);
+  const safeRoot = safeEvidenceRoot(outDir, { create: true, cwd });
 
-  if (!writer) {
+  if (safeRoot === null) {
     return;
   }
+
+  cleanupTemporaryFiles(safeRoot, cwd);
 
   const safeMessage = message.replaceAll(/\r?\n/g, " ");
-  const rendered = ctx ? tryRenderPartial(ctx, outDir) : null;
+  let restoredSummary = false;
 
-  if (
-    rendered != null &&
-    tryWriteSummary(
-      writer,
-      `${rendered}\n## Aborted\n\n- Error: ${safeMessage}\n`
-    )
-  ) {
+  if (backup !== null) {
+    restoredSummary = restoreEvidenceBackup(safeRoot, backup);
+  }
+
+  writeAbortedStatus(safeRoot, ctx, safeMessage, cwd);
+
+  if (restoredSummary) {
     return;
   }
 
-  tryWriteSummary(
-    writer,
-    `# cj Verification & Validation Report\n\nRun aborted: ${safeMessage}\n`
-  );
+  const rendered = ctx ? tryRenderPartial(ctx, safeRoot) : null;
+  const abortedSection = `${rendered ?? "# cj Verification & Validation Report"}\n## Aborted\n\n- Error: ${safeMessage}\n`;
+  const fallback = `# cj Verification & Validation Report\n\nRun aborted: ${safeMessage}\n`;
+
+  if (writer) {
+    if (rendered != null && tryWriteSummary(writer, abortedSection)) {
+      return;
+    }
+
+    tryWriteSummary(writer, fallback);
+
+    return;
+  }
+
+  try {
+    writeTextAtomic(
+      resolveEvidencePath(safeRoot, "summary.md"),
+      rendered == null ? fallback : abortedSection
+    );
+  } catch {
+    // Nothing else can be persisted without a writer.
+  }
 }
 
 function tryRenderPartial(ctx: VvContext, outDir: string) {
@@ -1425,6 +1921,7 @@ function writeOutput({
           stages: stageSummary,
           verdict: acceptance?.verdict ?? null,
           criteria: acceptance?.criteria ?? null,
+          integrity: EVIDENCE_INTEGRITY_METADATA,
         },
         null,
         2
@@ -1436,7 +1933,8 @@ function writeOutput({
 
   stdout.write(`cj V&V · ${command}\n`);
   stdout.write(`${renderConsoleSummary({ artifacts, outDir, acceptance })}\n`);
-  stdout.write(`\nReport: ${path.join(outDir, "summary.md")}\n`);
+  stdout.write(`\nIntegrity: ${EVIDENCE_INTEGRITY_METADATA.notice}\n`);
+  stdout.write(`Report: ${path.join(outDir, "summary.md")}\n`);
 }
 
 function renderStandaloneSummary(
@@ -1475,13 +1973,28 @@ function renderStandaloneSummary(
   }
 
   lines.push(`Evidence: ${evidenceDir}`);
+  lines.push(`Integrity: ${EVIDENCE_INTEGRITY_METADATA.notice}`);
 
   return lines.join("\n");
 }
 
-function assertWritableOut(outDir: string, force: boolean) {
-  if (!fs.existsSync(outDir)) {
+function assertWritableOut(outDir: string, force: boolean, cwd: string) {
+  assertContainedEvidenceDir(cwd, outDir);
+
+  const entry = lstatOrNullCli(outDir);
+
+  if (entry === null) {
     return;
+  }
+
+  if (entry.isSymbolicLink()) {
+    throw new Error(
+      `Invalid evidence directory ${outDir}: symbolic links are not allowed`
+    );
+  }
+
+  if (!entry.isDirectory()) {
+    throw new Error(`Cannot reuse evidence path ${outDir}: not a directory`);
   }
 
   const entries = fs.readdirSync(outDir);
