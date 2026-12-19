@@ -58,7 +58,7 @@ import {
 import { fuzzLane } from "./test-lanes/fuzz.js";
 import { compareBehavior } from "./test-lanes/helpers.js";
 import type { TestLaneContext } from "./test-lanes/helpers.js";
-import { propertyLane } from "./test-lanes/property.js";
+import { matchesExpected, propertyLane } from "./test-lanes/property.js";
 import {
   evaluateP1dReports,
   FAST_SMOKE_TEST_FILES,
@@ -1324,6 +1324,45 @@ describe("seed matrix, shrink evidence and failure artifacts", () => {
       minimalCorpus: expect.any(Array),
       shrinkPath: expect.any(Array),
     });
+  });
+
+  it("rejects identity and formatting-only transforms for property folding", () => {
+    const samples = [
+      {
+        id: "constant-arithmetic",
+        code: "(function () { return ((7 * 2 + 3) | 0); })();",
+        expected: "17",
+      },
+      {
+        id: "boolean-condition",
+        code: "(function () { return 5 > 3 ? !0 : !1; })();",
+        expected: "true",
+      },
+      {
+        id: "string-concatenation",
+        code: '(function () { return "ab" + "cd"; })();',
+        expected: '"abcd"',
+      },
+      {
+        id: "literal-table",
+        code: '(function () { var t = [1,2,3]; return t.length + ":" + t[1]; })();',
+        expected: '"3:2"',
+      },
+    ] as const;
+
+    for (const sample of samples) {
+      expect(matchesExpected(sample.id, sample.code, sample.expected)).toBe(
+        true
+      );
+      expect(
+        matchesExpected(sample.id, sample.code, sample.expected, (code) => code)
+      ).toBe(false);
+      expect(
+        matchesExpected(sample.id, sample.code, sample.expected, (code) =>
+          code.replaceAll(";", ";\n")
+        )
+      ).toBe(false);
+    }
   });
 
   it("runs a property seed matrix and rejects invalid matrices", async () => {

@@ -1,11 +1,15 @@
+import traverseModule from "@babel/traverse";
 import { deobfuscate } from "cj";
 import fc from "fast-check";
 
 import { execute } from "../harness/execute.js";
+import { parseCode } from "../harness/static-analysis.js";
 import type { LaneFinding } from "../lanes.js";
 import { resolveSeedMatrix, saveFailureArtifact } from "./failure-evidence.js";
 import type { FailureArtifact } from "./failure-evidence.js";
 import type { TestLane, TestLaneContext } from "./helpers.js";
+
+const traverse = traverseModule;
 
 /** 属性测试：对常量折叠 / 字符串 / 条件 / 查表施加任意输入，验证输出值。 */
 export const propertyLane = {
@@ -109,7 +113,11 @@ export const propertyLane = {
               (a, b) => {
                 const code = `(function () { return ((${a} * 2 + ${b}) | 0); })();`;
 
-                return matchesExpected(code, String((a * 2 + b) | 0));
+                return matchesExpected(
+                  "constant-arithmetic",
+                  code,
+                  String((a * 2 + b) | 0)
+                );
               }
             ),
             { numRuns: runs, seed: propertySeed }
@@ -122,7 +130,7 @@ export const propertyLane = {
             fc.property(fc.integer(), fc.integer(), (a, b) => {
               const code = `(function () { return ${a} > ${b} ? !0 : !1; })();`;
 
-              return matchesExpected(code, String(a > b));
+              return matchesExpected("boolean-condition", code, String(a > b));
             }),
             { numRuns: runs, seed: propertySeed }
           ),
@@ -137,7 +145,11 @@ export const propertyLane = {
               (a, b) => {
                 const code = `(function () { return ${JSON.stringify(a)} + ${JSON.stringify(b)}; })();`;
 
-                return matchesExpected(code, JSON.stringify(a + b));
+                return matchesExpected(
+                  "string-concatenation",
+                  code,
+                  JSON.stringify(a + b)
+                );
               }
             ),
             { numRuns: runs, seed: propertySeed }
@@ -155,6 +167,7 @@ export const propertyLane = {
                 const code = `(function () { var t = ${JSON.stringify(table)}; return t.length + ":" + t[${index}]; })();`;
 
                 return matchesExpected(
+                  "literal-table",
                   code,
                   JSON.stringify(`${table.length}:${table[index]}`)
                 );
@@ -268,13 +281,199 @@ export const propertyLane = {
   },
 } satisfies TestLane;
 
-function matchesExpected(code: string, expected: string) {
-  const result = execute(deobfuscate(code));
+/** 四类属性测试的稳定标识。 */
+export type PropertyKind =
+  | "constant-arithmetic"
+  | "boolean-condition"
+  | "string-concatenation"
+  | "literal-table";
+
+interface OutputFacts {
+  numbers: number[];
+  strings: string[];
+  booleans: boolean[];
+  binaryOperators: string[];
+  hasConditional: boolean;
+  hasMember: boolean;
+  hasNegatedBoolean: boolean;
+}
+
+/**
+ * 校验去混淆输出确实完成对应属性的折叠，而不只是保持原程序语义：
+ * 输出必须改变结构（非恒等 / 非仅格式化），并包含期望的折叠字面量，
+ * 同时消除该属性对应的运算 / 条件 / 成员访问形态。
+ */
+export function verifyPropertyOutput(input: {
+  id: PropertyKind;
+  code: string;
+  expected: string;
+  output: string;
+}) {
+  if (
+    input.output === input.code ||
+    compactSource(input.output) === compactSource(input.code)
+  ) {
+    return false;
+  }
+
+  const parsed = parseCode(input.output, { sourceType: "script" });
+
+  if (!parsed.ok) {
+    return false;
+  }
+
+  const facts = collectOutputFacts(parsed.ast);
+
+  switch (input.id) {
+    case "constant-arithmetic": {
+      const expectedNumber = Number(input.expected);
+
+      return (
+        Number.isFinite(expectedNumber) &&
+        facts.numbers.includes(expectedNumber) &&
+        facts.binaryOperators.length === 0
+      );
+    }
+    case "boolean-condition": {
+      const expectedBoolean =
+        input.expected === "true"
+          ? true
+          : input.expected === "false"
+            ? false
+            : null;
+
+      return (
+        expectedBoolean !== null &&
+        facts.booleans.includes(expectedBoolean) &&
+        !facts.hasConditional &&
+        !facts.hasNegatedBoolean &&
+        facts.binaryOperators.length === 0
+      );
+    }
+    case "string-concatenation": {
+      const expectedString = parseJsonString(input.expected);
+
+      return (
+        expectedString !== null &&
+        facts.strings.includes(expectedString) &&
+        facts.binaryOperators.length === 0
+      );
+    }
+    case "literal-table": {
+      const expectedString = parseJsonString(input.expected);
+
+      return (
+        expectedString !== null &&
+        facts.strings.includes(expectedString) &&
+        !facts.hasMember &&
+        !facts.binaryOperators.includes("+")
+      );
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+/**
+ * 判断一次属性变换是否同时满足：结构化折叠、期望值执行结果以及原始 /
+ * 变换后行为指纹一致。`transform` 可注入以便拒绝恒等或仅格式化变换。
+ */
+export function matchesExpected(
+  id: PropertyKind,
+  code: string,
+  expected: string,
+  transform: (code: string) => string = deobfuscate
+) {
+  const output = transform(code);
+
+  if (!verifyPropertyOutput({ id, code, expected, output })) {
+    return false;
+  }
+
+  const transformed = execute(output);
+
+  if (
+    !transformed.ok ||
+    transformed.truncated ||
+    transformed.timedOut ||
+    transformed.value !== expected
+  ) {
+    return false;
+  }
+
+  const original = execute(code);
 
   return (
-    result.ok &&
-    !result.truncated &&
-    !result.timedOut &&
-    result.value === expected
+    original.ok &&
+    !original.truncated &&
+    !original.timedOut &&
+    original.value === expected &&
+    original.fingerprint === transformed.fingerprint
   );
+}
+
+function compactSource(source: string) {
+  return source.replaceAll(/\s+/gu, "");
+}
+
+function parseJsonString(serialized: string) {
+  try {
+    const value: unknown = JSON.parse(serialized);
+
+    return typeof value === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function collectOutputFacts(ast: Parameters<typeof traverse>[0]) {
+  const facts: OutputFacts = {
+    numbers: [],
+    strings: [],
+    booleans: [],
+    binaryOperators: [],
+    hasConditional: false,
+    hasMember: false,
+    hasNegatedBoolean: false,
+  };
+
+  traverse(ast, {
+    NumericLiteral(path) {
+      facts.numbers.push(path.node.value);
+    },
+    StringLiteral(path) {
+      facts.strings.push(path.node.value);
+    },
+    BooleanLiteral(path) {
+      facts.booleans.push(path.node.value);
+    },
+    BinaryExpression(path) {
+      facts.binaryOperators.push(path.node.operator);
+    },
+    ConditionalExpression() {
+      facts.hasConditional = true;
+    },
+    MemberExpression() {
+      facts.hasMember = true;
+    },
+    UnaryExpression(path) {
+      if (
+        path.node.operator === "-" &&
+        path.node.argument.type === "NumericLiteral"
+      ) {
+        facts.numbers.push(-path.node.argument.value);
+      }
+
+      if (
+        path.node.operator === "!" &&
+        path.node.argument.type === "NumericLiteral" &&
+        (path.node.argument.value === 0 || path.node.argument.value === 1)
+      ) {
+        facts.hasNegatedBoolean = true;
+      }
+    },
+  });
+
+  return facts;
 }
