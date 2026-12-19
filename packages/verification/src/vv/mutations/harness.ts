@@ -8,6 +8,8 @@ import { performance } from "node:perf_hooks";
 
 import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 
+import type { LaneFinding } from "../lanes.js";
+
 /**
  * WP11 targeted mutation verification harness.
  *
@@ -357,6 +359,14 @@ export function classifyVitestReport(
     };
   }
 
+  if (skippedTests > 0) {
+    return {
+      ...summary,
+      kind: "invalid-report",
+      reason: `vitest report contains ${skippedTests} skipped or pending assertion(s); targeted tests were not fully executed`,
+    };
+  }
+
   if (report.success !== true) {
     return {
       ...summary,
@@ -417,7 +427,7 @@ export function assertOriginalPassed(
   mutationId: string,
   original: ClassifiedRun
 ) {
-  if (original.kind === "passed") {
+  if (original.kind === "passed" && original.skippedTests === 0) {
     return;
   }
 
@@ -425,6 +435,7 @@ export function assertOriginalPassed(
     `mutation ${mutationId} aborted: original targeted tests did not pass ` +
       `(${original.kind}: ${original.reason ?? "unknown"}; ` +
       `executed=${original.executedTests}, failed=${original.failedTests}, ` +
+      `skipped=${original.skippedTests}, ` +
       `fileErrors=${original.fileErrors.length})`
   );
 }
@@ -435,11 +446,11 @@ export function evaluateMutationOutcome(
   mutant: ClassifiedRun,
   expected: ExpectedFailure
 ): MutationOutcome {
-  if (original.kind !== "passed") {
+  if (original.kind !== "passed" || original.skippedTests !== 0) {
     return {
       status: "invalid-original",
       detected: false,
-      reason: `original targeted tests did not pass (${original.kind}: ${original.reason ?? "unknown"})`,
+      reason: `original targeted tests did not pass (${original.kind}: ${original.reason ?? "unknown"}${original.skippedTests > 0 ? `; ${original.skippedTests} skipped/pending` : ""})`,
     };
   }
 
@@ -552,12 +563,19 @@ function linkNodeModulesEntries(sourceModules: string, targetModules: string) {
 }
 
 function copyTrackedRepository(repoRoot: string, workspace: string) {
-  // oxlint-disable-next-line sonarjs/no-os-command-from-path -- the harness uses the checkout's git binary
-  const listed = spawnSync("git", ["ls-files", "-z", "--cached"], {
-    cwd: repoRoot,
-    encoding: "utf-8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  // Include untracked-but-not-ignored files so local work-in-progress sources are
+  // present in the isolated workspace exactly as they are in the checkout.
+  /* oxlint-disable sonarjs/no-os-command-from-path -- the harness uses the checkout's git binary */
+  const listed = spawnSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    {
+      cwd: repoRoot,
+      encoding: "utf-8",
+      maxBuffer: 64 * 1024 * 1024,
+    }
+  );
+  /* oxlint-enable sonarjs/no-os-command-from-path */
 
   if (listed.error || listed.status !== 0) {
     throw new InvalidMutationError(
@@ -897,6 +915,260 @@ export function runMutationSuite(
   options: RunMutationOptions = {}
 ) {
   return mutations.map((mutation) => runMutation(mutation, options));
+}
+
+/** 周期性 mutation 报告的计数分类。 */
+export interface MutationKillRateCounts {
+  detected: number;
+  notDetected: number;
+  invalidOriginal: number;
+  infrastructureFailure: number;
+  noTests: number;
+  timedOut: number;
+  invalidReport: number;
+}
+
+/** mutation kill-rate 与 escaped-mutant 汇总。 */
+export interface MutationKillRateSummary {
+  readonly total: number;
+  readonly killed: number;
+  readonly escaped: readonly MutationVerificationResult[];
+  readonly invalidOriginals: readonly MutationVerificationResult[];
+  readonly infrastructureFailures: readonly MutationVerificationResult[];
+  readonly notExecuted: readonly MutationVerificationResult[];
+  readonly killRate: number | null;
+  readonly executedKillRate: number | null;
+  readonly counts: MutationKillRateCounts;
+}
+
+/** 汇总 mutation kill-rate；构建失败 / 未执行 / 无效原版都不计 kill。 */
+export function summarizeMutationKillRate(
+  results: readonly MutationVerificationResult[]
+): MutationKillRateSummary {
+  const escaped: MutationVerificationResult[] = [];
+  const invalidOriginals: MutationVerificationResult[] = [];
+  const infrastructureFailures: MutationVerificationResult[] = [];
+  const notExecuted: MutationVerificationResult[] = [];
+  const counts: MutationKillRateCounts = {
+    detected: 0,
+    notDetected: 0,
+    invalidOriginal: 0,
+    infrastructureFailure: 0,
+    noTests: 0,
+    timedOut: 0,
+    invalidReport: 0,
+  };
+  let killed = 0;
+  let executedEscaped = 0;
+
+  for (const result of results) {
+    if (
+      result.original.kind !== "passed" ||
+      result.original.skippedTests !== 0
+    ) {
+      invalidOriginals.push(result);
+      counts.invalidOriginal += 1;
+      continue;
+    }
+
+    if (result.original.executedTests <= 0) {
+      invalidOriginals.push(result);
+      counts.invalidOriginal += 1;
+      continue;
+    }
+
+    const mutant = result.mutant;
+
+    if (mutant.kind === "infrastructure-failure") {
+      infrastructureFailures.push(result);
+      counts.infrastructureFailure += 1;
+      continue;
+    }
+
+    if (mutant.kind === "no-tests") {
+      notExecuted.push(result);
+      counts.noTests += 1;
+      continue;
+    }
+
+    if (mutant.kind === "timed-out") {
+      notExecuted.push(result);
+      counts.timedOut += 1;
+      continue;
+    }
+
+    if (mutant.kind === "invalid-report") {
+      notExecuted.push(result);
+      counts.invalidReport += 1;
+      continue;
+    }
+
+    if (
+      result.detected &&
+      mutant.kind === "assertion-failed" &&
+      mutant.executedTests > 0
+    ) {
+      killed += 1;
+      counts.detected += 1;
+      continue;
+    }
+
+    if (mutant.executedTests > 0) {
+      executedEscaped += 1;
+    }
+
+    escaped.push(result);
+    counts.notDetected += 1;
+  }
+
+  const total = results.length;
+  const executedDenominator = killed + executedEscaped;
+
+  return {
+    total,
+    killed,
+    escaped,
+    invalidOriginals,
+    infrastructureFailures,
+    notExecuted,
+    killRate: total === 0 ? null : killed / total,
+    executedKillRate:
+      executedDenominator === 0 ? null : killed / executedDenominator,
+    counts,
+  };
+}
+
+/** 评估 kill-rate 门禁；空集合、低于阈值或非执行失败一律 fail-closed。 */
+export function evaluateMutationKillRate(
+  results: readonly MutationVerificationResult[],
+  options: { readonly minKillRate?: number } = {}
+) {
+  const minKillRate = options.minKillRate ?? 1;
+  const summary = summarizeMutationKillRate(results);
+  const findings: LaneFinding[] = [];
+
+  if (!Number.isFinite(minKillRate) || minKillRate < 0 || minKillRate > 1) {
+    findings.push({
+      severity: "error",
+      code: "mutation-invalid-threshold",
+      message: `minKillRate must be between 0 and 1: ${String(minKillRate)}`,
+    });
+  }
+
+  if (summary.total === 0) {
+    findings.push({
+      severity: "error",
+      code: "mutation-empty",
+      message: "mutation kill-rate requires at least one executed mutation",
+    });
+  }
+
+  if (
+    summary.total > 0 &&
+    (summary.killRate === null || summary.killRate + 1e-9 < minKillRate)
+  ) {
+    findings.push({
+      severity: "error",
+      code: "mutation-kill-rate-below",
+      expected: minKillRate,
+      actual:
+        summary.killRate === null
+          ? undefined
+          : Math.round(summary.killRate * 10_000) / 10_000,
+      message: `mutation kill-rate ${String(summary.killRate)} is below ${minKillRate}`,
+    });
+  }
+
+  for (const result of summary.escaped) {
+    findings.push({
+      severity: "error",
+      code: "mutation-escaped",
+      file: result.id,
+      message: `escaped mutant ${result.id}: ${result.reason}`,
+      evidence: {
+        original: originalSummary(result.original),
+        mutant: originalSummary(result.mutant),
+      },
+    });
+  }
+
+  for (const result of summary.infrastructureFailures) {
+    findings.push({
+      severity: "error",
+      code: "mutation-infrastructure-failure",
+      file: result.id,
+      message: `mutant failed at build/transform/import level and does not count as a kill: ${result.reason}`,
+    });
+  }
+
+  for (const result of summary.notExecuted) {
+    findings.push({
+      severity: "error",
+      code: "mutation-not-executed",
+      file: result.id,
+      message: `mutant executed no usable tests (${result.mutant.kind}) and does not count as a kill`,
+    });
+  }
+
+  for (const result of summary.invalidOriginals) {
+    findings.push({
+      severity: "error",
+      code: "mutation-invalid-original",
+      file: result.id,
+      message: `original targeted tests were not a valid pass: ${result.reason}`,
+    });
+  }
+
+  return { ok: findings.length === 0, minKillRate, summary, findings };
+}
+
+function originalSummary(run: ClassifiedRun) {
+  return {
+    kind: run.kind,
+    executedTests: run.executedTests,
+    passedTests: run.passedTests,
+    failedTests: run.failedTests,
+    skippedTests: run.skippedTests,
+  };
+}
+
+/** 渲染周期性 kill-rate / escaped-mutant 报告。 */
+export function formatMutationKillRateReport(summary: MutationKillRateSummary) {
+  const rate =
+    summary.killRate === null
+      ? "n/a"
+      : `${(summary.killRate * 100).toFixed(2)}%`;
+  const executedRate =
+    summary.executedKillRate === null
+      ? "n/a"
+      : `${(summary.executedKillRate * 100).toFixed(2)}%`;
+  const lines = [
+    `mutation kill-rate: ${summary.killed}/${summary.total} (${rate}); executed=${executedRate}`,
+    `counts: detected=${summary.counts.detected} notDetected=${summary.counts.notDetected} invalidOriginal=${summary.counts.invalidOriginal} infrastructure=${summary.counts.infrastructureFailure} noTests=${summary.counts.noTests} timedOut=${summary.counts.timedOut} invalidReport=${summary.counts.invalidReport}`,
+  ];
+
+  if (summary.escaped.length > 0) {
+    lines.push("escaped mutants:");
+    for (const result of summary.escaped) {
+      lines.push(`  - ${result.id}: ${result.reason}`);
+    }
+  }
+
+  if (summary.infrastructureFailures.length > 0) {
+    lines.push("infrastructure failures (not kills):");
+    for (const result of summary.infrastructureFailures) {
+      lines.push(`  - ${result.id}: ${result.reason}`);
+    }
+  }
+
+  if (summary.notExecuted.length > 0) {
+    lines.push("not executed (not kills):");
+    for (const result of summary.notExecuted) {
+      lines.push(`  - ${result.id}: ${result.mutant.kind} — ${result.reason}`);
+    }
+  }
+
+  return lines.join("\n");
 }
 
 /** 渲染便于 CI / 验收记录的诊断文本。 */

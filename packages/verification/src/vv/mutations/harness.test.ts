@@ -35,7 +35,7 @@ const FAIL_META = {
 } satisfies RunMeta;
 
 function assertion(
-  status: "passed" | "failed" | "pending",
+  status: string,
   title: string,
   failureMessages: readonly string[] = []
 ) {
@@ -66,8 +66,9 @@ function testReport(
       .length,
     numFailedTests: assertions.filter((item) => item.status === "failed")
       .length,
-    numPendingTests: assertions.filter((item) => item.status === "pending")
-      .length,
+    numPendingTests: assertions.filter(
+      (item) => item.status === "pending" || item.status === "skipped"
+    ).length,
     testResults: files.map((file) => ({
       name: file.name,
       status: file.status,
@@ -278,6 +279,80 @@ describe("mutation harness classification", () => {
     expect(noop.kind).toBe("passed");
     expect(outcome.detected).toBe(false);
     expect(outcome.reason).toMatch(/equivalent or no-op/);
+  });
+
+  it("never accepts passed runs that contain skipped or pending assertions", () => {
+    const mixed = classifyVitestReport(
+      testReport(
+        [
+          {
+            name: `/repo/${TARGET}`,
+            status: "passed",
+            assertions: [
+              assertion("passed", "keeps behavior"),
+              assertion("pending", "expected refusal"),
+              assertion("skipped", "another targeted check"),
+            ],
+          },
+        ],
+        true
+      ),
+      PASS_META
+    );
+
+    expect(mixed.kind).not.toBe("passed");
+    expect(mixed.kind).toBe("invalid-report");
+    expect(mixed.executedTests).toBe(1);
+    expect(mixed.skippedTests).toBe(2);
+    expect(() => assertOriginalPassed("wp-skipped", mixed)).toThrow(
+      InvalidMutationError
+    );
+    expect(
+      evaluateMutationOutcome(
+        mixed,
+        classified({ kind: "assertion-failed", failedTests: 1 }),
+        EXPECTED
+      )
+    ).toMatchObject({ status: "invalid-original", detected: false });
+
+    const otherFileExecuted = classifyVitestReport(
+      testReport(
+        [
+          {
+            name: `/repo/${TARGET}`,
+            status: "passed",
+            assertions: [assertion("pending", "expected refusal")],
+          },
+          {
+            name: "/repo/packages/verification/src/other.test.ts",
+            status: "passed",
+            assertions: [assertion("passed", "unrelated test")],
+          },
+        ],
+        true
+      ),
+      PASS_META
+    );
+
+    expect(otherFileExecuted.kind).toBe("invalid-report");
+    expect(otherFileExecuted.executedTests).toBe(1);
+    expect(otherFileExecuted.skippedTests).toBe(1);
+    expect(() =>
+      assertOriginalPassed("wp-other-file", otherFileExecuted)
+    ).toThrow(InvalidMutationError);
+
+    const forgedOriginal = classified({ skippedTests: 1 });
+
+    expect(() => assertOriginalPassed("wp-forged", forgedOriginal)).toThrow(
+      InvalidMutationError
+    );
+    expect(
+      evaluateMutationOutcome(
+        forgedOriginal,
+        classified({ kind: "assertion-failed", failedTests: 1 }),
+        EXPECTED
+      )
+    ).toMatchObject({ status: "invalid-original", detected: false });
   });
 
   it("aborts as invalid when the original targeted tests fail", () => {
