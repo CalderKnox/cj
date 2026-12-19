@@ -12,7 +12,7 @@
 └── 残余      hosted CI / CD / Node 矩阵、heavy 真实语料基准、覆盖率依赖与 CI 接线
 ```
 
-本地验收摘要：257 测试文件 / 5032 测试通过，`engine:verify` 通过，`vv detect` 13/13 lanes / drift 0，六阶段 `vv all` ACCEPTED（16/16 criteria）；逐工作包源码证据、测试与残余限制见文末“Wave 1 本地实施与验收记录”。
+本地验收摘要：257 测试文件 / 5032 测试通过，`engine:verify` 通过，`vv detect` 13/13 lanes / drift 0，六阶段 `vv all` ACCEPTED（16/16 criteria）；逐工作包源码证据、测试与残余限制见“Wave 1 本地实施与验收记录”一节。
 
 ## Context
 
