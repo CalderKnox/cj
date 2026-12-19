@@ -213,6 +213,20 @@ jobs:
           pnpm-version: "12.26.0"
           install-open-ontologies: false
 
+      # Resolve node after Setup environment so artifact manifests record the
+      # toolchain that actually built and verified the candidate (the pre-setup
+      # NODE_BIN is only for trusted provenance scripts).
+      - name: Resolve installed Node executable
+        id: installed_node
+        run: |
+          set -euo pipefail
+          node_bin="$(command -v node)"
+          if [ -z "${node_bin}" ] || [ "${node_bin#/}" = "${node_bin}" ]; then
+            echo "::error::Cannot resolve an absolute node executable path." >&2
+            exit 1
+          fi
+          echo "node_bin=${node_bin}" >> "${GITHUB_OUTPUT}"
+
       - name: Build and pack the CLI
         run: |
           set -euo pipefail
@@ -230,7 +244,7 @@ jobs:
 
       - name: Write artifact manifest
         env:
-          NODE_BIN: ${{ steps.provenance.outputs.node_bin }}
+          NODE_BIN: ${{ steps.installed_node.outputs.node_bin }}
           COMMIT: ${{ steps.provenance.outputs.commit }}
           CI_RUN_ID: ${{ steps.provenance.outputs.ci_run_id }}
           VV_RUN_ID: ${{ steps.ci_evidence.outputs.run_id }}
@@ -260,7 +274,7 @@ jobs:
 
       - name: Verify artifact manifest
         env:
-          NODE_BIN: ${{ steps.provenance.outputs.node_bin }}
+          NODE_BIN: ${{ steps.installed_node.outputs.node_bin }}
           COMMIT: ${{ steps.provenance.outputs.commit }}
           CI_RUN_ID: ${{ steps.provenance.outputs.ci_run_id }}
           VV_RUN_ID: ${{ steps.ci_evidence.outputs.run_id }}

@@ -879,6 +879,7 @@ describe("CD provenance enforcement", () => {
       "Download verified CI evidence",
       "Verify CI evidence run",
       "Setup environment",
+      "Resolve installed Node executable",
       "Build and pack the CLI",
       "Generate SBOM",
       "Write artifact manifest",
@@ -896,6 +897,14 @@ describe("CD provenance enforcement", () => {
     });
 
     expect(indexes).toEqual([...indexes].sort((left, right) => left - right));
+
+    const writeManifest = stepBlock(job, "Write artifact manifest");
+    const verifyManifest = stepBlock(job, "Verify artifact manifest");
+
+    for (const block of [writeManifest, verifyManifest]) {
+      expect(block).toContain("steps.installed_node.outputs.node_bin");
+      expect(block).not.toContain("steps.provenance.outputs.node_bin");
+    }
   });
 
   it("resolves workflow_run and workflow_dispatch inputs fail-closed in the request step", () => {
