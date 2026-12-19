@@ -72,10 +72,6 @@ async function checkOwnershipCase(input: HandleOwnershipCase) {
       expectedSuccess: boolean
     ) => {
       const sandbox = target === "owner" ? owner : otherSandbox;
-      const targetBackend =
-        target === "owner" ? input.ownerBackend : input.otherBackend;
-      const targetDisposed =
-        target === "owner" ? ownerState.disposed : otherState.disposed;
       const ownerBefore = numericValueOf(owner);
       const hostBefore = hostState.calls;
       const result = sandbox.invokeCaptured(handle);
@@ -115,13 +111,20 @@ async function checkOwnershipCase(input: HandleOwnershipCase) {
         hostAfter === hostBefore,
         `${label}: refusal must not run host function, calls ${String(hostBefore)} -> ${String(hostAfter)}`
       );
-
-      if (targetBackend === "vm" || targetDisposed) {
-        propertyRequire(
-          result.truncated === true,
-          `${label}: refusal must fail closed with truncated=true, got ${JSON.stringify(result)}`
-        );
-      }
+      propertyRequire(
+        result.value === undefined,
+        `${label}: refusal must not leak a value, got ${JSON.stringify(result.value)}`
+      );
+      propertyRequire(
+        result.error !== null && result.error !== undefined,
+        `${label}: refusal must carry an explicit error, got ${JSON.stringify(result)}`
+      );
+      // Every refusal (live or disposed, vm or quickjs) is an incomplete
+      // observation and must fail closed with truncated=true.
+      propertyRequire(
+        result.truncated === true,
+        `${label}: refusal must fail closed with truncated=true, got ${JSON.stringify(result)}`
+      );
     };
 
     assertInvocation(

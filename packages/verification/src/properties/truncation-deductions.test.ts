@@ -29,12 +29,28 @@ function checkConstraintObservationCase(input: ConstraintObservationCase) {
     safeStringify(solved) === safeStringify(reversed),
     `observation order changed solver result for ${label}: ${safeStringify(solved)} != ${safeStringify(reversed)}`
   );
+  propertyRequire(
+    solved.deductions.length <= input.maxDeductions,
+    `deductions exceeded maxDeductions for ${label}: ${safeStringify(solved.deductions)}`
+  );
+  propertyRequire(
+    solved.stats.deductions === solved.deductions.length,
+    `stats.deductions mismatch for ${label}: ${safeStringify(solved.stats)}`
+  );
+  propertyRequire(
+    solved.stats.collectionComplete === !input.collectionTruncated,
+    `stats.collectionComplete mismatch for ${label}: ${safeStringify(solved.stats)}`
+  );
 
   if (input.collectionTruncated) {
     propertyRequire(
       solved.collectionTruncated === true &&
         solved.stats.collectionComplete === false,
       `truncated collection must be reported as incomplete for ${label}: ${safeStringify(solved)}`
+    );
+    propertyRequire(
+      solved.complete === false,
+      `truncated collection must not report a complete solution for ${label}: ${safeStringify(solved)}`
     );
     propertyRequire(
       solved.limitations.includes("constraints-collection-incomplete"),
@@ -71,10 +87,6 @@ function checkConstraintObservationCase(input: ConstraintObservationCase) {
     expectedValue !== undefined,
     `generator must emit at least one observation for ${label}`
   );
-  propertyRequire(
-    solved.deductions.length <= input.maxDeductions,
-    `deductions exceeded maxDeductions for ${label}: ${safeStringify(solved.deductions)}`
-  );
 
   const valueDeduction = solved.deductions.find(
     (entry) => entry.kind === "value"
@@ -97,6 +109,10 @@ function checkConstraintObservationCase(input: ConstraintObservationCase) {
   );
 
   if (expectedTruncated) {
+    propertyRequire(
+      solved.complete === false,
+      `deduction output budget must not report a complete solution for ${label}: ${safeStringify(solved)}`
+    );
     propertyRequire(
       solved.limitations.includes("constraints-deduction-budget"),
       `deduction output budget must be disclosed for ${label}: ${safeStringify(solved.limitations)}`
@@ -121,11 +137,25 @@ function checkPublicDeductionCase(input: PublicDeductionCase) {
     insight: { maxConstraints: 1000, maxDeductions: 1000 },
   });
   const label = `${JSON.stringify(input)}\nsource: ${source}`;
-  const collectionIncomplete =
-    report.model.constraints.collectionComplete === false ||
-    report.limitations.includes("constraints-collection-incomplete");
+  const statsIncomplete = report.model.constraints.collectionComplete === false;
+  const limitationIncomplete = report.limitations.includes(
+    "constraints-collection-incomplete"
+  );
 
-  if (collectionIncomplete) {
+  propertyRequire(
+    statsIncomplete === limitationIncomplete,
+    `constraint collection completeness must agree between stats and limitations: stats=${String(statsIncomplete)} limitation=${String(limitationIncomplete)}: ${label} ${safeStringify(report.limitations)}`
+  );
+  propertyRequire(
+    report.model.constraints.deductions === report.deductions.length,
+    `report constraint deduction stats mismatch: ${label} ${safeStringify(report.model.constraints)} got ${String(report.deductions.length)}`
+  );
+  propertyRequire(
+    report.deductions.length <= input.maxDeductions,
+    `report deductions exceeded maxDeductions: ${label} got ${safeStringify(report.deductions)}`
+  );
+
+  if (statsIncomplete) {
     propertyRequire(
       report.limitations.includes("constraints-collection-incomplete"),
       `incomplete collection must disclose limitation: ${label} ${safeStringify(report.limitations)}`
@@ -136,11 +166,6 @@ function checkPublicDeductionCase(input: PublicDeductionCase) {
     );
     return;
   }
-
-  propertyRequire(
-    report.deductions.length <= input.maxDeductions,
-    `report deductions exceeded maxDeductions: ${label} got ${safeStringify(report.deductions)}`
-  );
 
   if (report.limitations.includes("constraints-deduction-budget")) {
     propertyRequire(

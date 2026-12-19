@@ -22,6 +22,14 @@ describe("property: observable behavior equivalence", () => {
         const candidate = rebuildBundle(source).code;
         const original = observeProgram(source, "run()");
         const rewritten = observeProgram(candidate, "run()");
+
+        // The generator promises runnable programs; a comparison where both
+        // sides throw the same error must not count as equivalence evidence.
+        propertyRequire(
+          original.status === "value",
+          `generated program must evaluate to a value, got ${JSON.stringify(original)}\n--- input ---\n${source}`
+        );
+
         const diff = observationDiff(
           `input ${JSON.stringify(input)}`,
           original,

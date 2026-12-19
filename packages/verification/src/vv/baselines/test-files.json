@@ -145,6 +145,7 @@
     "packages/verification/src/refine-core-utils.test.ts": 10,
     "packages/verification/src/refine-engine-runtime.test.ts": 15,
     "packages/verification/src/refine-engine-verify.test.ts": 12,
+    "packages/verification/src/refine-properties.test.ts": 2,
     "packages/verification/src/refine-restore-async-class.test.ts": 19,
     "packages/verification/src/refine-restore-bundler-inline.test.ts": 11,
     "packages/verification/src/refine-restore-expr-stmt.test.ts": 12,

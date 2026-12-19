@@ -60,6 +60,10 @@ function collectHash(repo: string, label: string) {
     worktree.issues === undefined || worktree.issues.length === 0,
     `${label}: unexpected worktree issues: ${JSON.stringify(worktree.issues)}`
   );
+  propertyRequire(
+    worktree.files === 1,
+    `${label}: expected exactly one worktree entry, got ${JSON.stringify(worktree)}`
+  );
 
   return worktree.hash;
 }
@@ -200,11 +204,11 @@ describe("property: worktree identity clarity", () => {
     const repo = path.join(root, "repo");
     const outsidePath = path.join(root, "outside.js");
 
-    fs.mkdirSync(repo, { recursive: true });
-    // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
-    execFileSync("git", ["init", "-q"], { cwd: repo });
-
     try {
+      fs.mkdirSync(repo, { recursive: true });
+      // oxlint-disable-next-line sonarjs/no-os-command-from-path -- fixture requires the local git binary
+      execFileSync("git", ["init", "-q"], { cwd: repo });
+
       await runProperty({
         name: "worktree-identity",
         seed: PROPERTY_SEEDS.worktreeIdentity,

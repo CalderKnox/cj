@@ -240,8 +240,16 @@ export interface AsyncAttributionCase {
   readonly count: number;
 }
 
-export const asyncAttributionArbitrary: fc.Arbitrary<AsyncAttributionCase> =
-  fc.record({
+function distinctMessagePair(messageA: string, messageB: string) {
+  if (messageA !== messageB) {
+    return messageB;
+  }
+
+  return messageA === "a" ? "b" : "a";
+}
+
+export const asyncAttributionArbitrary: fc.Arbitrary<AsyncAttributionCase> = fc
+  .record({
     kind: fc.constantFrom(
       "mutate-before-catch",
       "catch-then-mutate",
@@ -255,7 +263,15 @@ export const asyncAttributionArbitrary: fc.Arbitrary<AsyncAttributionCase> =
     messageB: fc.constantFrom("b", "c", "a"),
     catchWhich: fc.constantFrom("first", "second"),
     count: fc.integer({ min: 2, max: 3 }),
-  });
+  })
+  .map((input) =>
+    input.kind === "different-message-one-caught"
+      ? {
+          ...input,
+          messageB: distinctMessagePair(input.messageA, input.messageB),
+        }
+      : input
+  );
 
 export interface AsyncAttributionExpectation {
   readonly mode: "clean" | "visible";
