@@ -612,7 +612,7 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           set -euo pipefail
-          git diff --name-only "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files.txt"
+          git diff --name-only --no-renames "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed-files.txt"
           printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
           node .trusted/.github/scripts/assert-baseline-rationale.mjs \
             "$RUNNER_TEMP/changed-files.txt" "$RUNNER_TEMP/pr-body.md"

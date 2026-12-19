@@ -15,14 +15,28 @@ import path from "node:path";
 // 阶段 artifact 文件名的唯一来源是
 // packages/verification/src/vv/stage-order.json；这里直接读取 JSON，避免
 // 断言脚本在 Node 兼容版本上依赖 TypeScript 运行时剥离。
-const { meta: STAGE_META, order: STAGE_ORDER } = JSON.parse(
-  fs.readFileSync(
+function resolveStageOrderPath() {
+  const candidates = [
     new URL(
       "../../packages/verification/src/vv/stage-order.json",
       import.meta.url
     ),
-    "utf-8"
-  )
+    new URL("stage-order.json", import.meta.url),
+  ];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  throw new Error(
+    `Cannot locate stage-order.json relative to ${import.meta.url}`
+  );
+}
+
+const { meta: STAGE_META, order: STAGE_ORDER } = JSON.parse(
+  fs.readFileSync(resolveStageOrderPath(), "utf-8")
 );
 const STAGE_FILES = Object.fromEntries(
   Object.entries(STAGE_META).map(([stage, meta]) => [stage, meta.file])
@@ -489,16 +503,53 @@ function verifyChain(runDir, stage) {
   return artifacts.get(stage) ?? null;
 }
 
-const stage = process.argv[2];
+function parseArguments(argv) {
+  let stage;
+  let reportsDir;
 
-if (!Object.hasOwn(STAGE_FILES, stage)) {
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+
+    if (arg === "--reports-dir") {
+      if (reportsDir !== undefined) {
+        return null;
+      }
+
+      const value = argv[index + 1];
+
+      if (typeof value !== "string" || value.trim() === "") {
+        return null;
+      }
+
+      reportsDir = value;
+      index++;
+      continue;
+    }
+
+    if (stage !== undefined) {
+      return null;
+    }
+
+    stage = arg;
+  }
+
+  return { stage, reportsDir };
+}
+
+const parsedArgs = parseArguments(process.argv.slice(2));
+const stage = parsedArgs?.stage;
+
+if (parsedArgs === null || !Object.hasOwn(STAGE_FILES, stage)) {
   console.error(
-    `usage: node .github/scripts/assert-stage.mjs <${Object.keys(STAGE_FILES).join("|")}>`
+    `usage: node .github/scripts/assert-stage.mjs <${Object.keys(STAGE_FILES).join("|")}> [--reports-dir <dir>]`
   );
   process.exit(2);
 }
 
-const reportsRoot = path.join(process.cwd(), ".vv", "reports");
+const reportsRoot =
+  parsedArgs.reportsDir === undefined
+    ? path.join(process.cwd(), ".vv", "reports")
+    : path.resolve(parsedArgs.reportsDir);
 
 if (!fs.existsSync(reportsRoot)) {
   console.error(`No V&V evidence directory found at ${reportsRoot}`);

@@ -1506,6 +1506,64 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(ci).toContain("uses: ./.github/workflows/reusable-ci.yml");
   });
 
+  it("includes renamed-away guarded files in the baseline rationale diff", () => {
+    const rationaleJob = jobBlock("baseline-rationale");
+    const script = stepRun(
+      rationaleJob,
+      "Assert rationale for baseline or threshold changes"
+    );
+
+    expect(script).toContain("--no-renames");
+
+    const directory = temporaryDirectory("cj-rationale-rename-");
+    const repo = path.join(directory, "repo");
+    const guarded = "packages/verification/src/vv/baselines/detection.json";
+
+    writeFile(path.join(repo, guarded), "{}\n");
+    writeFile(
+      path.join(
+        repo,
+        ".trusted",
+        ".github",
+        "scripts",
+        "assert-baseline-rationale.mjs"
+      ),
+      fs.readFileSync(
+        path.join(root, ".github", "scripts", "assert-baseline-rationale.mjs"),
+        "utf-8"
+      )
+    );
+
+    const baseSha = commitAll(repo);
+
+    fs.renameSync(
+      path.join(repo, guarded),
+      path.join(repo, "packages/verification/src/vv/baselines/renamed.json")
+    );
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-q", "-m", "rename guarded baseline"]);
+
+    const runnerTemp = path.join(directory, "runner-temp");
+
+    fs.mkdirSync(runnerTemp, { recursive: true });
+    const env = { BASE_SHA: baseSha, RUNNER_TEMP: runnerTemp, PR_BODY: "" };
+    const refused = runBash(script, { cwd: repo, env });
+
+    expect(refused.status, refused.stderr).toBe(1);
+    expect(refused.stderr).toContain("detection.json");
+
+    const accepted = runBash(script, {
+      cwd: repo,
+      env: {
+        ...env,
+        PR_BODY:
+          "### Baseline change\n\nThis rename intentionally moves the guarded baseline file without altering its values or thresholds.",
+      },
+    });
+
+    expect(accepted.status, accepted.stderr).toBe(0);
+  });
+
   it("binds candidate acceptance to the real CLI entry and rejects broken candidate config", async () => {
     // SAFETY: package.json is the repository manifest read for its scripts map.
     const manifest = JSON.parse(

@@ -1025,6 +1025,115 @@ describe("CD provenance enforcement", () => {
     }
   });
 
+  it("asserts every V&V stage verdict before building the CD artifact", () => {
+    const workflow = read(".github/workflows/cd.yml");
+    const job = jobBlock(workflow, "package");
+    const prepare = stepBlock(
+      job,
+      "Prepare trusted scripts and remove trusted checkout"
+    );
+    const step = stepBlock(job, "Assert V&V stage verdicts");
+    const run = stepRun(job, "Assert V&V stage verdicts");
+
+    expect(prepare).toContain("packages/verification/src/vv/stage-order.json");
+    expect(step).toContain("steps.provenance.outputs.node_bin");
+    expect(run).toContain("assert-stage.mjs");
+    expect(run).toContain("--reports-dir");
+    expect(run).toContain("ci-evidence");
+    for (const stage of STAGE_ORDER) {
+      expect(run, `missing CD stage assertion: ${stage}`).toContain(stage);
+    }
+    expect(job.indexOf("- name: Verify CI evidence run")).toBeLessThan(
+      job.indexOf("- name: Assert V&V stage verdicts")
+    );
+    expect(job.indexOf("- name: Assert V&V stage verdicts")).toBeLessThan(
+      job.indexOf("- name: Setup environment")
+    );
+  });
+
+  it("enforces stage status and ACCEPTED verdict from an explicit reports directory", () => {
+    const directory = temporaryDirectory("cj-cd-stage-assert-");
+    const scriptDir = path.join(directory, "cd-scripts");
+    const script = path.join(scriptDir, "assert-stage.mjs");
+
+    writeFile(
+      script,
+      fs.readFileSync(path.join(scriptsDir, "assert-stage.mjs"))
+    );
+    writeFile(
+      path.join(scriptDir, "stage-order.json"),
+      fs.readFileSync(
+        path.join(
+          root,
+          "packages",
+          "verification",
+          "src",
+          "vv",
+          "stage-order.json"
+        )
+      )
+    );
+
+    const acceptedReports = path.join(directory, "accepted");
+    const acceptedRunId = "2026-01-05T00-00-00-000Z";
+    const acceptedManifest = makeManifest(acceptedRunId);
+
+    writeEvidenceChain(acceptedReports, acceptedRunId, acceptedManifest);
+    const accepted = runNode(
+      script,
+      ["accept", "--reports-dir", acceptedReports],
+      { cwd: directory }
+    );
+
+    expect(accepted.status, accepted.stderr).toBe(0);
+
+    const rejectedReports = path.join(directory, "rejected");
+    const rejectedRunId = "2026-01-05T00-00-01-000Z";
+    const rejectedManifest = makeManifest(rejectedRunId);
+    const writer = createEvidenceWriter({
+      outDir: path.join(rejectedReports, rejectedRunId),
+      configHash: rejectedManifest.configHash,
+      corpusHash: rejectedManifest.corpusHash,
+    });
+
+    writer.writeManifest(rejectedManifest);
+    const meta = {
+      schemaVersion: 1,
+      configHash: rejectedManifest.configHash,
+      corpusHash: rejectedManifest.corpusHash,
+      toolVersion: "test",
+    };
+
+    for (const stage of STAGE_ORDER) {
+      const artifact =
+        stage === "accept"
+          ? { stage, status: "pass", verdict: "REJECTED", meta }
+          : stage === "test"
+            ? { stage, status: "fail", meta }
+            : { stage, status: "pass", meta };
+
+      writer.writeStage(stage, artifact);
+    }
+
+    const refusedAccept = runNode(
+      script,
+      ["accept", "--reports-dir", rejectedReports],
+      { cwd: directory }
+    );
+
+    expect(refusedAccept.status).toBe(1);
+    expect(refusedAccept.stderr).toContain("gate failed");
+
+    const refusedTest = runNode(
+      script,
+      ["test", "--reports-dir", rejectedReports],
+      { cwd: directory }
+    );
+
+    expect(refusedTest.status).toBe(1);
+    expect(refusedTest.stderr).toContain("gate failed");
+  });
+
   it("accepts a successful main CI run and rejects missing or forged proof", () => {
     const directory = temporaryDirectory("cj-provenance-");
     const baseOptions: CiProvenanceOptions = {

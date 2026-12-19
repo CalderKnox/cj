@@ -14,9 +14,11 @@ name: CD
 #   identifying a successful CI run for that exact commit on main. It never
 #   falls back to `github.sha` or to a branch name.
 # - The CI run must have an unexpired `vv-evidence-trusted` artifact. CD
-#   downloads it and validates the single run manifest/freshness with the
-#   base-controlled script copied from a trusted `main` checkout before any
-#   candidate build command or dependency install runs.
+#   downloads it, validates the single run manifest/freshness with the
+#   base-controlled script copied from a trusted `main` checkout, and asserts
+#   every stage status plus the ACCEPTED verdict per stage with the trusted
+#   `assert-stage.mjs` before any candidate build command or dependency install
+#   runs.
 #
 # Artifact policy ("release rebuild"): CD produces a non-publishable release
 # candidate. release.yml never downloads or promotes this artifact; it rebuilds
@@ -133,6 +135,8 @@ jobs:
           fi
           mkdir -p "${RUNNER_TEMP}/cd-scripts"
           cp -a .trusted-cd/.github/scripts/. "${RUNNER_TEMP}/cd-scripts/"
+          cp .trusted-cd/packages/verification/src/vv/stage-order.json \
+            "${RUNNER_TEMP}/cd-scripts/stage-order.json"
           rm -rf -- .trusted-cd
           echo "main_sha=${main_sha}" >> "${GITHUB_OUTPUT}"
 
@@ -204,6 +208,16 @@ jobs:
           run_id="$("${NODE_BIN}" "${RUNNER_TEMP}/cd-scripts/verify-evidence-run.mjs" --reports-dir "${RUNNER_TEMP}/ci-evidence" --mode clean --max-age-seconds 1209600 --expected-commit "${EXPECTED_COMMIT}")"
           echo "run_id=${run_id}" >> "${GITHUB_OUTPUT}"
           echo "Verified CI V&V evidence run: ${run_id}"
+
+      - name: Assert V&V stage verdicts
+        env:
+          NODE_BIN: ${{ steps.provenance.outputs.node_bin }}
+        run: |
+          set -euo pipefail
+          for stage in detect test verify evaluate confirm accept; do
+            "${NODE_BIN}" "${RUNNER_TEMP}/cd-scripts/assert-stage.mjs" "${stage}" \
+              --reports-dir "${RUNNER_TEMP}/ci-evidence"
+          done
 
       - name: Setup environment
         id: setup
