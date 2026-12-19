@@ -340,7 +340,11 @@ function evaluateInternalBindingPolicy(
   if (undeclared) {
     return undeclared;
   }
-  const kindMismatch = firstProgramBindingKindMismatch(context, plan);
+  const kindMismatch = firstProgramBindingKindMismatch(
+    context,
+    plan,
+    contractBindingKinds(input)
+  );
   if (kindMismatch) {
     return kindMismatch;
   }
@@ -377,18 +381,17 @@ function firstUndeclaredDifference(
 }
 function firstProgramBindingKindMismatch(
   context: BindingPolicyContext,
-  plan: Map<string, InternalBindingPermission>
+  plan: Map<string, InternalBindingPermission>,
+  fallbackInputKinds: Map<string, string[]> | null
 ) {
   for (const name of context.inputNames) {
-    if (
-      !context.outputNames.has(name) ||
-      plan.has(name) ||
-      !context.inputFacts ||
-      !context.outputFacts
-    ) {
+    if (!context.outputNames.has(name) || plan.has(name)) {
       continue;
     }
-    const inputKinds = bindingKinds(context.inputFacts, name);
+    const inputKinds =
+      bindingKinds(context.inputFacts, name) ??
+      fallbackInputKinds?.get(name) ??
+      null;
     const outputKinds = bindingKinds(context.outputFacts, name);
     if (!inputKinds || !outputKinds) {
       return metadataMissing(name);
@@ -665,6 +668,7 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
   };
   const aliasNamesFor = (binding: Binding | null | undefined) =>
     collectAliasNames(binding, nameSet, programBinding, new Set<Binding>());
+  const expandedBindings = new Map<Binding, Set<keyof InternalBindingSafety>>();
   const markIdentifier = (
     nodePath: NodePath<t.Identifier>,
     flag: keyof InternalBindingSafety
@@ -681,6 +685,7 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
     for (const aliasName of aliasNamesFor(binding)) {
       mark(aliasName, flag);
     }
+    expandBinding(binding, flag);
   };
   const markReferences = (
     nodePath: NodePath | null | undefined,
@@ -700,6 +705,37 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
         }
       },
     });
+  };
+  const expandBinding = (
+    binding: Binding,
+    flag: keyof InternalBindingSafety
+  ) => {
+    let flags = expandedBindings.get(binding);
+    if (!flags) {
+      flags = new Set();
+      expandedBindings.set(binding, flags);
+    }
+    if (flags.has(flag)) {
+      return;
+    }
+    flags.add(flag);
+    const bindingPath = binding.path;
+    if (bindingPath.isVariableDeclarator()) {
+      markReferences(declaratorInitPath(bindingPath), flag);
+    } else if (
+      bindingPath.isFunctionDeclaration() ||
+      bindingPath.isFunctionExpression() ||
+      bindingPath.isClassDeclaration() ||
+      bindingPath.isClassExpression()
+    ) {
+      markReferences(bindingPath, flag);
+    }
+    for (const violation of binding.constantViolations) {
+      const assignment = violationAssignmentForBinding(violation, binding);
+      if (assignment) {
+        markReferences(assignmentRightPath(assignment), flag);
+      }
+    }
   };
   const markReferencesExported = (nodePath: NodePath | null | undefined) =>
     markReferences(nodePath, "exported");

@@ -8,8 +8,8 @@ import type { QuickJSSandboxLimits } from "@cj/engine/quickjs-sandbox.js";
 
 import { deobfuscateAsyncWithEvidence } from "./deobfuscate.js";
 import type { SandboxSourceCandidate } from "./deobfuscate.js";
-import { fuzzRejection } from "./model/adjudication.js";
-import { toAudit } from "./model/decision.js";
+import { fuzzDecision, fuzzRejection } from "./model/adjudication.js";
+import { recordDecision, toAudit } from "./model/decision.js";
 import type { DecisionAudit, DecisionLog } from "./model/decision.js";
 import { lintCleanOutput, summarizeLint } from "./output-lint.js";
 import { restoreProgram } from "./restore.js";
@@ -102,7 +102,7 @@ interface CleanRejection {
   cause?: unknown;
 }
 
-interface RevertExtra {
+interface RevertExtra extends CleanDynamicEvidence {
   restoreEquivalence?: RestoreEquivalence | null;
 }
 
@@ -120,6 +120,8 @@ interface RevertAudit {
   prepare?: PrepareEvidence;
   adjudication?: DecisionAudit;
   restoreEquivalence?: RestoreEquivalence | null;
+  runtimeTrace?: CleanDynamicEvidence["runtimeTrace"];
+  fuzz?: CleanDynamicEvidence["fuzz"];
 }
 
 interface RebindBinding {
@@ -602,6 +604,15 @@ async function cleanSandboxBundle(
         );
   const fuzzConflict =
     preCode === code ? null : freshFuzzConflict(dynamicEvidence);
+  const fuzzVerdict = fuzzDecision(dynamicEvidence.fuzz);
+
+  if (fuzzVerdict) {
+    const log = decisionLogOf(result);
+
+    if (log) {
+      recordDecision(log, fuzzVerdict);
+    }
+  }
 
   if (fuzzConflict) {
     return revertClean(
@@ -609,7 +620,7 @@ async function cleanSandboxBundle(
       clean,
       fuzzConflict,
       prepare,
-      { restoreEquivalence: result.audit.equivalence },
+      { restoreEquivalence: result.audit.equivalence, ...dynamicEvidence },
       result
     );
   }

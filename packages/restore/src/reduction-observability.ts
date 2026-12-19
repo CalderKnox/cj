@@ -1290,10 +1290,26 @@ export function rangeContainsUnobservableWrite(
   if (unobservableWrites.length === 0) {
     return false;
   }
-  const start = candidate.start ?? 0;
-  const end = candidate.end ?? 0;
+  const { start, end } = candidate;
+  // 范围或写入位置未知时不能证明“不相交”，必须按覆盖处理（fail-closed）。
+  if (
+    typeof start !== "number" ||
+    !Number.isInteger(start) ||
+    start < 0 ||
+    typeof end !== "number" ||
+    !Number.isInteger(end) ||
+    end < start
+  ) {
+    return true;
+  }
   return unobservableWrites.some((position) => {
-    const numeric = position === undefined ? Number.NaN : (position ?? 0);
-    return numeric >= start && numeric < end;
+    if (
+      typeof position !== "number" ||
+      !Number.isInteger(position) ||
+      position < 0
+    ) {
+      return true;
+    }
+    return position >= start && position < end;
   });
 }
