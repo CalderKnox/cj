@@ -165,7 +165,8 @@ export function applyInline(
   const simplified = simplifyInlinedExpression(
     inlined,
     returnExpressionPath.scope,
-    callPath
+    callPath,
+    { memberWrites: facts.memberWrites }
   ) as t.Expression | null;
 
   // 常量实参通常应化简成字面量 / 查表结果；纯 call-through 或纯算术体

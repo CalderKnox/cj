@@ -195,7 +195,9 @@ export function createIndirectFacts(
      */
     resolveTable(binding: Binding) {
       // SAFETY: safeLiteralTableForBinding() returns the literal-table shape consumed here.
-      const table = safeLiteralTableForBinding(binding) as LiteralTable | null;
+      const table = safeLiteralTableForBinding(binding, {
+        memberWrites,
+      }) as LiteralTable | null;
 
       if (!table) {
         return { ok: false, reason: "not-a-safe-table" };

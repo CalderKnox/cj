@@ -315,6 +315,10 @@ function analyzeWrapper(
     return graph;
   }
 
+  const returnRoot = roots.roots.find((root) =>
+    Boolean(root.callPath?.parentPath?.isReturnStatement?.())
+  );
+
   const result: WebpackAnalysis = {
     ok: true,
     programPath,
@@ -326,9 +330,10 @@ function analyzeWrapper(
     // 宿主；裸表达式语句 `__webpack_require__(0);` 丢弃返回值，IIFE 完成值
     // 是 undefined。解包后 Program 的最后一条语句会变成 exports 赋值，因此
     // 后者必须补一条 `void 0;` 才能保持可观测完成值一致（P3-J 集成发现）。
-    completionFromReturn: roots.roots.some((root) =>
-      Boolean(root.callPath?.parentPath?.isReturnStatement?.())
-    ),
+    // 返回入口若同时是更早根模块的依赖，DFS 后序展开后它不会位于最后，
+    // 还需在末尾显式读出对应内部绑定才能保持完成值一致。
+    completionFromReturn: returnRoot != null,
+    completionTargetKey: returnRoot?.key ?? null,
     edgeCount,
   };
 

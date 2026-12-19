@@ -21,7 +21,8 @@ import { safeLiteralTableForBinding } from "../reference/table-analysis.js";
 export function simplifyInlinedExpression(
   expression: t.Expression,
   functionScope: Scope,
-  callPath: NodePath
+  callPath: NodePath,
+  options: { readonly memberWrites?: ReadonlySet<string> | null } = {}
 ) {
   const constant = evaluateConstant(expression);
 
@@ -68,7 +69,9 @@ export function simplifyInlinedExpression(
       return null;
     }
 
-    const table = safeLiteralTableForBinding(binding);
+    const table = safeLiteralTableForBinding(binding, {
+      memberWrites: options.memberWrites,
+    });
 
     return table ? table.resolve(key) : null;
   }

@@ -1,5 +1,5 @@
 /**
- * Browserify unpacking pass（P3-E，受限子集，尚未注册到 `rebuild.js`）。
+ * Browserify unpacking pass（P3-E，受限子集，已由 `rebuild.js` 的 `REBUILD_PASSES` 注册）。
  *
  * 实现按职责拆分为 `./browserify/` 下的子模块：
  * - `constants.js`：公开常量、内部绑定前缀、宿主模块清单；

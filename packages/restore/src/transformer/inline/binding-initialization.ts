@@ -1,5 +1,9 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import {
+  isGlobalObjectExpression,
+  staticMemberName,
+} from "@cj/core/utils/globals-dynamic-code.js";
 import { functionBindingOf } from "@cj/core/utils/scope.js";
 
 type FunctionSeen = Set<Binding | t.Function>;
@@ -387,6 +391,17 @@ const functionRunsAfter: RunsAfter = (
     );
   }
 
+  // 脚本顶层 `var` / 函数声明同时是全局对象属性；`globalThis.f()` 这类
+  // 成员访问不会出现在 binding.referencePaths 中，却可以在声明执行前调用
+  // 函数体，读取尚未初始化的表绑定。存在此类访问时无法证明调用时机。
+  if (
+    isPathInside(functionPath, container) &&
+    isScriptGlobalProperty(binding) &&
+    hasGlobalObjectMemberAccess(functionPath, binding.identifier?.name)
+  ) {
+    return false;
+  }
+
   if (seen.has(binding)) {
     return true;
   }
@@ -411,6 +426,69 @@ const functionRunsAfter: RunsAfter = (
 
   return true;
 };
+
+function isPathInside(path: NodePath, ancestorPath: NodePath) {
+  let current: NodePath | null = path;
+
+  while (current) {
+    if (current === ancestorPath || current.node === ancestorPath.node) {
+      return true;
+    }
+
+    current = current.parentPath;
+  }
+
+  return false;
+}
+
+function isScriptGlobalProperty(binding: Binding) {
+  const scopePath = binding.scope?.path;
+
+  return Boolean(
+    scopePath?.isProgram() &&
+    scopePath.node.sourceType !== "module" &&
+    (binding.kind === "var" || binding.kind === "hoisted")
+  );
+}
+
+function hasGlobalObjectMemberAccess(
+  functionPath: NodePath<t.Function>,
+  name: string | null | undefined
+) {
+  if (!name) {
+    return true;
+  }
+
+  const programPath = functionPath.scope.getProgramParent().path;
+
+  if (!programPath.isProgram()) {
+    return true;
+  }
+
+  let risky = false;
+
+  programPath.traverse({
+    "MemberExpression|OptionalMemberExpression"(path) {
+      if (risky) {
+        path.stop();
+
+        return;
+      }
+
+      if (!isGlobalObjectExpression(path.node.object, path.scope)) {
+        return;
+      }
+
+      const key = staticMemberName(path.node);
+
+      if (key == null || key === name) {
+        risky = true;
+      }
+    },
+  });
+
+  return risky;
+}
 
 const referenceIsAfter: ReferenceRunsAfter = (
   reference,
@@ -442,6 +520,13 @@ const referenceIsAfter: ReferenceRunsAfter = (
 
   if (!current || current.parentPath !== container) {
     return false;
+  }
+
+  // 引用外层函数声明时，函数声明位置不等于执行时机：提升后的函数可能在
+  // 声明语句之前被调用（含 `globalThis.f()` 这类成员调用），必须复用调用
+  // 图判定，而不是只比较声明语句在列表中的下标。
+  if (current.isFunction()) {
+    return functionRunsAfter(current, container, list, declarationIndex, seen);
   }
 
   return list.indexOf(current.node) > declarationIndex;

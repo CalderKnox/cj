@@ -1,6 +1,7 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 
+import { isScriptGlobalAliasWritten } from "../analysis/indirect-shared.js";
 import {
   getStaticPropertyKey,
   isReadUse,
@@ -61,12 +62,25 @@ export interface TableResult {
   resolve: (key: string) => t.Expression | null;
 }
 
+/** 可选的全程序成员写证据；提供时拒绝可被 globalThis 改写的脚本顶层绑定。 */
+export interface LiteralTableOptions {
+  readonly memberWrites?: ReadonlySet<string> | null;
+}
+
 interface TableState {
   readonly path: Set<Binding>;
   readonly allowed: Set<Binding>;
   readonly chain: Set<Binding>;
   readonly depth: number;
   readonly allowReadOnlyMethods: boolean;
+  readonly memberWrites: ReadonlySet<string> | null;
+}
+
+function hasGlobalAliasWrite(
+  binding: Binding,
+  memberWrites: ReadonlySet<string> | null
+) {
+  return isScriptGlobalAliasWritten(binding, memberWrites);
 }
 
 /**
@@ -102,7 +116,8 @@ const isAliasInitializer: (
   if (
     !alias ||
     alias.identifier !== declaratorPath.node.id ||
-    !alias.constant
+    !alias.constant ||
+    hasGlobalAliasWrite(alias, state.memberWrites)
   ) {
     return false;
   }
@@ -128,6 +143,7 @@ const isAliasInitializer: (
           chain: state.chain,
           depth: state.depth + 1,
           allowReadOnlyMethods: state.allowReadOnlyMethods,
+          memberWrites: state.memberWrites,
         })
     );
   } finally {
@@ -160,7 +176,11 @@ const analyzeTable: (
     return null;
   }
 
-  if (!binding.constant || state.path.has(binding)) {
+  if (
+    !binding.constant ||
+    state.path.has(binding) ||
+    hasGlobalAliasWrite(binding, state.memberWrites)
+  ) {
     return null;
   }
 
@@ -196,7 +216,10 @@ const analyzeTable: (
     if (t.isCallExpression(init)) {
       const factory = literalFactoryInit(declaratorPath, init);
 
-      if (!factory) {
+      if (
+        !factory ||
+        hasGlobalAliasWrite(factory.binding, state.memberWrites)
+      ) {
         return null;
       }
 
@@ -252,6 +275,7 @@ const analyzeTable: (
         chain: state.chain,
         depth: state.depth + 1,
         allowReadOnlyMethods: state.allowReadOnlyMethods,
+        memberWrites: state.memberWrites,
       });
 
       if (!result) {
@@ -301,7 +325,8 @@ const analyzeTable: (
  * 这样 `table[i - offset]` 这种参数化索引也能参与内联后的解析。
  */
 export function analyzeSafeLiteralTable(
-  declaratorPath: NodePath<t.VariableDeclarator>
+  declaratorPath: NodePath<t.VariableDeclarator>,
+  options: LiteralTableOptions = {}
 ) {
   return analyzeTable(declaratorPath, {
     path: new Set(),
@@ -309,6 +334,7 @@ export function analyzeSafeLiteralTable(
     chain: new Set(),
     depth: 0,
     allowReadOnlyMethods: false,
+    memberWrites: options.memberWrites ?? null,
   });
 }
 
@@ -422,7 +448,8 @@ function factoryReturnedLiteral(binding: Binding) {
 
 /** 从 Binding 反查声明并做安全分析。 */
 export function safeLiteralTableForBinding(
-  binding: Binding | null | undefined
+  binding: Binding | null | undefined,
+  options: LiteralTableOptions = {}
 ) {
   if (!binding) {
     return null;
@@ -441,7 +468,9 @@ export function safeLiteralTableForBinding(
     }
   }
 
-  return declaratorPath ? analyzeSafeLiteralTable(declaratorPath) : null;
+  return declaratorPath
+    ? analyzeSafeLiteralTable(declaratorPath, options)
+    : null;
 }
 
 /** 该引用是否只是对表的只读访问，且不可能触发 mutation。 */

@@ -35,6 +35,7 @@ export interface WebpackAnalysis {
   readonly edgeCount: number;
   readonly roots: readonly unknown[];
   readonly completionFromReturn: boolean;
+  readonly completionTargetKey?: string | null;
 }
 
 /** Successfully built replacement statements and evidence. */
@@ -127,8 +128,25 @@ export function buildUnpacked(
   // 保持 wrapper 的可观测完成值：若入口 require 的返回值被丢弃（webpack 5
   // 的裸表达式调用），解包后的最后一条语句（exports 赋值）会意外产生对象
   // 完成值；补 `void 0;` 恢复 undefined。webpack 4 的 `return require(...)`
-  // 保留 exports 完成值，无需追加。
-  if (!analysis.completionFromReturn) {
+  // 保留 exports 完成值，无需追加。返回入口被更早根模块作为依赖先序展开时
+  // 不会落在最后，需显式读出其内部绑定以恢复完成值。
+  if (analysis.completionFromReturn) {
+    const targetKey = analysis.completionTargetKey;
+
+    if (targetKey != null && analysis.order.at(-1) !== targetKey) {
+      const targetName = internalNames.get(targetKey);
+
+      if (!targetName) {
+        return refusal(
+          "resolver",
+          "internal-binding-missing",
+          "返回入口的内部绑定名无法生成"
+        );
+      }
+
+      statements.push(t.expressionStatement(t.identifier(targetName)));
+    }
+  } else {
     statements.push(
       t.expressionStatement(t.unaryExpression("void", t.numericLiteral(0)))
     );
