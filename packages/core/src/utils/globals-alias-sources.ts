@@ -6,6 +6,7 @@ import {
   arrayIndexFromKey,
   elementSourcesAt,
   functionCallSitesOf,
+  isAliasingAssignmentOperator,
   isUnknownValueNode,
   patternContainsIdentifier,
   receiverPropertyWriteSources,
@@ -109,17 +110,20 @@ function unboundAssignmentSources(programPath: NodePath<t.Program>) {
 
   programPath.traverse({
     AssignmentExpression(path) {
-      if (path.node.operator !== "=") {
-        return;
-      }
-
-      const { left, right } = path.node;
+      const { left, right, operator } = path.node;
 
       if (t.isIdentifier(left)) {
-        if (!path.scope.getBinding(left.name)) {
+        if (
+          isAliasingAssignmentOperator(operator) &&
+          !path.scope.getBinding(left.name)
+        ) {
           add(left.name, { node: right, scope: path.scope });
         }
 
+        return;
+      }
+
+      if (operator !== "=") {
         return;
       }
 

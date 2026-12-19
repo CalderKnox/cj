@@ -5,6 +5,7 @@ import {
   resetGlobalAliasSourceCache,
   staticObjectPropertyName,
 } from "./globals-alias-sources.js";
+import { bindingReferencesAreReadStable } from "./globals-alias-values.js";
 import {
   addPrototypeName,
   collectGlobalMemberWrites,
@@ -481,7 +482,7 @@ function spreadArrayElements(
     return null;
   }
 
-  if (!spreadBindingIsStable(binding, node)) {
+  if (!bindingReferencesAreReadStable(binding, node)) {
     return null;
   }
 
@@ -520,84 +521,6 @@ function spreadArrayElements(
   } finally {
     seen.delete(binding);
   }
-}
-
-function spreadBindingIsStable(binding: Binding, spreadNode: t.Node) {
-  for (const reference of binding.referencePaths) {
-    if (reference.node === spreadNode) {
-      continue;
-    }
-
-    let current: NodePath = reference;
-
-    while (current.parentPath?.isParenthesizedExpression()) {
-      current = current.parentPath;
-    }
-
-    const parent = current.parentPath;
-
-    if (!parent) {
-      return false;
-    }
-
-    if (parent.isSpreadElement()) {
-      continue;
-    }
-
-    if (!parent.isMemberExpression() && !parent.isOptionalMemberExpression()) {
-      return false;
-    }
-
-    if (parent.node.object !== current.node) {
-      return false;
-    }
-
-    let member: NodePath = parent;
-
-    while (
-      member.parentPath &&
-      (member.parentPath.isMemberExpression() ||
-        member.parentPath.isOptionalMemberExpression()) &&
-      member.parentPath.node.object === member.node
-    ) {
-      member = member.parentPath;
-    }
-
-    if (referenceMutatesMember(member)) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function referenceMutatesMember(member: NodePath) {
-  const parent = member.parentPath;
-
-  if (!parent) {
-    return false;
-  }
-
-  if (
-    (parent.isCallExpression() || parent.isOptionalCallExpression()) &&
-    parent.node.callee === member.node
-  ) {
-    return true;
-  }
-
-  if (parent.isAssignmentExpression() && parent.node.left === member.node) {
-    return true;
-  }
-
-  if (parent.isUpdateExpression() && parent.node.argument === member.node) {
-    return true;
-  }
-
-  return (
-    parent.isUnaryExpression() &&
-    parent.node.operator === "delete" &&
-    parent.node.argument === member.node
-  );
 }
 
 type MemberCallee = t.MemberExpression | t.OptionalMemberExpression;
@@ -765,19 +688,28 @@ function handleDefineAccessor(
 ) {
   // String.prototype.__defineGetter__("slice", fn) / __defineSetter__
   const target = calleeMember.object;
-  const keyNode = args[0];
+  const keyName = staticKeyName(args[0]);
   const targetIsPrototype = isPrototypeTarget(
     target,
     path.scope,
     state.aliases
   );
+  const targetIsGlobal = isGlobalObjectExpression(target, path.scope);
 
-  if (t.isStringLiteral(keyNode)) {
-    if (targetIsPrototype || isPureStringMethodName(keyNode.value)) {
-      state.prototypeTainted.add(keyNode.value);
+  if (keyName == null) {
+    if (targetIsPrototype) {
+      state.prototypeTainted.add(PROTOTYPE_WILDCARD);
     }
-  } else if (targetIsPrototype) {
-    state.prototypeTainted.add(PROTOTYPE_WILDCARD);
+
+    if (targetIsGlobal) {
+      state.tainted.add(GLOBAL_MEMBER_WILDCARD);
+    }
+  } else {
+    state.tainted.add(keyName);
+
+    if (targetIsPrototype || isPureStringMethodName(keyName)) {
+      state.prototypeTainted.add(keyName);
+    }
   }
 
   // accessor 定义对指纹不透明：任何目标上的 getter / setter 都不可观测。

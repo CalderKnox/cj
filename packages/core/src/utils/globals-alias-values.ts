@@ -81,6 +81,14 @@ export const functionCallSitesOf: FunctionCallSitesOf = (
     collectCallSitesForBinding(functionBinding, sites, visited);
   }
 
+  if (t.isFunctionExpression(functionNode) && functionNode.id) {
+    const selfBinding = functionPath.scope.getBinding(functionNode.id.name);
+
+    if (selfBinding && selfBinding !== functionBinding) {
+      collectCallSitesForBinding(selfBinding, sites, visited);
+    }
+  }
+
   return sites;
 };
 
@@ -110,7 +118,18 @@ function recordCallSitesAtValuePath(
   valuePath: NodePath,
   sites: FunctionCallSite[]
 ) {
-  const enclosing = enclosingValuePath(valuePath);
+  let enclosing = enclosingValuePath(valuePath);
+  const assignment = enclosing.parentPath;
+
+  // `(f = function () {})()`：赋值表达式的结果直接作为被调值，按被调函数处理。
+  if (
+    assignment?.isAssignmentExpression() &&
+    assignment.node.operator === "=" &&
+    assignment.node.right === enclosing.node
+  ) {
+    enclosing = enclosingValuePath(assignment);
+  }
+
   const parent = enclosing.parentPath;
 
   if (!parent?.node) {
@@ -194,12 +213,21 @@ function recordCallSitesAtValuePath(
       ? unwrapValueNode(arrayBinding.path.node.init)
       : null;
 
+  const staticArray =
+    init &&
+    arrayBinding &&
+    unwrappedArray &&
+    t.isArrayExpression(init) &&
+    bindingReferencesAreReadStable(arrayBinding, unwrappedArray)
+      ? init
+      : null;
+
   sites.push({
     arguments: [],
     scope: callPath.scope,
     argumentStart: 0,
-    applyArray: init && t.isArrayExpression(init) ? init : null,
-    applyUnknown: !(init && t.isArrayExpression(init)),
+    applyArray: staticArray,
+    applyUnknown: staticArray === null,
   });
 }
 
@@ -329,13 +357,129 @@ function enclosingValuePath(path: NodePath) {
   }
 }
 
-function isAliasingAssignmentOperator(operator: string) {
+/** 赋值运算符是否可能把右值保留为左值的目标值（直接或条件式赋值）。 */
+export function isAliasingAssignmentOperator(operator: string) {
   return (
     operator === "=" ||
     operator === "||=" ||
     operator === "&&=" ||
     operator === "??="
   );
+}
+
+/**
+ * 绑定除查询节点外的所有引用是否都是不会改写 / 逃逸容器的只读使用。
+ *
+ * 供 spread 与 `.apply` 实参数组静态展开前校验：容器一旦被其它引用写入、
+ * 调用成员或以别名逃逸，初始数组字面量就不再代表运行时内容，必须失败关闭。
+ */
+export function bindingReferencesAreReadStable(
+  binding: Binding,
+  queriedNode: t.Node
+) {
+  for (const reference of binding.referencePaths) {
+    if (reference.node === queriedNode) {
+      continue;
+    }
+
+    let current: NodePath = reference;
+
+    while (current.parentPath?.isParenthesizedExpression()) {
+      current = current.parentPath;
+    }
+
+    const parent = current.parentPath;
+
+    if (!parent) {
+      return false;
+    }
+
+    if (parent.isSpreadElement()) {
+      continue;
+    }
+
+    if (!parent.isMemberExpression() && !parent.isOptionalMemberExpression()) {
+      return false;
+    }
+
+    if (parent.node.object !== current.node) {
+      return false;
+    }
+
+    let member: NodePath = parent;
+
+    while (
+      member.parentPath &&
+      (member.parentPath.isMemberExpression() ||
+        member.parentPath.isOptionalMemberExpression()) &&
+      member.parentPath.node.object === member.node
+    ) {
+      member = member.parentPath;
+    }
+
+    if (memberReferenceWritesOrEscapes(member)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function memberReferenceWritesOrEscapes(member: NodePath) {
+  let current: NodePath = member;
+
+  while (true) {
+    const parent = current.parentPath;
+
+    if (!parent) {
+      return false;
+    }
+
+    if (
+      (parent.isCallExpression() || parent.isOptionalCallExpression()) &&
+      parent.node.callee === current.node
+    ) {
+      return true;
+    }
+
+    if (parent.isNewExpression() && parent.node.callee === current.node) {
+      return true;
+    }
+
+    if (
+      parent.isTaggedTemplateExpression() &&
+      parent.node.tag === current.node
+    ) {
+      return true;
+    }
+
+    if (
+      (parent.isAssignmentExpression() && parent.node.left === current.node) ||
+      ((parent.isForInStatement() || parent.isForOfStatement()) &&
+        parent.node.left === current.node) ||
+      (parent.isUpdateExpression() && parent.node.argument === current.node) ||
+      (parent.isUnaryExpression() &&
+        parent.node.operator === "delete" &&
+        parent.node.argument === current.node)
+    ) {
+      return true;
+    }
+
+    if (
+      (parent.isAssignmentPattern() && parent.node.left === current.node) ||
+      (parent.isRestElement() && parent.node.argument === current.node) ||
+      parent.isArrayPattern() ||
+      parent.isObjectPattern() ||
+      (parent.isObjectProperty() &&
+        parent.node.value === current.node &&
+        parent.parentPath?.isObjectPattern())
+    ) {
+      current = parent;
+      continue;
+    }
+
+    return false;
+  }
 }
 
 function aliasBindingForReference(reference: NodePath) {

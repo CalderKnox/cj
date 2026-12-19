@@ -106,6 +106,10 @@ export const callableInfosOfExpression: CallableInfosOfExpression = (
     return last ? callableInfosOfExpression(last, scope, seen) : [];
   }
 
+  if (t.isAssignmentExpression(node) && node.operator === "=") {
+    return callableInfosOfExpression(node.right, scope, seen);
+  }
+
   if (t.isConditionalExpression(node)) {
     return [
       ...callableInfosOfExpression(node.consequent, scope, seen),
@@ -504,6 +508,10 @@ const callableInfosOfPath: CallableInfosOfPath = (path, seen) => {
     const last = expressions.at(-1);
 
     return last ? callableInfosOfPath(last, seen) : [];
+  }
+
+  if (path.isAssignmentExpression() && path.node.operator === "=") {
+    return callableInfosOfPath(path.get("right"), seen);
   }
 
   if (path.isConditionalExpression()) {
