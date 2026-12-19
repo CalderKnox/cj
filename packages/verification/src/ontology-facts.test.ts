@@ -14,9 +14,11 @@ import { VALIDATE_LANES } from "./vv/validate/index.js";
  * 本体事实引用的标识符必须仍然存在于源码。
  *
  * `check/ontology` 校验 `cj:sourceFile` 路径存在、SHACL 与 ASK 不变量；这里还校验
- * `cj:evidence` 中可识别的源码 / 测试路径，避免简写、通配或相对引用悄悄失效。
- * 它无法发现"路径还在，但事实登记的导出名 / 原因码 / 选项已被改名或删除"，
- * 也无法发现新增 pass 没有登记事实。这里把"事实必须有源码证据"变成漂移检查。
+ * `cj:evidence` 中可识别的源码 / 测试路径，并核对事实登记的导出名、原因码 /
+ * 状态值 / 效果 id / 校验码、对象引用、CLI flag、npm script、modulePath、
+ * wired lane 与默认命令，避免路径还在但登记值漂移。
+ * 它不校验 evidence 描述里的测试标题或任意符号名，也无法发现未被事实引用的
+ * 行为变化；这里把"事实必须有源码证据"变成可执行的路径 / 登记值漂移检查。
  */
 
 interface Fact {
@@ -27,6 +29,43 @@ interface Fact {
 interface PackageManifest {
   readonly scripts?: Record<string, string>;
 }
+
+interface ApiEntry {
+  readonly type?: unknown;
+  readonly arity?: unknown;
+}
+
+interface ApiBaseline {
+  readonly surfaces?: {
+    readonly library?: Record<string, ApiEntry>;
+  };
+}
+
+const OBJECT_PROPERTIES = [
+  "hasModule",
+  "hasLayer",
+  "hasComponent",
+  "implementsTransform",
+  "dependsOn",
+  "dependsOnLayer",
+  "hasEntryPoint",
+  "exportsInterface",
+  "exportedFrom",
+  "hasGuard",
+  "hasEffectCategory",
+  "hasAnalysisLayer",
+  "hasVerifierRule",
+  "usesRuntime",
+  "hasStage",
+  "hasLaneSet",
+  "hasLane",
+  "precedes",
+  "producesArtifact",
+  "verifiedBy",
+  "verifiedByStage",
+  "coveredBy",
+  "documentedIn",
+] as const;
 
 const root = process.cwd();
 const factsFile = "ontology/facts/cj-facts.ttl";
@@ -115,6 +154,346 @@ function readSource(relative: string) {
   return fs.readFileSync(path.join(root, relative), "utf-8");
 }
 
+function factSubject(fact: Fact) {
+  return fact.subject.trim().split(/\s+/)[0] ?? "";
+}
+
+function ontologyFacts(source: string) {
+  return parseFacts(source).filter((fact) =>
+    factSubject(fact).startsWith("cj:")
+  );
+}
+
+function integerLiterals(fact: Fact, predicate: string) {
+  return Array.from(
+    `${fact.subject}\n${fact.body}`.matchAll(
+      new RegExp(`(?:cj:)?${predicate}\\s+(\\d+)`, "g")
+    ),
+    (match) => match[1] ?? ""
+  );
+}
+
+function sourceFilePattern() {
+  const constraints = readSource("ontology/shapes/cj-shapes.ttl");
+  const match =
+    /cj:KnowledgeEntityShape[\s\S]*?sh:pattern "((?:[^"\\]|\\.)*)"/.exec(
+      constraints
+    );
+
+  if (!match?.[1]) {
+    throw new Error("KnowledgeEntityShape sourceFile pattern not found");
+  }
+
+  // SAFETY: the captured Turtle string literal is trusted repository input;
+  // JSON decoding resolves its escapes before constructing the RegExp.
+  const decoded = JSON.parse(`"${match[1]}"`) as string;
+
+  return new RegExp(decoded);
+}
+
+function sourceFileErrors(source: string) {
+  const sourceFacts = ontologyFacts(source);
+  const files = repositoryFiles();
+  const pattern = sourceFilePattern();
+
+  return sourceFacts.flatMap((fact) => {
+    const values = literals(fact, "sourceFile");
+
+    if (values.length !== 1) {
+      return [
+        `${fact.subject} has ${values.length} sourceFile values (expected 1)`,
+      ];
+    }
+
+    return values.flatMap((token) => {
+      if (!pattern.test(token)) {
+        return [
+          `${fact.subject} sourceFile ${token} is outside the SHACL source-file schema`,
+        ];
+      }
+
+      return sourceFileMatches(files, token)
+        ? []
+        : [`${fact.subject} sourceFile ${token} does not resolve`];
+    });
+  });
+}
+
+function objectReferenceErrors(source: string) {
+  const sourceFacts = ontologyFacts(source);
+  const subjects = new Set(sourceFacts.map(factSubject));
+  const errors: string[] = [];
+
+  for (const fact of sourceFacts) {
+    for (const property of OBJECT_PROPERTIES) {
+      const pattern = new RegExp(`cj:${property}\\s+([^;]*)`, "g");
+
+      for (const match of fact.body.matchAll(pattern)) {
+        for (const ref of (match[1] ?? "").matchAll(/cj:[A-Za-z0-9_]+/g)) {
+          const name = ref[0];
+
+          if (!subjects.has(name)) {
+            errors.push(
+              `${factSubject(fact)} cj:${property} references undeclared ${name}`
+            );
+          }
+        }
+      }
+    }
+  }
+
+  return errors;
+}
+
+function pathErrors(source: string) {
+  const files = repositoryFiles();
+
+  return ontologyFacts(source).flatMap((fact) => {
+    const sourceFiles = literals(fact, "sourceFile");
+    const evidenceFiles = literals(fact, "evidence").flatMap(
+      evidencePathTokens
+    );
+
+    return [
+      ...sourceFiles.flatMap((token) =>
+        sourceFileMatches(files, token)
+          ? []
+          : [`${fact.subject} sourceFile ${token}`]
+      ),
+      ...evidenceFiles.flatMap((token) =>
+        evidencePathMatches(files, token, sourceFiles[0]).length > 0
+          ? []
+          : [`${fact.subject} evidence path ${token}`]
+      ),
+    ];
+  });
+}
+
+function testReferenceErrors(source: string) {
+  const files = repositoryFiles();
+  const errors: string[] = [];
+
+  for (const fact of ontologyFacts(source)) {
+    const sourceFiles = literals(fact, "sourceFile");
+    const testTokens = literals(fact, "evidence")
+      .flatMap(evidencePathTokens)
+      .filter((token) => token.includes(".test.ts"));
+
+    for (const token of testTokens) {
+      const matches = evidencePathMatches(files, token, sourceFiles[0]);
+
+      if (matches.length === 0) {
+        errors.push(`${fact.subject} test reference ${token} does not resolve`);
+        continue;
+      }
+
+      for (const file of matches) {
+        if (!file.endsWith(".test.ts")) {
+          errors.push(
+            `${fact.subject} test reference ${token} matched ${file}`
+          );
+          continue;
+        }
+
+        const content = readSource(file);
+
+        if (!(
+          content.includes("describe(") ||
+          content.includes("it(") ||
+          content.includes("test(") ||
+          content.includes("it.each(") ||
+          content.includes("test.each(")
+        )) {
+          errors.push(`${fact.subject} test reference ${file} has no tests`);
+        }
+      }
+    }
+  }
+
+  return errors;
+}
+
+function codeLiteralErrors(source: string) {
+  const errors: string[] = [];
+
+  for (const fact of ontologyFacts(source)) {
+    const sourceTexts = literals(fact, "sourceFile").map(readSource);
+
+    for (const predicate of [
+      "reasonCode",
+      "statusValue",
+      "effectId",
+      "verifierCode",
+    ]) {
+      for (const code of literals(fact, predicate)) {
+        if (!sourceTexts.some((sourceText) => sourceText.includes(code))) {
+          errors.push(`${fact.subject} cj:${predicate} "${code}"`);
+        }
+      }
+    }
+  }
+
+  return errors;
+}
+
+async function exportNameErrors(source: string) {
+  const missing: string[] = [];
+
+  for (const fact of ontologyFacts(source)) {
+    const [file] = literals(fact, "implementationFile");
+
+    if (!file) {
+      continue;
+    }
+
+    const namespace = await import(pathToFileURL(path.join(root, file)).href);
+    const exported = new Set(Object.keys(namespace));
+
+    for (const name of literals(fact, "exportName")) {
+      if (!exported.has(name)) {
+        missing.push(`${file} does not export ${name}`);
+      }
+    }
+  }
+
+  return missing;
+}
+
+function publicInterfaceBaselineErrors(source: string, baseline: ApiBaseline) {
+  const library = baseline.surfaces?.library ?? {};
+  const errors: string[] = [];
+
+  for (const fact of ontologyFacts(source)) {
+    if (!/ a cj:PublicInterface ;/.test(fact.subject)) {
+      continue;
+    }
+
+    const names = literals(fact, "exportName");
+    const arities = integerLiterals(fact, "arity");
+
+    if (names.length !== 1) {
+      errors.push(`${fact.subject} has ${names.length} exportName values`);
+      continue;
+    }
+
+    if (arities.length !== 1) {
+      errors.push(`${fact.subject} has ${arities.length} arity values`);
+      continue;
+    }
+
+    const [name = ""] = names;
+    const arity = Number(arities[0]);
+    const entry = library[name];
+
+    if (!entry) {
+      errors.push(`${fact.subject} exportName ${name} is absent from api.json`);
+      continue;
+    }
+
+    if (entry.type !== "function") {
+      errors.push(
+        `${fact.subject} ${name} api.json type ${String(entry.type)} is not function`
+      );
+    }
+
+    if (entry.arity !== arity) {
+      errors.push(
+        `${fact.subject} ${name} arity ${arity} does not match api.json ${String(entry.arity)}`
+      );
+    }
+  }
+
+  return errors;
+}
+
+function laneErrors(source: string, wired: readonly string[]) {
+  const sourceFacts = ontologyFacts(source);
+  const errors: string[] = [];
+  const known = new Set(wired);
+  const laneFacts = new Map<string, string>();
+  const counts = new Map<string, number>();
+
+  for (const fact of sourceFacts) {
+    const [laneId] = literals(fact, "laneId");
+
+    if (!laneId) {
+      continue;
+    }
+
+    laneFacts.set(factSubject(fact), laneId);
+    counts.set(laneId, (counts.get(laneId) ?? 0) + 1);
+
+    if (!known.has(laneId)) {
+      errors.push(`${factSubject(fact)} has unknown laneId ${laneId}`);
+    }
+  }
+
+  for (const [laneId, count] of counts) {
+    if (count > 1) {
+      errors.push(`laneId ${laneId} is recorded ${count} times`);
+    }
+  }
+
+  for (const laneId of known) {
+    if (!counts.has(laneId)) {
+      errors.push(`wired laneId ${laneId} is not recorded in facts`);
+    }
+  }
+
+  for (const fact of sourceFacts) {
+    if (!/ a cj:LaneSet ;/.test(fact.subject)) {
+      continue;
+    }
+
+    const subject = factSubject(fact);
+    const [countText] = integerLiterals(fact, "laneCount");
+    const hasLaneIndex = fact.body.indexOf("cj:hasLane");
+    const hasLaneTail =
+      hasLaneIndex >= 0
+        ? fact.body.slice(hasLaneIndex + "cj:hasLane".length)
+        : "";
+    const semicolon = hasLaneTail.indexOf(";");
+    const hasLaneSegment =
+      semicolon >= 0 ? hasLaneTail.slice(0, semicolon) : hasLaneTail;
+    const refs = Array.from(
+      hasLaneSegment.matchAll(/cj:[A-Za-z0-9_]+/g),
+      (match) => match[0]
+    );
+
+    if (countText === undefined || Number(countText) !== refs.length) {
+      errors.push(
+        `${subject} laneCount ${countText ?? "(missing)"} does not match ${refs.length} hasLane refs`
+      );
+    }
+
+    const expectedPrefix =
+      subject === "cj:checkLaneSet"
+        ? "check/"
+        : subject === "cj:testLaneSet"
+          ? "test/"
+          : subject === "cj:validateLaneSet"
+            ? "validate/"
+            : null;
+
+    for (const ref of refs) {
+      const laneId = laneFacts.get(ref);
+
+      if (!laneId) {
+        errors.push(`${subject} hasLane ${ref} is not a declared lane fact`);
+        continue;
+      }
+
+      if (expectedPrefix && !laneId.startsWith(expectedPrefix)) {
+        errors.push(
+          `${subject} hasLane ${ref} laneId ${laneId} is outside ${expectedPrefix}`
+        );
+      }
+    }
+  }
+
+  return errors;
+}
+
 const optionsFile = "packages/cj/src/cli/options.ts";
 
 function defaultModeFromSource() {
@@ -169,7 +548,7 @@ function commandRecords(source: string) {
 }
 
 function factRange(source: string, subject: string) {
-  const start = source.indexOf(`${subject} `);
+  const start = source.search(new RegExp(`^${subject} `, "m"));
 
   if (start < 0) {
     throw new Error(`fact not found: ${subject}`);
@@ -488,52 +867,34 @@ describe("ontology facts cite existing source", () => {
   });
 
   it("keeps code literals named by facts present in their cited source", () => {
-    const drifted = facts.flatMap((fact) =>
-      ["reasonCode", "statusValue", "effectId"].flatMap((predicate) =>
-        literals(fact, predicate)
-          .filter((code) => {
-            const sources = literals(fact, "sourceFile").map(readSource);
-
-            return !sources.some((source) => source.includes(code));
-          })
-          .map((code) => `${fact.subject} cj:${predicate} "${code}"`)
-      )
-    );
-
-    expect(drifted).toEqual([]);
+    expect(codeLiteralErrors(readSource(factsFile))).toEqual([]);
   });
 
   it("names real exports for every recorded public interface", async () => {
-    const missing: string[] = [];
+    await expect(exportNameErrors(readSource(factsFile))).resolves.toEqual([]);
+  });
 
-    for (const fact of facts) {
-      const [file] = literals(fact, "implementationFile");
+  it("keeps public interface arity in sync with the API baseline", () => {
+    // SAFETY: the API baseline is trusted repository JSON validated by check/api-compat.
+    const baseline = JSON.parse(
+      readSource("packages/verification/src/vv/baselines/api.json")
+    ) as ApiBaseline;
 
-      if (!file) {
-        continue;
-      }
-
-      const namespace = await import(pathToFileURL(path.join(root, file)).href);
-      const exported = new Set(Object.keys(namespace));
-
-      for (const name of literals(fact, "exportName")) {
-        if (!exported.has(name)) {
-          missing.push(`${file} does not export ${name}`);
-        }
-      }
-    }
-
-    expect(missing).toEqual([]);
+    expect(
+      publicInterfaceBaselineErrors(readSource(factsFile), baseline)
+    ).toEqual([]);
   });
 
   it("records exactly the V&V lanes that are wired", () => {
-    const wired = new Set(
-      [...CHECK_LANES, ...TEST_LANES, ...VALIDATE_LANES].map((lane) => lane.id)
-    );
-    const recorded = new Set(facts.flatMap((fact) => literals(fact, "laneId")));
+    const wired = [
+      ...new Set(
+        [...CHECK_LANES, ...TEST_LANES, ...VALIDATE_LANES].map(
+          (lane) => lane.id
+        )
+      ),
+    ];
 
-    expect(Array.from(recorded).filter((id) => !wired.has(id))).toEqual([]);
-    expect(Array.from(wired).filter((id) => !recorded.has(id))).toEqual([]);
+    expect(laneErrors(readSource(factsFile), wired)).toEqual([]);
   });
 
   it("records only CLI flags that the option registry defines", () => {
@@ -648,29 +1009,154 @@ describe("ontology facts cite existing source", () => {
     expect(unknown).toEqual([]);
   });
 
+  it("binds every fact source to the SHACL source-file schema and repository", () => {
+    const source = readSource(factsFile);
+    const pattern = sourceFilePattern();
+
+    expect(sourceFileErrors(source)).toEqual([]);
+    expect(pattern.test("docs/status-registry.md")).toBe(true);
+    expect(pattern.test(".github/scripts/assert-baseline-rationale.mjs")).toBe(
+      true
+    );
+    expect(pattern.test("corpus/real/manifest.json")).toBe(false);
+    expect(pattern.test("../outside.ts")).toBe(false);
+  });
+
+  it("resolves object-property references and referenced test files", () => {
+    const source = readSource(factsFile);
+
+    expect(objectReferenceErrors(source)).toEqual([]);
+    expect(testReferenceErrors(source)).toEqual([]);
+  });
+
+  it("rejects in-memory fact source drift and schema violations", () => {
+    const source = readSource(factsFile);
+    const renameSource = editFact(source, "cj:libraryModule", (block) =>
+      block.replace(
+        'cj:sourceFile "packages/cj/src/index.ts"',
+        'cj:sourceFile "packages/cj/src/renamed-index.ts"'
+      )
+    );
+    const missingSource = editFact(source, "cj:libraryModule", (block) =>
+      block
+        .split("\n")
+        .filter((line) => !line.includes("cj:sourceFile"))
+        .join("\n")
+    );
+    const outsideSchema = editFact(source, "cj:libraryModule", (block) =>
+      block.replace(
+        'cj:sourceFile "packages/cj/src/index.ts"',
+        'cj:sourceFile "corpus/real/manifest.json"'
+      )
+    );
+    const escapeSource = editFact(source, "cj:libraryModule", (block) =>
+      block.replace(
+        'cj:sourceFile "packages/cj/src/index.ts"',
+        'cj:sourceFile "../outside.ts"'
+      )
+    );
+    const variants: [string, string, RegExp][] = [
+      ["renamed source", renameSource, /does not resolve/],
+      ["missing source", missingSource, /sourceFile values \(expected 1\)/],
+      ["outside schema", outsideSchema, /outside the SHACL source-file schema/],
+      ["escape source", escapeSource, /outside the SHACL source-file schema/],
+    ];
+
+    for (const [name, variant, expected] of variants) {
+      const errors = sourceFileErrors(variant);
+
+      expect(errors, name).not.toEqual([]);
+      expect(errors.join("\n"), name).toMatch(expected);
+    }
+  });
+
+  it("rejects stale source exports, code literals, test paths, facts and relations", async () => {
+    const source = readSource(factsFile);
+    const wired = [
+      ...new Set(
+        [...CHECK_LANES, ...TEST_LANES, ...VALIDATE_LANES].map(
+          (lane) => lane.id
+        )
+      ),
+    ];
+    // SAFETY: the API baseline is trusted repository JSON validated by check/api-compat.
+    const baseline = JSON.parse(
+      readSource("packages/verification/src/vv/baselines/api.json")
+    ) as ApiBaseline;
+    const renamedExport = editFact(source, "cj:deobfuscateExport", (block) =>
+      block.replace(
+        'cj:exportName "deobfuscate"',
+        'cj:exportName "deobfuscateRenamed"'
+      )
+    );
+    const renamedReason = editFact(
+      source,
+      "cj:reasonMissingCallPath",
+      (block) =>
+        block.replace(
+          'cj:reasonCode "missing-call-path"',
+          'cj:reasonCode "renamed-call-path"'
+        )
+    );
+    const reasonErrors = codeLiteralErrors(renamedReason);
+    expect(reasonErrors).toHaveLength(1);
+    expect(reasonErrors[0]).toContain('cj:reasonCode "renamed-call-path"');
+    const renamedTest = editFact(source, "cj:testStage", (block) =>
+      block.replace(
+        "packages/verification/src/source-layout.test.ts",
+        "packages/verification/src/renamed-source-layout.test.ts"
+      )
+    );
+    const wrongArity = editFact(source, "cj:deobfuscateExport", (block) =>
+      block.replace("cj:arity 1 ;", "cj:arity 2 ;")
+    );
+    const renamedLane = editFact(source, "cj:checkFormatLane", (block) =>
+      block.replace(
+        'cj:laneId "check/format"',
+        'cj:laneId "check/format-renamed"'
+      )
+    );
+    const wrongLaneCount = editFact(source, "cj:checkLaneSet", (block) =>
+      block.replace("cj:laneCount 13 ;", "cj:laneCount 12 ;")
+    );
+    const danglingDoc = editFact(
+      source,
+      "cj:analysisIrHardeningComponent",
+      (block) => block.replace("cj:analysisIrDoc", "cj:missingDoc")
+    );
+
+    await expect(exportNameErrors(renamedExport)).resolves.toEqual([
+      "packages/restore/src/deobfuscate.ts does not export deobfuscateRenamed",
+    ]);
+    expect(testReferenceErrors(renamedTest)).toHaveLength(1);
+    expect(testReferenceErrors(renamedTest)[0]).toContain(
+      "test reference packages/verification/src/renamed-source-layout.test.ts does not resolve"
+    );
+    expect(
+      publicInterfaceBaselineErrors(wrongArity, baseline).join("\n")
+    ).toMatch(/arity 2 does not match api\.json 1/);
+    expect(
+      publicInterfaceBaselineErrors(renamedExport, baseline).join("\n")
+    ).toMatch(/absent from api\.json/);
+    expect(laneErrors(renamedLane, wired)).toContain(
+      "cj:checkFormatLane has unknown laneId check/format-renamed"
+    );
+    expect(laneErrors(renamedLane, wired)).toContain(
+      "wired laneId check/format is not recorded in facts"
+    );
+    expect(laneErrors(wrongLaneCount, wired).join("\n")).toMatch(
+      /laneCount 12 does not match 13 hasLane refs/
+    );
+    expect(objectReferenceErrors(danglingDoc)).toContain(
+      "cj:analysisIrHardeningComponent cj:documentedIn references undeclared cj:missingDoc"
+    );
+  });
+
   it("resolves source and evidence files within the repository", () => {
     const files = repositoryFiles();
-    const unresolved = facts.flatMap((fact) => {
-      const sourceFiles = literals(fact, "sourceFile");
-      const evidenceFiles = literals(fact, "evidence").flatMap(
-        evidencePathTokens
-      );
+    const source = readSource(factsFile);
 
-      return [
-        ...sourceFiles.flatMap((token) =>
-          sourceFileMatches(files, token)
-            ? []
-            : [`${fact.subject} sourceFile ${token}`]
-        ),
-        ...evidenceFiles.flatMap((token) =>
-          evidencePathMatches(files, token, sourceFiles[0]).length > 0
-            ? []
-            : [`${fact.subject} evidence path ${token}`]
-        ),
-      ];
-    });
-
-    expect(unresolved).toEqual([]);
+    expect(pathErrors(source)).toEqual([]);
     expect(
       sourceFileMatches(files, path.resolve(root, "..", "escape.ts"))
     ).toBe(false);
