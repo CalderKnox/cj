@@ -202,6 +202,7 @@ export interface CaseParseOptions {
 export interface CaseCapabilities {
   differential?: boolean;
   differentialReason?: string;
+  expectedDivergence?: boolean;
   [key: string]: JsonValue | undefined;
 }
 
@@ -326,6 +327,7 @@ export interface SemanticSummary {
   mismatched: number;
   inconclusive: number;
   declaredSkips: number;
+  nonSemanticSkips?: number;
   empty: number;
 }
 

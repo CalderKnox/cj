@@ -40,6 +40,7 @@ export async function runVerify(ctx: StageContext) {
     mismatched: 0,
     inconclusive: 0,
     declaredSkips: 0,
+    nonSemanticSkips: 0,
     empty: 0,
   };
 
@@ -128,6 +129,8 @@ export async function runVerify(ctx: StageContext) {
 
     const execOptions = executionOptions(ctx.config.execute, testCase);
     const runnable = testCase.capabilities?.differential !== false;
+    const expectedDivergence =
+      testCase.capabilities?.expectedDivergence === true;
 
     if (config.differential && runnable) {
       const original = execute(testCase.code, execOptions);
@@ -177,8 +180,52 @@ export async function runVerify(ctx: StageContext) {
               outputHash: outcome.outputHash,
             })
       );
+    } else if (config.differential && expectedDivergence) {
+      const original = execute(testCase.code, execOptions);
+      const transformed = execute(outcome.output, execOptions);
+      const comparable = !original.truncated && !transformed.truncated;
+
+      semantic.executed++;
+
+      if (!comparable) {
+        semantic.inconclusive++;
+        checks.push(
+          fail("differential", {
+            reason: "comparison-truncated",
+            expectedDivergence: true,
+            original: snapshot(original),
+            transformed: snapshot(transformed),
+            inputHash: outcome.inputHash,
+            outputHash: outcome.outputHash,
+          })
+        );
+      } else if (original.fingerprint === transformed.fingerprint) {
+        semantic.mismatched++;
+        checks.push(
+          fail("differential", {
+            reason: "expected-divergence-not-observed",
+            original: snapshot(original),
+            transformed: snapshot(transformed),
+            inputHash: outcome.inputHash,
+            outputHash: outcome.outputHash,
+          })
+        );
+      } else {
+        semantic.matched++;
+        checks.push(
+          pass("differential", {
+            expectedDivergence: true,
+            original: snapshot(original),
+            transformed: snapshot(transformed),
+          })
+        );
+      }
     } else if (config.differential) {
-      semantic.declaredSkips++;
+      if (testCase.kind === "semantic") {
+        semantic.declaredSkips++;
+      } else {
+        semantic.nonSemanticSkips = (semantic.nonSemanticSkips ?? 0) + 1;
+      }
       checks.push(
         skip(
           "differential",
@@ -273,7 +320,7 @@ export async function runVerify(ctx: StageContext) {
     differential: {
       planned: cases.length,
       executed: semantic.executed,
-      skipped: semantic.declaredSkips,
+      skipped: semantic.declaredSkips + (semantic.nonSemanticSkips ?? 0),
       empty: semantic.empty,
       coverage: {
         executed: semantic.executed,
@@ -286,7 +333,7 @@ export async function runVerify(ctx: StageContext) {
       total: cases.length,
       passed: cases.length - failed,
       failed,
-      skipped: semantic.declaredSkips,
+      skipped: semantic.declaredSkips + (semantic.nonSemanticSkips ?? 0),
       checks: checkSummary.totals,
       checksByName: checkSummary.byName,
       validations: {

@@ -172,17 +172,47 @@ export async function runAccept(ctx: StageContext) {
   const validation: Partial<ValidationSummary> = verify?.validation ?? {};
 
   const minDifferentialCases = ctx.config.verify.minDifferentialCases;
+  const semanticExecuted = semantic.executed;
+  const semanticMatched = semantic.matched;
+  const semanticMismatched = semantic.mismatched;
+  const semanticInconclusive = semantic.inconclusive;
+  const semanticDeclaredSkips = semantic.declaredSkips;
+  const semanticNonSemanticSkips = semantic.nonSemanticSkips ?? 0;
+  const semanticEmpty = semantic.empty;
+  const semanticCountsValid = [
+    semanticExecuted,
+    semanticMatched,
+    semanticMismatched,
+    semanticInconclusive,
+    semanticDeclaredSkips,
+    semanticNonSemanticSkips,
+    semanticEmpty,
+  ].every(isNonNegativeInteger);
+  const validationCountsValid = [
+    validation.checked,
+    validation.passed,
+    validation.failed,
+  ].every(isNonNegativeInteger);
+  const coverageConsistent =
+    verify?.coverage?.ok === true &&
+    isNonNegativeInteger(verify.coverage.executed) &&
+    verify.coverage.executed === semanticExecuted &&
+    isNonNegativeInteger(verify.coverage.required);
 
   const verifyOk =
     verify?.status === "pass" &&
     verify.summary?.failed === 0 &&
     Number.isInteger(minDifferentialCases) &&
     minDifferentialCases > 0 &&
-    verify.coverage?.ok === true &&
-    (semantic.executed ?? 0) > 0 &&
-    semantic.matched === semantic.executed &&
-    semantic.mismatched === 0 &&
-    semantic.inconclusive === 0 &&
+    coverageConsistent &&
+    semanticCountsValid &&
+    (semanticExecuted ?? 0) > 0 &&
+    (semanticEmpty ?? 0) === 0 &&
+    (semanticDeclaredSkips ?? 0) === 0 &&
+    semanticMatched === semanticExecuted &&
+    semanticMismatched === 0 &&
+    semanticInconclusive === 0 &&
+    validationCountsValid &&
     validation.failed === 0 &&
     validation.passed === validation.checked;
 
@@ -193,12 +223,19 @@ export async function runAccept(ctx: StageContext) {
       verify
         ? {
             status: verify.status,
-            executed: semantic.executed ?? null,
-            mismatched: semantic.mismatched ?? null,
-            inconclusive: semantic.inconclusive ?? null,
-            declaredSkips: semantic.declaredSkips ?? null,
+            executed: semanticExecuted ?? null,
+            matched: semanticMatched ?? null,
+            mismatched: semanticMismatched ?? null,
+            inconclusive: semanticInconclusive ?? null,
+            declaredSkips: semanticDeclaredSkips ?? null,
+            nonSemanticSkips: semanticNonSemanticSkips ?? null,
+            empty: semanticEmpty ?? null,
             validationFailed: validation.failed ?? null,
+            validationPassed: validation.passed ?? null,
+            validationChecked: validation.checked ?? null,
             coverage: verify.coverage ?? null,
+            policy:
+              "full semantic validation requires non-empty coverage, zero semantic.empty and zero declared differential skips",
           }
         : { reason: "verify artifact missing" }
     )
@@ -586,7 +623,10 @@ function applyWaivers(criteria: AcceptanceCriterion[], ctx: StageContext) {
       continue;
     }
 
-    if (isProtectedCriterion(criterion.id)) {
+    if (
+      isProtectedCriterion(criterion.id) ||
+      criterion.id === "verify.semantic"
+    ) {
       criterion.waiverInvalid = true;
       criterion.waiver = waiver;
       continue;
@@ -613,3 +653,8 @@ function applyWaivers(criteria: AcceptanceCriterion[], ctx: StageContext) {
 }
 
 export { REQUIRED as REQUIRED_STAGES };
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- count validation rejects untrusted evidence values
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}

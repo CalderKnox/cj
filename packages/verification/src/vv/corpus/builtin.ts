@@ -327,12 +327,14 @@ export const BUILTIN_CASES = [
       differential: false,
       differentialReason:
         "heuristic-decode-intentionally-rewrites-base64-looking-literals",
+      expectedDivergence: true,
     },
     // 这是“验证做得对不对”之外的“确认做对了”：显式记录预期的新语义。
     expected: { value: '"hello"' },
   },
   {
     id: "module/source-type",
+    kind: "syntax",
     code: "export const value = 0x10;",
     options: { sourceType: "module" },
     capabilities: {

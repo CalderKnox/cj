@@ -323,6 +323,22 @@ function normalizeCapabilities(value: unknown, id: string) {
     }
   }
 
+  if (Object.hasOwn(value, "expectedDivergence")) {
+    const expectedDivergence: unknown = Reflect.get(
+      value,
+      "expectedDivergence"
+    );
+
+    if (
+      expectedDivergence !== undefined &&
+      typeof expectedDivergence !== "boolean"
+    ) {
+      throw new Error(
+        `Corpus case "${id}" capabilities.expectedDivergence must be a boolean`
+      );
+    }
+  }
+
   return { ...value };
 }
 

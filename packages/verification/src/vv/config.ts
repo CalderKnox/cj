@@ -740,6 +740,7 @@ const WAIVER_KEYS = new Set(["criterion", "reason", "expires"]);
 export function isProtectedCriterion(criterion: string) {
   return (
     criterion === "confirm.integrity" ||
+    criterion === "verify.semantic" ||
     criterion.startsWith("evidence.") ||
     criterion.startsWith("requirements.") ||
     criterion.startsWith("clean.")

@@ -117,6 +117,11 @@ const CASES: CorpusCase[] = [
   DECODE_STRINGS_CASE,
 ];
 
+/** 验收 happy-path 语料：不含显式声明的差分跳过。 */
+const ACCEPTANCE_CASES: CorpusCase[] = CASES.filter(
+  (entry) => entry.capabilities?.differential !== false
+);
+
 const tempDirs: string[] = [];
 
 function deadCodeFindings(code: string, filename = "fixture.ts") {
@@ -1868,9 +1873,9 @@ describe("CLI end-to-end", () => {
       testRunner: okRunner,
       deobfuscateAsync,
       loadCorpus: async () => ({
-        cases: CASES,
+        cases: ACCEPTANCE_CASES,
         source: "test",
-        corpusHash: hashCorpus(CASES),
+        corpusHash: hashCorpus(ACCEPTANCE_CASES),
       }),
     };
   }
