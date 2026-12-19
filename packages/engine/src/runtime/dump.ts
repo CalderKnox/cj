@@ -2,6 +2,7 @@ import type { JSValueHandle } from "quickjs-wasi";
 
 import { DEFAULT_LIMITS } from "./limits.js";
 import type { RuntimeLimits } from "./limits.js";
+import { safeAdd, safeMultiply } from "./serialize-limits.js";
 
 interface DumpLimits {
   readonly maxDepth: number;
@@ -116,6 +117,15 @@ const PROTOCOL_LITERALS = new Set([
   "-Infinity",
   "-0",
   "<bigint>",
+  "log",
+  "info",
+  "warn",
+  "error",
+  "debug",
+  "trace",
+  "dir",
+  "table",
+  "group",
 ]);
 
 function clampDumpLimit(
@@ -135,22 +145,6 @@ function clampDumpLimit(
   const floored = Math.floor(value);
 
   return Number.isSafeInteger(floored) ? Math.min(floored, maximum) : maximum;
-}
-
-function safeAdd(left: number, right: number) {
-  return left > Number.MAX_SAFE_INTEGER - right
-    ? Number.MAX_SAFE_INTEGER
-    : left + right;
-}
-
-function safeMultiply(left: number, right: number) {
-  if (left === 0 || right === 0) {
-    return 0;
-  }
-
-  return left > Math.floor(Number.MAX_SAFE_INTEGER / right)
-    ? Number.MAX_SAFE_INTEGER
-    : left * right;
 }
 
 function dumpLimitsOf(limits: RuntimeLimits) {

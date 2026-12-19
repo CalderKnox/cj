@@ -93,18 +93,81 @@ describe("property-based engine invariants", () => {
     );
   });
 
-  it("environment source depends only on resolved config", () => {
+  it("environment source depends on the resolved seed and ignores ambient state", () => {
+    const limits = normalizeLimits(LIMITS);
+    const baselineSeed = 7;
+    const baseline = buildEnvironmentSource(
+      resolveConfig({ seed: baselineSeed }),
+      limits
+    );
+
+    expect(
+      baseline.startsWith('(function () {\n"use strict";\nvar __cj_config = ')
+    ).toBe(true);
+    expect(baseline.endsWith("\n})();")).toBe(true);
+    expect(baseline).toContain(`"seed":${baselineSeed}`);
+    expect(baseline).toContain('"profile":"chrome-120-macos"');
+    expect(baseline).not.toContain("__MULBERRY_SOURCE__");
+
+    const ambientKeys = [
+      "CJ_PROVENANCE",
+      "CJ_ENVIRONMENT_PROVENANCE",
+      "CJ_SEED",
+      "CJ_PROFILE",
+      "CJ_CONFIG",
+      "CI",
+      "GITHUB_SHA",
+      "NODE_ENV",
+      "TZ",
+    ] as const;
+    const previous = new Map<string, string | undefined>(
+      ambientKeys.map((key) => [key, process.env[key]])
+    );
+
+    try {
+      for (const key of ambientKeys) {
+        process.env[key] = `ambient-${key.toLowerCase()}`;
+      }
+
+      const underAmbientEnv = buildEnvironmentSource(
+        resolveConfig({ seed: baselineSeed }),
+        limits
+      );
+
+      expect(underAmbientEnv).toBe(baseline);
+    } finally {
+      for (const [key, value] of previous) {
+        if (value === undefined) {
+          Reflect.deleteProperty(process.env, key);
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
+
+    expect(
+      buildEnvironmentSource(resolveConfig({ seed: baselineSeed }), limits)
+    ).toBe(baseline);
+
+    const seedOne = buildEnvironmentSource(resolveConfig({ seed: 1 }), limits);
+    const seedTwo = buildEnvironmentSource(resolveConfig({ seed: 2 }), limits);
+
+    expect(seedOne).toContain('"seed":1');
+    expect(seedTwo).toContain('"seed":2');
+    expect(seedTwo).not.toBe(seedOne);
+
     fc.assert(
       fc.property(fc.integer({ min: 0, max: 0xff_ff_ff_ff }), (seed) => {
-        const a = buildEnvironmentSource(
-          resolveConfig({ seed }),
-          normalizeLimits(LIMITS)
+        const source = buildEnvironmentSource(resolveConfig({ seed }), limits);
+        const otherSeed = (seed + 1) >>> 0;
+        const other = buildEnvironmentSource(
+          resolveConfig({ seed: otherSeed }),
+          limits
         );
-        const b = buildEnvironmentSource(
-          resolveConfig({ seed }),
-          normalizeLimits(LIMITS)
-        );
-        expect(b).toBe(a);
+
+        expect(source).toContain(`"seed":${seed}`);
+        expect(other).toContain(`"seed":${otherSeed}`);
+        expect(other).not.toBe(source);
       }),
       { numRuns: 20 }
     );

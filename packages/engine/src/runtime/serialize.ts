@@ -935,7 +935,12 @@ function decodeSet(
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
-function typedNumber(value: unknown, limits: DecodeLimits) {
+function typedNumber(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- guest protocol data is parsed here
+  value: unknown,
+  state: DecodeState,
+  limits: DecodeLimits
+) {
   if (typeof value === "number") {
     return value;
   }
@@ -944,6 +949,8 @@ function typedNumber(value: unknown, limits: DecodeLimits) {
     if (value.length > limits.maxStringLength) {
       throw malformed();
     }
+
+    consumeDecodedString(state, value.length);
 
     return Number(value);
   }
@@ -997,7 +1004,7 @@ function decodeTyped(
     }
 
     consumeDecodedNode(state);
-    values.push(typedNumber(field.value, limits));
+    values.push(typedNumber(field.value, state, limits));
   }
 
   const factory = TYPED_ARRAY_FACTORIES.get(ctor);
@@ -1029,12 +1036,16 @@ function decodeBigIntTyped(
       !field.found ||
       typeof field.value !== "string" ||
       field.value.length > limits.maxStringLength ||
-      !BIGINT_ELEMENT_PATTERN.test(field.value)
+      !BIGINT_ELEMENT_PATTERN.test(field.value) ||
+      !bigintSourceFits(field.value, limits.maxStringLength) ||
+      ((ctor === "BigInt64Array" || ctor === "BigUint64Array") &&
+        field.value.length > 20)
     ) {
       throw malformed();
     }
 
     consumeDecodedNode(state);
+    consumeDecodedString(state, field.value.length);
 
     let parsed: bigint;
 

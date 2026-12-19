@@ -156,6 +156,32 @@ describe("P0-C proof obligation mapping", () => {
     expect(probeSetHashFor(mutated)).not.toBe(PROBE_SET_HASH);
   });
 
+  it("fails closed when probe definitions are stripped or subjects are malformed", () => {
+    expect(validateProofObligationMapping(PROBES)).toEqual([]);
+
+    const stripped = PROBES.map((probe) => ({
+      id: probe.id,
+      category: probe.category,
+    }));
+    const strippedIssues = validateProofObligationMapping(stripped);
+
+    expect(strippedIssues).toContainEqual(
+      expect.objectContaining({
+        code: "probe-set-hash-mismatch",
+        detail: expect.stringContaining("probe definition incomplete"),
+      })
+    );
+
+    const malformed = [null, ...stripped];
+
+    // @ts-expect-error - non-object subjects are injected to exercise the runtime boundary.
+    expect(() => validateProofObligationMapping(malformed)).not.toThrow();
+    // @ts-expect-error - non-object subjects are injected to exercise the runtime boundary.
+    expect(validateProofObligationMapping(malformed)).toContainEqual(
+      expect.objectContaining({ code: "probe-set-mismatch" })
+    );
+  });
+
   it("fails when a required probe is deleted, renamed or recategorized", () => {
     const base = subjects();
 

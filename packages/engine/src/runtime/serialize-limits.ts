@@ -29,13 +29,15 @@ const MAX_DECODE_STRING_CHARS = 4_000_000;
 const MAX_DECODE_BYTES = 32 * 1024 * 1024;
 export const DECODE_NODE_BYTES = 16;
 
-function safeAdd(left: number, right: number) {
+/** Saturating non-negative addition used by decode budgets. */
+export function safeAdd(left: number, right: number) {
   return left > Number.MAX_SAFE_INTEGER - right
     ? Number.MAX_SAFE_INTEGER
     : left + right;
 }
 
-function safeMultiply(left: number, right: number) {
+/** Saturating non-negative multiplication used by decode budgets. */
+export function safeMultiply(left: number, right: number) {
   if (left === 0 || right === 0) {
     return 0;
   }

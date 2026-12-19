@@ -322,14 +322,79 @@ function collectSubjects(
   return { byId, issues };
 }
 
+function isValidSubject(value: unknown): value is ProofObligationSubject {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+
+  try {
+    // SAFETY: value is a non-null object; id/category are only narrowed as unknown fields.
+    const subject = value as {
+      readonly id?: unknown;
+      readonly category?: unknown;
+    };
+
+    return (
+      typeof subject.id === "string" && typeof subject.category === "string"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function validatedSubjects(
+  input: readonly ProofObligationSubject[],
+  invalidCode: "probe-set-mismatch" | "result-unexpected",
+  label: string
+) {
+  const entries: readonly unknown[] = input;
+  const subjects: ProofObligationSubject[] = [];
+  const issues: ProofObligationIssue[] = [];
+
+  if (!Array.isArray(entries)) {
+    issues.push(
+      issue(invalidCode, null, null, `${label} collection is not an array`)
+    );
+
+    return { subjects, issues };
+  }
+
+  for (let index = 0; index < entries.length; index++) {
+    const subject = entries[index];
+
+    if (isValidSubject(subject)) {
+      subjects.push(subject);
+    } else {
+      issues.push(
+        issue(
+          invalidCode,
+          null,
+          null,
+          `${label} subject at index ${index} is invalid`
+        )
+      );
+    }
+  }
+
+  return { subjects, issues };
+}
+
 function fullProbeDefinitions(probes: readonly ProofObligationSubject[]) {
   const definitions: Probe[] = [];
 
   for (const subject of probes) {
-    const description = Reflect.get(subject, "description");
-    const check = Reflect.get(subject, "check");
+    if (!isValidSubject(subject)) {
+      return null;
+    }
 
-    if (typeof description !== "string" || typeof check !== "function") {
+    try {
+      const description = Reflect.get(subject, "description");
+      const check = Reflect.get(subject, "check");
+
+      if (typeof description !== "string" || typeof check !== "function") {
+        return null;
+      }
+    } catch {
       return null;
     }
 
@@ -366,7 +431,16 @@ function pinnedProbeSetIssues(probes: readonly ProofObligationSubject[]) {
 
   const definitions = fullProbeDefinitions(probes);
 
-  if (definitions) {
+  if (definitions === null) {
+    issues.push(
+      issue(
+        "probe-set-hash-mismatch",
+        null,
+        null,
+        `probe set hash unavailable: probe definition incomplete (expected pinned ${PINNED_PROBE_SET_HASH})`
+      )
+    );
+  } else {
     let hash: string | null = null;
 
     try {
@@ -402,17 +476,28 @@ export function validateProofObligationMapping(
   probes: readonly ProofObligationSubject[] = PROBES,
   results?: readonly ProofObligationSubject[]
 ) {
-  const probeCollection = collectSubjects(probes, "probe-duplicate");
+  const validatedProbes = validatedSubjects(
+    probes,
+    "probe-set-mismatch",
+    "probe"
+  );
+  const probeList = validatedProbes.subjects;
+  const probeCollection = collectSubjects(probeList, "probe-duplicate");
   const issues: ProofObligationIssue[] = [
+    ...validatedProbes.issues,
     ...probeCollection.issues,
-    ...pinnedProbeSetIssues(probes),
+    ...pinnedProbeSetIssues(probeList),
   ];
-  const resultCollection = results
-    ? collectSubjects(results, "result-duplicate")
+  const validatedResults =
+    results === undefined
+      ? null
+      : validatedSubjects(results, "result-unexpected", "result");
+  const resultCollection = validatedResults
+    ? collectSubjects(validatedResults.subjects, "result-duplicate")
     : null;
 
-  if (resultCollection) {
-    issues.push(...resultCollection.issues);
+  if (validatedResults && resultCollection) {
+    issues.push(...validatedResults.issues, ...resultCollection.issues);
 
     for (const subject of resultCollection.byId.values()) {
       if (!probeCollection.byId.has(subject.id)) {
@@ -505,7 +590,7 @@ export function validateProofObligationMapping(
 
       checkedPrefixes.add(key);
 
-      for (const probe of probes) {
+      for (const probe of probeList) {
         if (
           probe.id.startsWith(rule.prefix) &&
           probe.category !== rule.category
@@ -525,7 +610,7 @@ export function validateProofObligationMapping(
 
   const reportedUnmapped = new Set<string>();
 
-  for (const probe of probes) {
+  for (const probe of probeList) {
     if (requiredIds.has(probe.id) || reportedUnmapped.has(probe.id)) {
       continue;
     }

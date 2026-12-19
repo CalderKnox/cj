@@ -371,8 +371,30 @@ describe("refine: quickjs microtask settlement respects settleMicrotasks", () =>
       expect(result.ok).toBe(true);
       expect(result.timedOut).toBe(false);
       expect(result.truncated).toBe(false);
+      expect(result.asyncOnlyTruncated).toBe(false);
       expect(result.asyncError ?? null).toBeNull();
       expect(sandbox.evaluate("__cj_chain_count").value).toBe(4);
+    } finally {
+      await sandbox.dispose();
+    }
+  });
+
+  it("quickjs: treats a microtask timeout as hard truncation, not a bounded async error", async () => {
+    const sandbox = await createSandbox({
+      runtime: "quickjs",
+      limits: { timeoutMs: 80 },
+    });
+
+    try {
+      const result = sandbox.evaluate(
+        "Promise.resolve().then(function(){ while(true){} }); 0"
+      );
+
+      expect(result.ok).toBe(true);
+      expect(result.timedOut).toBe(true);
+      expect(result.truncated).toBe(true);
+      expect(result.asyncOnlyTruncated).toBe(false);
+      expect(result.asyncError ?? null).toBeNull();
     } finally {
       await sandbox.dispose();
     }

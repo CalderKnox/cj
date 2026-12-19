@@ -421,11 +421,12 @@ function settleQuickJS(session: QuickJSSession) {
         state.settleTruncated = true;
       }
     } catch (error) {
-      recordQuickJSAsyncError(
-        state,
-        limits,
-        errorInfo(error, limits.maxStringLength)
-      );
+      const info = errorInfo(error, limits.maxStringLength);
+      if (state.interrupted) {
+        state.settleTruncated = true;
+        return;
+      }
+      recordQuickJSAsyncError(state, limits, info);
       return;
     }
   } finally {
@@ -511,7 +512,8 @@ function runQuickJSOutcome(
       asyncOnlyTruncated:
         asyncState.asyncTruncated &&
         !failure.truncated &&
-        !asyncState.settleTruncated,
+        !asyncState.settleTruncated &&
+        !state.interrupted,
       asyncError: asyncState.asyncError,
       logs: logResult.entries,
       droppedLogs: logResult.dropped,
@@ -563,7 +565,8 @@ function runQuickJSOutcome(
       asyncOnlyTruncated:
         asyncState.asyncTruncated &&
         !failure.truncated &&
-        !asyncState.settleTruncated,
+        !asyncState.settleTruncated &&
+        !state.interrupted,
       asyncError: asyncState.asyncError,
       logs: logResult.entries,
       droppedLogs: logResult.dropped,
@@ -577,7 +580,10 @@ function runQuickJSOutcome(
     truncated:
       truncated || asyncState.settleTruncated || asyncState.asyncTruncated,
     asyncOnlyTruncated:
-      asyncState.asyncTruncated && !truncated && !asyncState.settleTruncated,
+      asyncState.asyncTruncated &&
+      !truncated &&
+      !asyncState.settleTruncated &&
+      !state.interrupted,
     asyncError: asyncState.asyncError,
     logs: logResult.entries,
     droppedLogs: logResult.dropped,

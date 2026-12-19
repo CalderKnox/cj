@@ -260,6 +260,50 @@ describe("shared runtime boundary: normalized result payload", () => {
     ).toEqual({ value: undefined, truncated: true });
   });
 
+  it("enforces aggregate string and byte budgets for typed-array string items", () => {
+    const limits = {
+      maxResultDepth: 8,
+      maxResultEntries: 1000,
+      maxStringLength: 100_000,
+      maxLogEntries: 10,
+    };
+    const accepted = normalizeResultPayload(
+      {
+        node: {
+          type: "typed",
+          ctor: "Uint8Array",
+          items: ["12", 1],
+        },
+        truncated: false,
+      },
+      limits
+    );
+
+    expect(accepted.truncated).toBe(false);
+    expect(accepted.value).toBeInstanceOf(Uint8Array);
+
+    if (!(accepted.value instanceof Uint8Array)) {
+      throw new TypeError("expected decoded Uint8Array");
+    }
+
+    expect(Array.from(accepted.value)).toEqual([12, 1]);
+
+    const huge = "1".repeat(100_000);
+    const refused = normalizeResultPayload(
+      {
+        node: {
+          type: "typed",
+          ctor: "Uint8Array",
+          items: Array.from({ length: 100 }, () => huge),
+        },
+        truncated: false,
+      },
+      limits
+    );
+
+    expect(refused).toEqual({ value: undefined, truncated: true });
+  });
+
   it("enforces host-side depth, entry and string limits", () => {
     expect(
       normalizeResultPayload(
@@ -1407,6 +1451,23 @@ describe("cross-runtime serialized protocol string bounds", () => {
       expect(observation(quickjs), testCase.label).toEqual(observation(vm));
       testCase.check(quickjs.value);
     }
+  });
+
+  it("normalizes small log levels identically across runtimes", async () => {
+    const limits = { maxStringLength: 2, timeoutMs: 2000 };
+    const source = 'console.log("x"); console.warn("y"); 0';
+    const quickjs = await evaluateInRuntime("quickjs", source, limits);
+    const vm = await evaluateInRuntime("vm", source, limits);
+
+    expect(quickjs.ok).toBe(true);
+    expect(vm.ok).toBe(true);
+    expect(quickjs.logs).toEqual([
+      { level: "l…", text: "x" },
+      { level: "w…", text: "y" },
+    ]);
+    expect(quickjs.logs).toEqual(vm.logs);
+    expect(quickjs.droppedLogs).toBe(0);
+    expect(vm.droppedLogs).toBe(0);
   });
 
   it("keeps ordinary values untruncated under the same small limit", async () => {
