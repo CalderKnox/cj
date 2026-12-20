@@ -1,6 +1,8 @@
 # CLI 使用文档
 
-**先选执行边界，再选输出。只读分析用 `--analyze`，静态重建用 `--rebuild`；允许重放并要求差分 lint 时保留默认 `--clean`。单独指定 `--sandbox` 会切换到快速路径。**
+**先决定是否允许执行输入。** 只需解释程序时选 `--analyze`，需要静态重建时选 `--rebuild`。允许重放且需要差分 lint 时，使用默认的 `--clean`。
+
+单独指定 `--sandbox` 会切换到快速路径。处理不可信输入前，请先核对[运行时隔离边界](engine-verification.md)，由宿主在进程外提供隔离。
 
 `cj` 的命令行入口是 `packages/cj/src/cli.ts`，也通过 `packages/cj/package.json` 的 `bin` 暴露为 `cj`。
 
