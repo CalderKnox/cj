@@ -1,5 +1,9 @@
 import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
+import {
+  collectGlobalTaint,
+  PROTOTYPE_WILDCARD,
+} from "@cj/core/utils/globals.js";
 
 import { isScriptGlobalAliasWritten } from "../analysis/indirect-shared.js";
 import {
@@ -62,9 +66,10 @@ export interface TableResult {
   resolve: (key: string) => t.Expression | null;
 }
 
-/** 可选的全程序成员写证据；提供时拒绝可被 globalThis 改写的脚本顶层绑定。 */
+/** 可选的全程序成员写 / 原型改写证据；提供时用于拒绝可被成员写或原型方法改写影响的表。 */
 export interface LiteralTableOptions {
   readonly memberWrites?: ReadonlySet<string> | null;
+  readonly prototypeTainted?: ReadonlySet<string>;
 }
 
 interface TableState {
@@ -74,6 +79,7 @@ interface TableState {
   readonly depth: number;
   readonly allowReadOnlyMethods: boolean;
   readonly memberWrites: ReadonlySet<string> | null;
+  readonly prototypeTainted: ReadonlySet<string>;
 }
 
 function hasGlobalAliasWrite(
@@ -136,7 +142,11 @@ const isAliasInitializer: (
   try {
     return alias.referencePaths.every(
       (referencePath) =>
-        isSafeTableReference(referencePath, state.allowReadOnlyMethods) ||
+        isSafeTableReference(
+          referencePath,
+          state.allowReadOnlyMethods,
+          state.prototypeTainted
+        ) ||
         isAliasInitializer(referencePath, {
           path: state.path,
           allowed: state.allowed,
@@ -144,6 +154,7 @@ const isAliasInitializer: (
           depth: state.depth + 1,
           allowReadOnlyMethods: state.allowReadOnlyMethods,
           memberWrites: state.memberWrites,
+          prototypeTainted: state.prototypeTainted,
         })
     );
   } finally {
@@ -198,7 +209,11 @@ const analyzeTable: (
 
       for (const reference of binding.referencePaths) {
         if (
-          isSafeTableReference(reference, referenceState.allowReadOnlyMethods)
+          isSafeTableReference(
+            reference,
+            referenceState.allowReadOnlyMethods,
+            referenceState.prototypeTainted
+          )
         ) {
           continue;
         }
@@ -230,7 +245,11 @@ const analyzeTable: (
 
       for (const reference of binding.referencePaths) {
         if (
-          isSafeTableReference(reference, referenceState.allowReadOnlyMethods)
+          isSafeTableReference(
+            reference,
+            referenceState.allowReadOnlyMethods,
+            referenceState.prototypeTainted
+          )
         ) {
           continue;
         }
@@ -276,6 +295,7 @@ const analyzeTable: (
         depth: state.depth + 1,
         allowReadOnlyMethods: state.allowReadOnlyMethods,
         memberWrites: state.memberWrites,
+        prototypeTainted: state.prototypeTainted,
       });
 
       if (!result) {
@@ -289,7 +309,11 @@ const analyzeTable: (
 
       for (const reference of binding.referencePaths) {
         if (
-          isSafeTableReference(reference, referenceState.allowReadOnlyMethods)
+          isSafeTableReference(
+            reference,
+            referenceState.allowReadOnlyMethods,
+            referenceState.prototypeTainted
+          )
         ) {
           continue;
         }
@@ -335,7 +359,26 @@ export function analyzeSafeLiteralTable(
     depth: 0,
     allowReadOnlyMethods: false,
     memberWrites: options.memberWrites ?? null,
+    prototypeTainted: resolvePrototypeTaint(declaratorPath, options),
   });
+}
+
+/** 解析调用方提供的原型改写集合；缺省时按当前 Program 收集，失败关闭。 */
+function resolvePrototypeTaint(
+  declaratorPath: NodePath,
+  options: LiteralTableOptions
+) {
+  if (options.prototypeTainted !== undefined) {
+    return options.prototypeTainted;
+  }
+
+  const programPath = declaratorPath.scope?.getProgramParent?.()?.path;
+
+  if (programPath?.isProgram?.()) {
+    return collectGlobalTaint(programPath).prototypeTainted;
+  }
+
+  return new Set([PROTOTYPE_WILDCARD]);
 }
 
 /**
@@ -476,7 +519,8 @@ export function safeLiteralTableForBinding(
 /** 该引用是否只是对表的只读访问，且不可能触发 mutation。 */
 function isSafeTableReference(
   reference: NodePath,
-  allowReadOnlyMethods: boolean
+  allowReadOnlyMethods: boolean,
+  prototypeTainted: ReadonlySet<string>
 ) {
   if (!reference.node) {
     return false;
@@ -509,6 +553,18 @@ function isSafeTableReference(
     const key = getStaticPropertyKey(node);
 
     if (key != null && MUTATING_METHODS.has(key)) {
+      return false;
+    }
+
+    // 原型方法 / 访问器被改写时，哪怕只是静态成员读取也可能执行 getter 或
+    // 触发被替换的方法改写表；与 literal-tables 的口径保持一致，动态键在
+    // 存在原型污染时同样失败关闭。
+    if (
+      prototypeTainted.size > 0 &&
+      (key == null ||
+        prototypeTainted.has(key) ||
+        prototypeTainted.has(PROTOTYPE_WILDCARD))
+    ) {
       return false;
     }
 

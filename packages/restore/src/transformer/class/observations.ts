@@ -23,6 +23,7 @@ import {
   GUARD_PROTOTYPE_IDENTITY,
   NAME_LENGTH,
   PRIVATE_BINDINGS,
+  mappedRefusal,
 } from "./constants.js";
 import { reject } from "./decisions.js";
 import {
@@ -79,170 +80,25 @@ export function findScopeObservations(
   const observeReflectGet = (
     callPath: NodePath<t.CallExpression | t.OptionalCallExpression>
   ) => {
-    if (issue) {
-      return;
-    }
-
-    const calleePath = callPath.get("callee");
-    const targets = reflectionCallTargets(calleePath, reflectionAliases);
-
-    if (
-      !targets.some(
-        ({ object, property }) => object === "Reflect" && property === "get"
-      )
-    ) {
-      return;
-    }
-
-    const callee = calleePath.node;
-    const accessor =
-      t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)
-        ? memberPropertyName(callee)
-        : null;
-
-    if (accessor === "bind" || accessor === "apply") {
-      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
-      return;
-    }
-
-    const offset = accessor === "call" ? 1 : 0;
-    const args = callPath.get("arguments");
-    const keyArg = args[offset + 1];
-
-    if (!keyArg) {
-      // 缺失键会被 ToPropertyKey(undefined) 隐式转换成 "undefined"，无法
-      // 排除命中同名方法，按动态键失败关闭。
-      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
-      return;
-    }
-
-    const key = keyArg.isSpreadElement()
-      ? null
-      : staticCallPropertyKey(keyArg.node);
-
-    if (key === null) {
-      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
-      return;
-    }
-
-    const keyIssue = reflectionKeyIssue(key);
-
-    if (keyIssue) {
-      issue = keyIssue;
-      return;
-    }
-
-    if (NAME_LENGTH.has(key)) {
-      const target = args[offset]?.node;
-
-      if (target && objectChainHasMethod(target, methodNames)) {
-        issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_NAME_LENGTH);
-      }
-
-      return;
-    }
-
-    if (methodNames.has(key)) {
-      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
+    if (!issue) {
+      issue = reflectGetObservationIssue(
+        callPath,
+        reflectionAliases,
+        methodNames
+      );
     }
   };
 
   const observeMember = (path: NodePath<t.Node>) => {
-    if (issue) {
-      return;
+    if (!issue) {
+      issue = memberObservationIssue(
+        path,
+        reflectionAliases,
+        allowedMemberNodes,
+        allowedPrototypeNodes,
+        methodNames
+      );
     }
-
-    const node = path.node;
-
-    if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
-      return;
-    }
-
-    const property = memberPropertyName(node);
-
-    // 计算键成员访问（`obj[key]` / `obj?.[key]`）可能动态读到方法函数或
-    // 原型；没有静态键就无法证明 name / length / 身份未被观察。
-    if (node.computed && property === null) {
-      issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
-
-      return;
-    }
-
-    const callerIssue = callerArgumentsMemberIssue(
-      path.parentPath,
-      property,
-      node,
-      allowedMemberNodes,
-      methodNames
-    );
-
-    if (callerIssue) {
-      issue = callerIssue;
-
-      return;
-    }
-
-    // 除已吸收的 `Foo.prototype` 方法赋值外，任何原型读取都拒绝：
-    // `inst.constructor.prototype`、`Object.prototype` 等都会绕开
-    // 构造器绑定的引用检查。
-    if (property === "prototype" && !allowedPrototypeNodes.has(node)) {
-      issue = reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_ESCAPED);
-
-      return;
-    }
-
-    if (property === "__proto__") {
-      issue = reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_REFLECTION);
-
-      return;
-    }
-
-    if (property && NAME_LENGTH.has(property)) {
-      if (objectChainHasMethod(node.object, methodNames)) {
-        issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_NAME_LENGTH);
-      }
-
-      return;
-    }
-
-    if (property && FUNCTION_IDENTITY_MEMBERS.has(property)) {
-      if (objectChainHasMethod(node.object, methodNames)) {
-        issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
-      }
-
-      return;
-    }
-
-    // `instance.constructor` / `this.constructor` exposes the constructor
-    // function itself (class vs function observably differs for calls,
-    // prototype descriptors and toString).
-    if (property === "constructor") {
-      issue = reject(GUARD_CONSTRUCTOR_IDENTITY, CODE_CONSTRUCTOR_ESCAPE);
-
-      return;
-    }
-
-    if (!property || !methodNames.has(property)) {
-      return;
-    }
-
-    if (allowedMemberNodes.has(node)) {
-      return;
-    }
-
-    // 方法函数值只允许作为直接调用 callee（`obj.m()` / `obj?.m()`），
-    // 否则视为逃逸。
-    const parentPath = path.parentPath;
-
-    if (
-      (parentPath?.isCallExpression?.() ||
-        parentPath?.isOptionalCallExpression?.()) &&
-      parentPath.node.callee === node
-    ) {
-      return;
-    }
-
-    issue = reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
   };
 
   programPath.traverse({
@@ -311,11 +167,187 @@ export function findScopeObservations(
 
       if (PRIVATE_BINDINGS.has(path.node.name)) {
         issue = reject(GUARD_CLASS_SYNTAX, CODE_PRIVATE_FIELD);
+        return;
+      }
+
+      // 解构 / 赋值得到的反射方法别名（`const { getOwnPropertyDescriptor: d }
+      // = Object`）作为值传入 Reflect.apply 等调用时同样需要拒绝。
+      const reflectionIssue = reflectionReferenceIssue(path, reflectionAliases);
+
+      if (reflectionIssue) {
+        issue = reflectionIssue;
       }
     },
   });
 
   return issue;
+}
+
+/** Reflect.get 可读取的函数引用键；持有这些函数后可间接完成描述符 / 调用观测。 */
+const REFLECT_INVOCATION_KEYS = new Set([
+  "get",
+  "apply",
+  "construct",
+  "call",
+  "bind",
+  "getOwnPropertySymbols",
+]);
+
+function reflectGetObservationIssue(
+  callPath: NodePath<t.CallExpression | t.OptionalCallExpression>,
+  reflectionAliases: ReturnType<typeof collectReflectionAliases>,
+  methodNames: ReadonlySet<string>
+) {
+  const calleePath = callPath.get("callee");
+  const targets = reflectionCallTargets(calleePath, reflectionAliases);
+
+  if (
+    !targets.some(
+      ({ object, property }) => object === "Reflect" && property === "get"
+    )
+  ) {
+    return null;
+  }
+
+  const callee = calleePath.node;
+  const accessor =
+    t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)
+      ? memberPropertyName(callee)
+      : null;
+
+  if (accessor === "bind" || accessor === "apply") {
+    return reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
+  }
+
+  const offset = accessor === "call" ? 1 : 0;
+  const args = callPath.get("arguments");
+  const keyArg = args[offset + 1];
+
+  if (!keyArg) {
+    // 缺失键会被 ToPropertyKey(undefined) 隐式转换成 "undefined"，无法
+    // 排除命中同名方法，按动态键失败关闭。
+    return reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
+  }
+
+  const key = keyArg.isSpreadElement()
+    ? null
+    : staticCallPropertyKey(keyArg.node);
+
+  if (key === null) {
+    return reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
+  }
+
+  const keyIssue = reflectionKeyIssue(key);
+
+  if (keyIssue) {
+    return keyIssue;
+  }
+
+  if (NAME_LENGTH.has(key)) {
+    const target = args[offset]?.node;
+
+    return target && objectChainHasMethod(target, methodNames)
+      ? reject(GUARD_FUNCTION_SIGNATURE, CODE_NAME_LENGTH)
+      : null;
+  }
+
+  return methodNames.has(key)
+    ? reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE)
+    : null;
+}
+
+function memberObservationIssue(
+  path: NodePath<t.Node>,
+  reflectionAliases: ReturnType<typeof collectReflectionAliases>,
+  allowedMemberNodes: ReadonlySet<t.Node>,
+  allowedPrototypeNodes: ReadonlySet<t.Node>,
+  methodNames: ReadonlySet<string>
+) {
+  const node = path.node;
+
+  if (!t.isMemberExpression(node) && !t.isOptionalMemberExpression(node)) {
+    return null;
+  }
+
+  const property = memberPropertyName(node);
+
+  // 计算键成员访问（`obj[key]` / `obj?.[key]`）可能动态读到方法函数或
+  // 原型；没有静态键就无法证明 name / length / 身份未被观察。
+  if (node.computed && property === null) {
+    return reject(GUARD_FUNCTION_SIGNATURE, CODE_DYNAMIC_MEMBER);
+  }
+
+  // 反射方法本身作为值读取（`Reflect.apply(Object.getOwnPropertyDescriptor,
+  // ...)` / 别名参数）会绕过调用点的反射守卫，等价于直接观测 / 改写。
+  const reflectionIssue = reflectionReferenceIssue(path, reflectionAliases);
+
+  if (reflectionIssue) {
+    return reflectionIssue;
+  }
+
+  const callerIssue = callerArgumentsMemberIssue(
+    path.parentPath,
+    property,
+    node,
+    allowedMemberNodes,
+    methodNames
+  );
+
+  if (callerIssue) {
+    return callerIssue;
+  }
+
+  // 除已吸收的 `Foo.prototype` 方法赋值外，任何原型读取都拒绝：
+  // `inst.constructor.prototype`、`Object.prototype` 等都会绕开
+  // 构造器绑定的引用检查。
+  if (property === "prototype" && !allowedPrototypeNodes.has(node)) {
+    return reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_ESCAPED);
+  }
+
+  if (property === "__proto__") {
+    return reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_REFLECTION);
+  }
+
+  if (property && NAME_LENGTH.has(property)) {
+    return objectChainHasMethod(node.object, methodNames)
+      ? reject(GUARD_FUNCTION_SIGNATURE, CODE_NAME_LENGTH)
+      : null;
+  }
+
+  if (property && FUNCTION_IDENTITY_MEMBERS.has(property)) {
+    return objectChainHasMethod(node.object, methodNames)
+      ? reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE)
+      : null;
+  }
+
+  // `instance.constructor` / `this.constructor` exposes the constructor
+  // function itself (class vs function observably differs for calls,
+  // prototype descriptors and toString).
+  if (property === "constructor") {
+    return reject(GUARD_CONSTRUCTOR_IDENTITY, CODE_CONSTRUCTOR_ESCAPE);
+  }
+
+  if (!property || !methodNames.has(property)) {
+    return null;
+  }
+
+  if (allowedMemberNodes.has(node)) {
+    return null;
+  }
+
+  // 方法函数值只允许作为直接调用 callee（`obj.m()` / `obj?.m()`），
+  // 否则视为逃逸。
+  const parentPath = path.parentPath;
+
+  if (
+    (parentPath?.isCallExpression?.() ||
+      parentPath?.isOptionalCallExpression?.()) &&
+    parentPath.node.callee === node
+  ) {
+    return null;
+  }
+
+  return reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
 }
 
 /** Reflect.get / call / apply 特殊键的统一拒绝（含 strict caller / arguments）。 */
@@ -336,7 +368,29 @@ function reflectionKeyIssue(key: string) {
     return reject(GUARD_PROTOTYPE_IDENTITY, CODE_PROTOTYPE_ESCAPED);
   }
 
+  const mapped =
+    mappedRefusal({ object: "Object", property: key }) ??
+    mappedRefusal({ object: "Reflect", property: key });
+
+  if (mapped) {
+    return reject(mapped[0], mapped[1]);
+  }
+
+  if (REFLECT_INVOCATION_KEYS.has(key)) {
+    return reject(GUARD_FUNCTION_SIGNATURE, CODE_METHOD_ESCAPE);
+  }
+
   return null;
+}
+
+/** 反射方法引用 / 别名作为值出现时的统一拒绝。 */
+function reflectionReferenceIssue(
+  path: NodePath,
+  aliases: ReturnType<typeof collectReflectionAliases>
+) {
+  const mapped = reflectionCallRefusal(path, aliases);
+
+  return mapped ? reject(mapped[0], mapped[1]) : null;
 }
 
 /** class 严格模式下的 caller / arguments 观察拒绝；允许已吸收节点与同名方法直接调用。 */

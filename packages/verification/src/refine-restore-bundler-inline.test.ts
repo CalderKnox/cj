@@ -173,3 +173,52 @@ function inner() { return table[0]; }
     });
   }
 });
+
+describe("inline table analysis · prototype method rewrites", () => {
+  it("still folds reads from an array table whose read-only method is native", () => {
+    const code = `const T = ["orig"];
+T.slice();
+function f(i) { return T[i]; }
+var out = f(0);
+out;`;
+    const output = normalize(deobfuscate(code));
+
+    expect(output).toContain('var out = "orig"');
+    expect(execute(output)).toEqual(execute(code));
+  });
+
+  it("refuses folding when Array.prototype.slice is rewritten to mutate the table", () => {
+    const code = `Array.prototype.slice = function () {
+  this[0] = "mut";
+  return [];
+};
+const T = ["orig"];
+T.slice();
+function f(i) { return T[i]; }
+var out = f(0);
+out;`;
+    const output = normalize(deobfuscate(code));
+
+    expect(execute(code)).toEqual({ ok: true, value: "mut" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(output).not.toContain('var out = "orig"');
+  });
+
+  it("refuses folding when an alias rewrites Array.prototype methods", () => {
+    const code = `var p = Array.prototype;
+p["slice"] = function () {
+  this[0] = "mut";
+  return [];
+};
+const T = ["orig"];
+T.slice();
+function f(i) { return T[i]; }
+var out = f(0);
+out;`;
+    const output = normalize(deobfuscate(code));
+
+    expect(execute(code)).toEqual({ ok: true, value: "mut" });
+    expect(execute(output)).toEqual(execute(code));
+    expect(output).not.toContain('var out = "orig"');
+  });
+});

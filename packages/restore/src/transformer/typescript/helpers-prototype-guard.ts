@@ -26,6 +26,14 @@ const PROTOTYPE_SINK_METHODS = new Set([
 
 const CALL_WRAPPER_METHODS = new Set(["call", "apply", "bind"]);
 
+type ReflectionInvokerMethod = "apply" | "construct";
+type ReflectionInvokerResolver = (
+  name: string | null
+) => ReflectionInvokerMethod | null;
+
+const reflectionInvokerForName: ReflectionInvokerResolver = (name) =>
+  name === "apply" || name === "construct" ? name : null;
+
 type CallNode = t.CallExpression | t.OptionalCallExpression;
 type CallArguments = CallNode["arguments"];
 
@@ -59,6 +67,11 @@ export function hasGlobalPrototypeReplacement(
     }
 
     const { callee, arguments: args } = path.node;
+
+    if (resolveReflectionInvoker(callee, path.scope)) {
+      handleReflectionInvoker(args, path.scope, mark);
+      return;
+    }
 
     if (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) {
       const method = staticMemberName(callee);
@@ -192,6 +205,263 @@ function handlePrototypeSinkCall(
     mark();
     return;
   }
+}
+
+/** 解析 `Reflect.apply` / `Reflect.construct` 及其静态别名。 */
+function resolveReflectionInvoker(
+  node: t.Node | null | undefined,
+  scope: Scope | null | undefined,
+  seen = new Set<Binding>()
+): ReflectionInvokerMethod | null {
+  if (!node || !scope) {
+    return null;
+  }
+
+  if (t.isParenthesizedExpression(node)) {
+    return resolveReflectionInvoker(node.expression, scope, seen);
+  }
+
+  if (t.isSequenceExpression(node) && node.expressions.length > 0) {
+    return resolveReflectionInvoker(node.expressions.at(-1), scope, seen);
+  }
+
+  if (t.isConditionalExpression(node)) {
+    return (
+      resolveReflectionInvoker(node.consequent, scope, seen) ??
+      resolveReflectionInvoker(node.alternate, scope, seen)
+    );
+  }
+
+  if (t.isLogicalExpression(node)) {
+    return (
+      resolveReflectionInvoker(node.left, scope, seen) ??
+      resolveReflectionInvoker(node.right, scope, seen)
+    );
+  }
+
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    const invoker = reflectionInvokerForName(staticMemberName(node));
+
+    return invoker && isReflectionNamespace(node.object, scope)
+      ? invoker
+      : null;
+  }
+
+  if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
+    const { callee } = node;
+
+    if (
+      (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) &&
+      staticMemberName(callee) === "bind"
+    ) {
+      return resolveReflectionInvoker(callee.object, scope, seen);
+    }
+
+    return null;
+  }
+
+  if (!t.isIdentifier(node)) {
+    return null;
+  }
+
+  const binding = scope.getBinding(node.name);
+
+  if (!binding || seen.has(binding)) {
+    return null;
+  }
+
+  seen.add(binding);
+
+  try {
+    return reflectionInvokerFromBinding(binding, node.name, seen);
+  } finally {
+    seen.delete(binding);
+  }
+}
+
+function reflectionInvokerFromBinding(
+  binding: Binding,
+  name: string,
+  seen: Set<Binding>
+) {
+  const bindingPath = binding.path;
+
+  if (!bindingPath?.isVariableDeclarator()) {
+    return null;
+  }
+
+  const { id, init } = bindingPath.node;
+
+  if (!init) {
+    return null;
+  }
+
+  if (t.isIdentifier(id) && id.name === name) {
+    const declared = resolveReflectionInvoker(init, bindingPath.scope, seen);
+
+    if (declared) {
+      return declared;
+    }
+  } else if (
+    t.isObjectPattern(id) &&
+    isReflectionNamespace(init, bindingPath.scope)
+  ) {
+    for (const property of id.properties) {
+      if (!t.isObjectProperty(property) || property.computed) {
+        continue;
+      }
+
+      const invoker = reflectionInvokerForName(
+        staticMemberNameFromKey(property.key)
+      );
+
+      if (
+        invoker &&
+        Object.hasOwn(t.getBindingIdentifiers(property.value), name)
+      ) {
+        return invoker;
+      }
+    }
+  }
+
+  for (const violation of binding.constantViolations) {
+    if (
+      violation.isAssignmentExpression() &&
+      t.isIdentifier(violation.node.left, { name })
+    ) {
+      const assigned = resolveReflectionInvoker(
+        violation.node.right,
+        violation.scope,
+        seen
+      );
+
+      if (assigned) {
+        return assigned;
+      }
+    }
+  }
+
+  return null;
+}
+
+/** `Reflect.apply` / `Reflect.construct` 的目标函数可能是反射写入方法。 */
+function handleReflectionInvoker(
+  args: CallArguments,
+  scope: Scope,
+  mark: () => void
+) {
+  const target = args[0];
+
+  if (!target) {
+    return;
+  }
+
+  if (!t.isExpression(target) || t.isSpreadElement(target)) {
+    mark();
+    return;
+  }
+
+  if (resolveSinkMethod(target, scope)) {
+    mark();
+    return;
+  }
+
+  if (!isProvablyNonSinkCallable(target, scope)) {
+    mark();
+  }
+}
+
+/** 目标函数是否可证明不是原型 / 全局写入方法（否则保守拒绝）。 */
+function isProvablyNonSinkCallable(node: t.Expression, scope: Scope): boolean {
+  if (t.isParenthesizedExpression(node)) {
+    return isProvablyNonSinkCallable(node.expression, scope);
+  }
+
+  if (
+    t.isFunctionExpression(node) ||
+    t.isArrowFunctionExpression(node) ||
+    t.isClassExpression(node) ||
+    t.isStringLiteral(node) ||
+    t.isNumericLiteral(node) ||
+    t.isBooleanLiteral(node) ||
+    t.isNullLiteral(node)
+  ) {
+    return true;
+  }
+
+  if (t.isIdentifier(node)) {
+    const binding = scope.getBinding(node.name);
+
+    if (!binding) {
+      return true;
+    }
+
+    if (binding.path.isFunctionDeclaration()) {
+      return true;
+    }
+
+    if (
+      binding.path.isVariableDeclarator() &&
+      t.isIdentifier(binding.path.node.id)
+    ) {
+      const init = binding.path.node.init;
+
+      return Boolean(
+        init &&
+        binding.constant &&
+        isProvablyNonSinkCallable(init, binding.path.scope)
+      );
+    }
+
+    return false;
+  }
+
+  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+    const name = staticMemberName(node);
+
+    if (name === null) {
+      return false;
+    }
+
+    return !PROTOTYPE_SINK_METHODS.has(name) && !CALL_WRAPPER_METHODS.has(name);
+  }
+
+  if (t.isConditionalExpression(node)) {
+    return (
+      isProvablyNonSinkCallable(node.consequent, scope) &&
+      isProvablyNonSinkCallable(node.alternate, scope)
+    );
+  }
+
+  if (t.isLogicalExpression(node)) {
+    return (
+      isProvablyNonSinkCallable(node.left, scope) &&
+      isProvablyNonSinkCallable(node.right, scope)
+    );
+  }
+
+  if (t.isSequenceExpression(node)) {
+    const last = node.expressions.at(-1);
+
+    return last ? isProvablyNonSinkCallable(last, scope) : false;
+  }
+
+  if (t.isAssignmentExpression(node)) {
+    return isProvablyNonSinkCallable(node.right, scope);
+  }
+
+  if (t.isCallExpression(node)) {
+    const callee = node.callee;
+
+    return (
+      (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) &&
+      staticMemberName(callee) === "bind" &&
+      t.isExpression(callee.object) &&
+      isProvablyNonSinkCallable(callee.object, scope)
+    );
+  }
+
+  return false;
 }
 
 function hasUnsafeAssignSource(node: t.ObjectExpression) {

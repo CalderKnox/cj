@@ -505,3 +505,120 @@ ${ASYNC_CHAIN}`;
     );
   });
 });
+
+describe("refine restore class: reflection methods used as values", () => {
+  it("rejects Reflect.apply invocation of descriptor reflection", () => {
+    const code = `(function () {
+      function P(x) { this.x = x; }
+      P.prototype.m = function () { return this.x; };
+      var desc = Reflect.apply(Object.getOwnPropertyDescriptor, Object, [new P(1), "x"]);
+      return desc.enumerable;
+    })();`;
+    const { output, stats } = runClass(code);
+
+    expect(output).toBe(baseline(code));
+    expect(firstOf(decisions(stats))).toMatchObject({
+      verdict: "reject",
+      check: "property-descriptor",
+      code: "descriptor-observation",
+    });
+  });
+
+  it("rejects descriptor reflection retrieved via Reflect.get", () => {
+    const code = `(function () {
+      function P(x) { this.x = x; }
+      P.prototype.m = function () { return this.x; };
+      var getProto = Reflect.get(Object, "getPrototypeOf");
+      var proto = getProto(new P(1));
+      var desc = Object.getOwnPropertyDescriptor(proto, "m");
+      return desc.enumerable;
+    })();`;
+    const { output, stats } = runClass(code);
+
+    expect(output).toBe(baseline(code));
+    expect(firstOf(decisions(stats))).toMatchObject({
+      verdict: "reject",
+      check: "prototype-identity",
+      code: "prototype-reflection",
+    });
+  });
+
+  it("rejects destructured reflection aliases passed to Reflect.apply", () => {
+    const code = `(function () {
+      function P(x) { this.x = x; }
+      P.prototype.m = function () { return this.x; };
+      const { getOwnPropertyDescriptor: gopd } = Object;
+      var desc = Reflect.apply(gopd, Object, [new P(1), "x"]);
+      return desc.enumerable;
+    })();`;
+    const { output, stats } = runClass(code);
+
+    expect(output).toBe(baseline(code));
+    expect(firstOf(decisions(stats))).toMatchObject({
+      verdict: "reject",
+      check: "property-descriptor",
+      code: "descriptor-observation",
+    });
+  });
+
+  it("still accepts Reflect.apply on a plain local function", () => {
+    const code = `(function () {
+      function P(x) { this.x = x; }
+      P.prototype.get = function () { return this.x; };
+      function add(x) { return x + 1; }
+      var value = Reflect.apply(add, null, [1]);
+      return new P(value).get();
+    })();`;
+    const { output, stats } = runClass(code);
+
+    expect(output).toContain("class P");
+    expect(decisions(stats)).toContainEqual(
+      expect.objectContaining({
+        verdict: "accept",
+        check: "constructor-and-prototype-methods",
+      })
+    );
+  });
+});
+
+describe("refine restore typescript helpers: Reflect.apply writes", () => {
+  it("rejects helper removal when Reflect.apply defines a global getter", () => {
+    for (const define of [
+      `Reflect.apply(Object.defineProperty, Object, [globalThis, "__assign", { get: function () { return 1; } }]);`,
+      `var apply = Reflect.apply;
+  apply(Object.defineProperty, Object, [globalThis, "__assign", { get: function () { return 1; } }]);`,
+    ]) {
+      const code = `(function () {
+  ${define}
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(7);
+})();`;
+      const { output, stats } = runHelpers(code);
+
+      expect(output, define).toBe(baseline(code));
+      expect(firstOf(decisions(stats)), define).toMatchObject({
+        verdict: "reject",
+        check: HELPER_CHECKS.noDynamicAccess,
+        code: HELPER_CODES.dynamicGlobalWrite,
+      });
+    }
+  });
+
+  it("still removes a helper when Reflect.apply targets a plain local function", () => {
+    const code = `(function () {
+  function helper(value) { return value + 1; }
+  var x = Reflect.apply(helper, null, [1]);
+  var __assign = ${HELPER_SOURCES.__assign};
+  console.log(x);
+})();`;
+    const { output, stats } = runHelpers(code);
+
+    expect(decisions(stats)).toContainEqual(
+      expect.objectContaining({
+        verdict: "accept",
+        code: HELPER_CODES.removed,
+      })
+    );
+    expect(output).not.toContain("__assign");
+  });
+});
