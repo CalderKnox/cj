@@ -81,7 +81,7 @@
 | lane 数量、测试下限或阈值 | `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`、`packages/verification/src/vv/config.json`、`ontology/facts/cj-facts.ttl` | `packages/verification/src/vv.test.ts` 与本体 INV-6 各自固定一侧的 lane 计数，不互相对照；改动 `packages/verification/src/vv/baselines/`、`packages/verification/src/vv/config.json`、`packages/verification/src/vv/config.ts` 或 `packages/verification/src/analysis/loc-budget.test.ts` 必须有 PR 描述理由（见 §4）；`DEFAULT_CONFIG` 中的默认阈值也在该检查内，除 `packages/verification/src/analysis/loc-budget.test.ts` 外，`packages/verification/src/vv/baselines/` 之外的 golden 不在该检查内；测试下限变更需同步 `packages/verification/src/vv.test.ts` 与 `ontology/facts/cj-facts.ttl`；不要在本目录重复这些数字 |
 | 公共导出 | README / AGENTS / 本体、`packages/verification/src/vv/baselines/api.json` | `check/api-compat`（`packages/verification/src/vv/checks/api-compat.ts`，只拦破坏性变化）；事实引用的导出名由 `packages/verification/src/ontology-facts.test.ts` 校验 |
 | PR / issue 标签 | `release.yml`、`dependabot.yml`、`PULL_REQUEST_TEMPLATE.md` | 下一次自动发布说明 |
-| Action 版本 | 由 Dependabot 提 PR，不手工跳大版本 | 本地 `actionlint`；CI 目前不 lint workflows |
+| Action 版本 | Dependabot 每个工作日检查工作流和共享 Action 的 SHA 并提 PR。新增共享 Action 目录时同步更新 `dependabot.yml`，不手工跳大版本 | 本地 `actionlint`；CI 目前不 lint workflows |
 
 工作流本身的改动准则：
 
