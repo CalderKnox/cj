@@ -277,3 +277,9 @@ span 与哨兵 anchor：源码节点使用真实 `start` / `end`；没有源码�
 - **可观测性**：`packages/restore/src/reduction-observability.ts` 与 `packages/restore/src/reduction-observability-keys.ts` 将 `Reflect.get`、动态 `Reflect.set`、多源 `Object.assign`、计算类键 / 字段纳入隐藏 accessor 闭包，未知键保持失败关闭。
 - **常量传播与 var 绑定**：`packages/restore/src/transformer/expression/constant-propagation.ts` 在带标签 `break` / `continue` 逃逸时清空环境，并为 `for` 的 test / body / update 与 `do-while` 的 body / test 使用独立环境副本；`packages/restore/src/transformer/syntax/es6/var-bindings.ts` 拒绝把循环体内未初始化且仍有实时引用的 `var` 改写为 `let`。
 - **证据**：`packages/verification/src/refine-restore-model.test.ts`、`refine-restore-expr-stmt.test.ts`、`constant-propagation.test.ts`。
+
+### 第五轮并行精修批次（2026-12-20）
+
+- **契约与别名闭包**：`packages/restore/src/model/contract-targets.ts` 解析解构默认值、rest 全局通配与 `for-of` 别名写入；`contract.ts` / `contract-writes.ts` 扩展函数局部别名、ESM 命名导出别名、`.call` / `.apply` 反射包装、更新 / 删除计算键目标，并对计划新增内部绑定的局部别名保持生成输出精度；`reduction-observability.ts` 识别 `Object` / `Reflect` / `JSON` 接收者别名。
+- **变换守卫**：`packages/restore/src/transformer/reference/table-analysis.ts` 消费全程序 `prototypeTainted` 拒绝原型方法改写下的表内联；`packages/restore/src/transformer/class/observations.ts` 拒绝反射方法作为值 / `Reflect.apply` / `Reflect.get` 函数键读取；`packages/restore/src/transformer/typescript/helpers-prototype-guard.ts` 拒绝 `Reflect.apply` / `Reflect.construct` 写入。
+- **证据**：`packages/verification/src/refine-restore-model.test.ts`、`packages/verification/src/refine-restore-async-class.test.ts`、`packages/verification/src/refine-restore-bundler-inline.test.ts`、`packages/verification/src/restore/typescript-helpers.test.ts`。

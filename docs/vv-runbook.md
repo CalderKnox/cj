@@ -104,3 +104,8 @@
 - CD 现在复制可信 `stage-order.json` 并对六阶段独立运行 `assert-stage.mjs`，同时要求每阶段 `status === "pass"` 与 `accept.verdict === "ACCEPTED"`；此前“CD 只依赖 CI 成功状态”的残余已关闭。
 - `check/format` / `check/lint` 对配置扫描根执行存在性检查，缺失根以 `check-root-missing` 失败；`confirm` 对阶段证据信封、`accept` 对 `coverage.required` 与 `semantic.executed` 的校验均失败关闭。
 - baseline-rationale 检查使用 `git diff --no-renames`，重命名受守卫基线文件不能绕过阈值理由要求。
+
+### 第五轮并行精修补充（2026-12-20）
+
+- `accept` 额外要求 evaluate 的 `minCases` 阈值与 `summary.total` 一致；clean 模式证据校验始终要求工作树干净；`check/ontology` 拒绝矛盾的 SHACL violation 计数；P1-D tier 报告交叉校验 lane telemetry 与 summary 聚合。
+- `check-action-pins.mjs` 解析引号键、冒号前空白、flow mapping 与空 `uses`，防止 YAML 变体绕过 SHA 固定。

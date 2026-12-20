@@ -273,3 +273,9 @@ pnpm vv                                # 全仓库 V&V（含 validate/engine）
 - **QuickJS own-key 枚举**：`packages/engine/src/runtime/quickjs.ts`、`packages/engine/src/runtime/dump.ts` 与 `packages/engine/src/shim/prelude.ts` 捕获 `Object.getOwnPropertyNames` 并按自有描述符读取返回数组，避免 `Array.prototype` 索引 accessor 使键丢失；dump 协议数据时暂时解除中断预算。
 - **探针定义与结果校验**：`packages/engine/src/verify/probes/normalize-tokens.ts` / `normalize.ts` 保留受限换行符与 legacy 八进制解码差异，词法失败返回独立 unparsed 形状；`packages/engine/src/verify/proof-obligations.ts` 以自有数据描述符快照 subject / probe 定义并拒绝 accessor / Proxy；`packages/engine/src/verify/runner.ts` 对 outcome / log / error / asyncError 做一次自有描述符快照，缺失字段与 accessor 失败关闭，`droppedLogs > 0` 记截断并使 digest 变化。
 - **证据**：`packages/verification/src/refine-engine-runtime.test.ts`、`refine-engine-verify.test.ts`、`packages/verification/src/engine/{probes,adversarial,improvement-p0c-proof-obligations,runtime-boundary-guards}.test.ts`。
+
+### 第五轮并行精修批次（2026-12-20）
+
+- **错误与解码确定性**：`packages/engine/src/shim/prelude-serializer.ts` / `prelude.ts` 通过自有数据描述符与引导期捕获的 stack getter 读取错误信息，不再触发 guest `name` / `stack` accessor；`packages/engine/src/quickjs-sandbox.ts` 为解码 VM 固定 `timezoneOffset: 0`；`packages/engine/src/runtime/{quickjs,vm}.ts` 将 `advance` / `drain` 中计时器回调宿主超时记为硬截断而非 `asyncOnlyTruncated`；`packages/engine/src/runtime/serialize.ts` 接受 guest 可定义的负函数 / accessor arity 并在范围内往返。
+- **探针隔离与结果校验**：`packages/engine/src/verify/runner.ts` 使用 `Map` 与自有属性定义 probe 分组，拒绝 `__proto__` / `toString` 类别污染；`asyncOnlyTruncated: true` 记截断；outcome 值树经自有描述符校验并拒绝 Proxy / accessor / 自定义原型 / 环；状态捕获 / 恢复与控制器 outcome 读取不触发 getter，恢复失败使探针失败。`packages/engine/src/verify/probes/{intrinsics,state}.ts` 将 shim 原型、全局实例、命名空间与 `globalThis` 原型纳入每探针恢复图。
+- **证据**：`packages/verification/src/refine-engine-runtime.test.ts`、`refine-engine-verify.test.ts`、`packages/verification/src/engine/{probes,improvement-p0c-proof-obligations,runtime-boundary-guards}.test.ts`。

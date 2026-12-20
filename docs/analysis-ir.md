@@ -329,3 +329,9 @@ IR-0a 接受 +≤120；IR-1 / IR-2 的净 ≤ 0 是硬门禁；第二个 op 选 
 - **迭代边界**：`packages/analysis/src/ir-dataflow.ts` 将成员目标（及未知目标）视为可能调用 setter / 用户代码，在 `for-in/of` 离开时使捕获失效。
 - **覆盖校验**：`packages/analysis/src/ir-verify.ts` 对覆盖状态为 lowered 的未降低 op 不再豁免 `family/*` 原因，统一报告 `ir/unlowered-covered`。
 - **证据**：`packages/verification/src/analysis/ir-dataflow.test.ts`、`packages/verification/src/refine-analysis-ir.test.ts`；analysis LOC 基线 48,114（`packages/verification/src/analysis/loc-budget.test.ts`）。
+
+### A.9 第五轮并行精修批次（2026-12-20）
+
+- **复合赋值语义**：`packages/analysis/src/ir-dataflow.ts` 仅在简单 `=` 时把 RHS 抽象值作为赋值结果，复合赋值结果保守为 unknown；成员目标复合赋值在 RHS 前建模 getter / 目标引用效果并使捕获绑定失效。
+- **隐式抛出与逻辑短路**：`packages/analysis/src/ir-cfg.ts` 为可能执行用户强转的复合赋值添加到 catch / finally 的隐式抛出边；`&&=` / `||=` / `??=` 从左引用产生条件 take / skip 边，跳过分支不执行 RHS 效果，`??=` 按空值性剪枝。
+- **证据**：`packages/verification/src/analysis/ir-dataflow.test.ts`；analysis LOC 基线 48,142（`packages/verification/src/analysis/loc-budget.test.ts`）。

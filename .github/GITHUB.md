@@ -127,3 +127,8 @@
 - CD 除 provenance 与证据链外，复制可信 `stage-order.json` 并对六阶段独立运行 `assert-stage.mjs`，要求每阶段 `status === "pass"` 与 `accept.verdict === "ACCEPTED"`。
 - baseline-rationale 使用 `--no-renames` 的 diff 输出，重命名受守卫基线 / 配置路径不能绕过理由检查。
 - 候选 / 可信 setup 与证据核验边界保持不变；新增 V&V 检查需继续通过 `ci-workflow-contract.test.ts` 与 `improvement-p0b-provenance.test.ts`。
+
+### 第五轮并行精修补充（2026-12-20）
+
+- `check-action-pins.mjs` 解析带引号键、冒号前空白、flow mapping 与空 `uses`，远端 action 必须固定到完整 commit SHA。
+- clean 模式证据校验始终要求 `environment.git.dirty === false`；CD 阶段断言、candidate 可信 setup 与 `--expected-commit` 绑定不变。
