@@ -1105,3 +1105,93 @@ describe("benchmark CLI argument fail-closed behavior", () => {
     }
   });
 });
+
+describe("capability gate input and report hardening", () => {
+  it("rejects non-finite thresholds and invalid cost metrics", () => {
+    const infinite = evaluateCapabilityGate(
+      capabilityInput({
+        thresholds: {
+          maxP95Ratio: Number.POSITIVE_INFINITY,
+          maxRssRatio: Number.POSITIVE_INFINITY,
+        },
+      })
+    );
+
+    expect(infinite.state).toBe("rejected");
+    expect(infinite.defaultEligible).toBe(false);
+    expect(
+      infinite.checks.find((entry) => entry.id === "thresholds")?.status
+    ).toBe("fail");
+
+    const invalidCost = capabilityInput();
+    invalidCost.cost = {
+      baseline: invalidCost.cost.baseline,
+      candidate: {
+        ...invalidCost.cost.candidate,
+        p95: -5,
+        peakRssKb: -1,
+      },
+    };
+    const invalidCostDecision = evaluateCapabilityGate(invalidCost);
+
+    expect(invalidCostDecision.state).toBe("rejected");
+    expect(invalidCostDecision.defaultEligible).toBe(false);
+    expect(
+      invalidCostDecision.checks.find(
+        (entry) => entry.id === "candidate-p95-validity"
+      )?.status
+    ).toBe("fail");
+    expect(
+      invalidCostDecision.checks.find(
+        (entry) => entry.id === "candidate-peakRssKb-validity"
+      )?.status
+    ).toBe("fail");
+
+    expect(evaluateCapabilityGate(capabilityInput()).state).toBe(
+      "eligible-for-default-review"
+    );
+  });
+
+  it("rejects opted-in capability eligibility without complete check evidence", () => {
+    const forged = cloneReport();
+
+    forged.config.optIn = ["cut3"];
+    const cut3 = forged.capabilities.find(
+      (entry) => entry.capability === "cut3"
+    );
+
+    if (!cut3) {
+      throw new Error("expected cut3 capability decision");
+    }
+
+    cut3.state = "eligible-for-default-review";
+    cut3.defaultEligible = true;
+    cut3.checks = [check("peak-rss", "pass", "ok")];
+    resignReport(forged);
+    expect(() => validatePerformanceReport(forged)).toThrow(
+      /requires check|duplicate check/
+    );
+
+    const accepted = cloneReport();
+
+    accepted.config.optIn = ["cut3"];
+    const acceptedCut3 = accepted.capabilities.find(
+      (entry) => entry.capability === "cut3"
+    );
+
+    if (!acceptedCut3) {
+      throw new Error("expected cut3 capability decision");
+    }
+
+    const decision = evaluateCapabilityGate(capabilityInput());
+
+    expect(decision.state).toBe("eligible-for-default-review");
+    acceptedCut3.state = decision.state;
+    acceptedCut3.defaultEligible = decision.defaultEligible;
+    acceptedCut3.checks = decision.checks;
+    acceptedCut3.thresholds = decision.thresholds;
+    acceptedCut3.reason = decision.reason;
+    resignReport(accepted);
+    expect(validatePerformanceReport(accepted).status).toBe("pass");
+  });
+});

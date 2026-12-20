@@ -415,9 +415,31 @@ export async function proveRewrite(
     throw new Error("proveRewrite() requires a z3 context");
   }
 
-  const proof = await proveExpressionEquivalence(context, beforeAst, afterAst, {
-    bound,
-  });
+  let proof: Awaited<ReturnType<typeof proveExpressionEquivalence>>;
+
+  try {
+    proof = await proveExpressionEquivalence(context, beforeAst, afterAst, {
+      bound,
+    });
+  } catch (error) {
+    const proofSubset =
+      error instanceof Error &&
+      (error.name === "ProofSubsetError" ||
+        Reflect.get(error, "code") === "ProofSubsetError");
+
+    if (proofSubset) {
+      // Tested-only operators and values (strings, null, bitwise, division)
+      // have no integer-encoding; reject the candidate instead of aborting
+      // the whole reconstruction run.
+      return {
+        ok: false as const,
+        reason: "proof-subset",
+        proof: null,
+      };
+    }
+
+    throw error;
+  }
 
   if (proof.status !== "proved") {
     return {

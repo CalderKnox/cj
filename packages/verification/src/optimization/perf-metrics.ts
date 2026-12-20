@@ -510,6 +510,31 @@ const CAPABILITY_IDS: readonly CapabilityId[] = [
   "cfgFrontier",
 ];
 
+/** evaluateCapabilityGate() 在 eligible 状态下必须产出的全部检查项。 */
+const REQUIRED_CAPABILITY_CHECK_IDS = Object.freeze([
+  "environment-identity",
+  "semantic-correctness",
+  "determinism",
+  "evidence-completeness",
+  "refusals",
+  "determinism-evidence",
+  "baseline-timeout",
+  "baseline-truncation",
+  "candidate-timeout",
+  "candidate-truncation",
+  "latency-p50",
+  "latency-p95",
+  "peak-rss",
+]);
+
+function isPositiveFiniteThreshold(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+function isInvalidCostMetric(value: MetricValue) {
+  return typeof value === "number" && (!Number.isFinite(value) || value < 0);
+}
+
 export function isCapabilityId(value: string): value is CapabilityId {
   return CAPABILITY_IDS.includes(value as CapabilityId);
 }
@@ -622,6 +647,13 @@ function ratioGateCheck(
 ): GateCheck {
   if (isMissingMetric(baseline) || isMissingMetric(candidate)) {
     return check(id, "inconclusive", `${label} 缺少基线或候选测量`);
+  }
+
+  if (isInvalidCostMetric(baseline) || isInvalidCostMetric(candidate)) {
+    return check(id, "fail", `${label} 测量值必须是有限非负数`, {
+      baseline,
+      candidate,
+    });
   }
 
   if (baseline <= 0) {
@@ -790,13 +822,35 @@ function determinismEvidenceCheck(
 export function evaluateCapabilityGate(
   input: CapabilityGateInput
 ): CapabilityDecision {
-  const thresholds: CostGateThresholds = {
-    maxP95Ratio:
-      input.thresholds?.maxP95Ratio ?? DEFAULT_COST_GATE_THRESHOLDS.maxP95Ratio,
-    maxRssRatio:
-      input.thresholds?.maxRssRatio ?? DEFAULT_COST_GATE_THRESHOLDS.maxRssRatio,
-  };
+  const thresholdsInputValid =
+    input.thresholds === undefined ||
+    (typeof input.thresholds === "object" &&
+      input.thresholds !== null &&
+      !Array.isArray(input.thresholds));
+  const requestedP95 =
+    input.thresholds?.maxP95Ratio ?? DEFAULT_COST_GATE_THRESHOLDS.maxP95Ratio;
+  const requestedRss =
+    input.thresholds?.maxRssRatio ?? DEFAULT_COST_GATE_THRESHOLDS.maxRssRatio;
+  const thresholdsValid =
+    thresholdsInputValid &&
+    isPositiveFiniteThreshold(requestedP95) &&
+    isPositiveFiniteThreshold(requestedRss);
+  const thresholds: CostGateThresholds = thresholdsValid
+    ? { maxP95Ratio: requestedP95, maxRssRatio: requestedRss }
+    : {
+        maxP95Ratio: DEFAULT_COST_GATE_THRESHOLDS.maxP95Ratio,
+        maxRssRatio: DEFAULT_COST_GATE_THRESHOLDS.maxRssRatio,
+      };
   const checks: GateCheck[] = [];
+
+  if (!thresholdsValid) {
+    checks.push(
+      check("thresholds", "fail", "成本门禁阈值必须是有限正数", {
+        requestedP95,
+        requestedRss,
+      })
+    );
+  }
 
   const environmentHash = hashJson(input.environment);
   if (input.environmentHash === environmentHash) {
@@ -838,6 +892,31 @@ export function evaluateCapabilityGate(
   for (const side of ["baseline", "candidate"] as const) {
     const cost = input.cost[side];
     checks.push(...sideDegradationChecks(side, cost));
+
+    for (const [field, value] of [
+      ["p50", cost.p50],
+      ["p95", cost.p95],
+      ["peakRssKb", cost.peakRssKb],
+    ] as const) {
+      if (isInvalidCostMetric(value)) {
+        checks.push(
+          check(
+            `${side}-${field}-validity`,
+            "fail",
+            `${side} ${field} 测量值必须是有限非负数`
+          )
+        );
+      }
+    }
+  }
+
+  if (
+    isInvalidCostMetric(input.quality.baselineRefusals) ||
+    isInvalidCostMetric(input.quality.candidateRefusals)
+  ) {
+    checks.push(
+      check("refusal-counts-validity", "fail", "refusal 计数必须是有限非负数")
+    );
   }
 
   const baselineP50 = input.cost.baseline.p50;
@@ -845,10 +924,15 @@ export function evaluateCapabilityGate(
   checks.push(
     isMissingMetric(baselineP50) || isMissingMetric(candidateP50)
       ? check("latency-p50", "inconclusive", "p50 测量缺失")
-      : check("latency-p50", "pass", "p50 测量齐全", {
-          baseline: baselineP50,
-          candidate: candidateP50,
-        })
+      : isInvalidCostMetric(baselineP50) || isInvalidCostMetric(candidateP50)
+        ? check("latency-p50", "fail", "p50 测量值必须是有限非负数", {
+            baseline: baselineP50,
+            candidate: candidateP50,
+          })
+        : check("latency-p50", "pass", "p50 测量齐全", {
+            baseline: baselineP50,
+            candidate: candidateP50,
+          })
   );
 
   checks.push(
@@ -1808,6 +1892,26 @@ function assertCapability(
         label,
         "eligible-for-default-review requires defaultEligible=true and all checks pass"
       );
+    }
+    const seen = new Set<string>();
+
+    for (const entry of checks) {
+      if (seen.has(entry.id)) {
+        validationError(
+          `${label}.checks`,
+          `duplicate check id ${JSON.stringify(entry.id)}`
+        );
+      }
+      seen.add(entry.id);
+    }
+
+    for (const required of REQUIRED_CAPABILITY_CHECK_IDS) {
+      if (!seen.has(required)) {
+        validationError(
+          `${label}.checks`,
+          `eligible-for-default-review requires check ${required}`
+        );
+      }
     }
   } else {
     if (record.defaultEligible !== false) {

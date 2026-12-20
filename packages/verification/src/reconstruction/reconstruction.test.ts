@@ -674,6 +674,30 @@ describe("proof-carrying reconstruction", () => {
     expect(check.ok).toBe(false);
     expect(check.reason).toBe("proof-failed");
   });
+
+  it("rejects proof candidates outside the integer proof subset without aborting", async () => {
+    const result = await reconstructExpression("a / 2 * 1", {
+      context: proof.context,
+    });
+
+    expect(result.code).toBe("a/2*1");
+    expect(result.certificates).toHaveLength(0);
+    expect(result.rejections).toEqual([
+      { rule: "mul-one", reason: "proof-subset" },
+    ]);
+    expect(result.converged).toBe(true);
+  });
+
+  it("still accepts rewrites whose whole expression is in the proof subset", async () => {
+    const result = await reconstructExpression("a * 1", {
+      context: proof.context,
+    });
+
+    expect(result.code).toBe("a");
+    expect(result.rejections).toEqual([]);
+    expect(result.certificates).toHaveLength(1);
+    await expectValidCertificates(result.certificates);
+  });
 });
 
 describe("fidelity metric", () => {
@@ -968,6 +992,20 @@ describe("benchmark evidence", { timeout: 30_000 }, () => {
       expect(report.summary.status).toBe("pass");
     }
   );
+
+  it("runs the tested tier without aborting on proof-unsupported expressions", async () => {
+    const report = await runBenchmark({
+      count: 3,
+      seed: 7,
+      tier: "tested",
+      context: proof.context,
+    });
+
+    expect(report.cases).toHaveLength(3);
+    expect(report.cases.every((entry) => entry.tier === "tested")).toBe(true);
+    expect(report.summary.canonicalExact).toBeGreaterThanOrEqual(0);
+    expect(report.summary.status).toBe("open");
+  }, 60_000);
 
   it("computes a bounded Wilson interval", () => {
     const interval = wilsonInterval(10, 10);
