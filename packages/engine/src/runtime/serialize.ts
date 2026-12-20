@@ -97,6 +97,13 @@ type DecodeNode = (
 
 type TypedArrayFactory = (items: number[]) => TypedArrayValue;
 
+const decodedArrayRecords = new WeakSet<object>();
+
+/** 仅由宿主解码器标记，避免与同形普通对象混淆。 */
+export function isDecodedArrayRecord<T>(value: Record<string, T>) {
+  return decodedArrayRecords.has(value);
+}
+
 const DECODED_ERROR_MARKER = Symbol("cj.decodedError");
 
 /** 判断对象是否为解码器构造的错误记录（而非同名形状的 guest 普通对象）。 */
@@ -496,6 +503,12 @@ const decodeNode: DecodeNode = (node, state, depth, limits) => {
 
     case "array": {
       return decodeArray(node, state, depth, limits);
+    }
+
+    case "arrayRecord": {
+      const record = decodeObject(node, state, depth, limits);
+      decodedArrayRecords.add(record);
+      return record;
     }
 
     case "object": {

@@ -176,6 +176,8 @@
 
 ## 5. 证据结构
 
+普通数组保留索引、空洞和原有指纹。带额外自有键的数组按描述符记录索引、长度和额外属性（包括不可枚举键和 Symbol）。宿主解码时标记这类数组，使其与同形普通对象的指纹不同。键枚举失败或超出观测预算时，序列化器设置 `truncated`，阻止等价判定。回归用例见 `packages/verification/src/engine/descriptors.test.ts`。
+
 `pnpm engine:verify` 先构建，再由 `packages/verification/src/engine/report.ts` 输出 JSON 证据；字段以该文件为准。
 
 - **严格报告校验（P0-A）**：`verifyEngineReport()` / `assertValidEngineReport()` 独立校验 `schemaVersion`、已知字段集合、probe digest 重算、重复 probe ID、SHA-256 格式（`environmentHash` / `configHash` / `probeSetHash` / `digest`）、非负整数计数、determinism 规范化完整结果集合、differential 精确共享 probe ID / category 集合、缺失或 `skipped` runtime 拒绝、proof-obligation 元数据、`groups` 计数与 `proofObligations` 失败状态、`integrity` 元数据与顶层 digest；`determinism: "pass"` 必须存在与 quickjs 匹配的 repetition 报告；报告渲染或解析不再充当验证。测试：`packages/verification/src/engine/improvement-p0a-report.test.ts`。

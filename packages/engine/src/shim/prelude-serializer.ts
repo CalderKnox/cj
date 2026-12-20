@@ -39,6 +39,7 @@ export const SERIALIZER_SOURCE = String.raw`
   var objectIs = Object.is;
   var numberIsNaN = Number.isNaN;
   var reflectApply = Reflect.apply;
+  var reflectOwnKeys = Reflect.ownKeys;
   var dateToISOString =
     typeof dateGetTime === "function" && typeof Date.prototype.toISOString === "function"
       ? Date.prototype.toISOString
@@ -426,6 +427,23 @@ export const SERIALIZER_SOURCE = String.raw`
   function arrayNode(value, depth, state) {
     var length = safeLength(value);
     var limit = mathMin(length, limits.maxResultEntries);
+    if (length === limit) {
+      var keys;
+      try {
+        keys = reflectOwnKeys(value);
+      } catch (error) {
+        return truncatedNode("keys", state);
+      }
+      // 普通数组保留空洞和原指纹。额外键需要同时记录索引、length 和自有描述符。
+      if (keys.length > limits.maxResultEntries + 1) return truncatedNode("entries", state);
+      for (var k = 0; k < keys.length; k++) {
+        var key = keys[k];
+        if (key === "length") continue;
+        if (typeof key === "symbol" || (key >>> 0) >= length || stringFunction(key >>> 0) !== key) {
+          return objectNode(value, depth, state, keys);
+        }
+      }
+    }
     var items = [];
     for (var i = 0; i < limit; i++) {
       // 只读取自有描述符：空洞（含仅原型链上存在索引的情况）不读取
@@ -453,21 +471,24 @@ export const SERIALIZER_SOURCE = String.raw`
       }
       arrayAppend(items, item);
     }
-    if (length > limit) state.truncated = true;
-    return { type: "array", items: items, truncated: length > limit };
+    var truncated = length > limit;
+    if (truncated) state.truncated = true;
+    return { type: "array", items: items, truncated: truncated };
   }
 
   // 自有属性：默认数据属性（enumerable/writable/configurable 全为 true）
   // 保持原有序列化形状；只有非默认描述符才额外记录属性标志，避免改变
   // 普通对象（全默认属性）的既有指纹。非枚举属性也进入序列化，否则
   // defineProperty 产生的状态在指纹中完全不可见。
-  function propertyNode(value, key, depth, state) {
+  function propertyNode(value, key, depth, state, requireOwn) {
     var descriptor;
     try {
       descriptor = getOwnPropertyDescriptor(value, key);
     } catch (error) {
+      if (requireOwn) return truncatedNode("descriptor", state);
       return opaqueNode("Throwing", state);
     }
+    if (!descriptor && requireOwn) return truncatedNode("descriptor", state);
     if (!descriptor) return { type: "undefined" };
 
     if ("value" in descriptor) {
@@ -521,30 +542,34 @@ export const SERIALIZER_SOURCE = String.raw`
     return accessor;
   }
 
-  function objectNode(value, depth, state) {
+  function objectNode(value, depth, state, arrayKeys) {
     var keys;
     try {
       // getOwnPropertyNames（而非 Object.keys）保留非枚举自有属性：class
       // 方法、defineProperty 缺省 enumerable:false、bundler 的 __esModule
       // 都依赖可枚举性，不能继续静默丢弃。
-      keys = getOwnPropertyNames(value);
+      keys = arrayKeys || getOwnPropertyNames(value);
     } catch (error) {
       return opaqueNode("Unreadable", state);
     }
     var limit = mathMin(keys.length, limits.maxResultEntries);
     var entries = [];
     for (var i = 0; i < limit; i++) {
-      arrayAppend(entries, [
-        boundProtocolString(keys[i], state),
-        propertyNode(value, keys[i], depth, state)
-      ]);
+      var key = keys[i];
+      var symbol = typeof key === "symbol";
+      var entry = [
+        boundProtocolString(symbol ? symbolLabel(key, state) : key, state),
+        propertyNode(value, key, depth, state, !!arrayKeys)
+      ];
+      if (symbol) arrayAppend(entry, "symbol");
+      arrayAppend(entries, entry);
     }
     var truncated = keys.length > limit;
 
     // symbol 键在可枚举字符串键之后枚举（与 Reflect.ownKeys 的普通对象
     // 顺序一致）。用第三位标记 "symbol"，宿主侧据此与同名字符串键区分。
     // 身份仅在同次序列化内可区分；跨进程 symbol 身份仍不可证。
-    if (getOwnPropertySymbols) {
+    if (!arrayKeys && getOwnPropertySymbols) {
       var symbols;
       try {
         symbols = getOwnPropertySymbols(value);
@@ -568,7 +593,7 @@ export const SERIALIZER_SOURCE = String.raw`
 
     if (truncated) state.truncated = true;
     return {
-      type: "object",
+      type: arrayKeys ? "arrayRecord" : "object",
       entries: entries,
       truncated: truncated,
       tag: boundProtocolString(safeTag(value), state)

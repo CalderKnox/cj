@@ -25,8 +25,61 @@ const addedOf: (value: DecodedValue) => DecodedRecord = (value) =>
 // 形状；只有非默认描述符才附加字段。因此普通对象与普通函数的指纹不变，
 // 下面“regression”用例把改动前的指纹固定下来。
 describe("own property descriptor observation", () => {
+  it("distinguishes an array with extra keys from an ordinary array", async () => {
+    const report = await verifyEquivalence("[]", "Object.assign([], { x: 1 })");
+    expect(report.original.truncated).toBe(false);
+    expect(report.restored.truncated).toBe(false);
+    expect(report.status).toBe("different");
+  });
+
   for (const runtime of RUNTIMES) {
     describe(runtime, () => {
+      it("compares array descriptors without conflating arrays and records", async () => {
+        await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
+          const observe = (code: string) => {
+            const result = sandbox.evaluate(code);
+            expect(result, code).toMatchObject({ ok: true, truncated: false });
+            return describeObservable(result.value);
+          };
+          expect(observe("[1, 2]")).toBe("[1,2]");
+          expect(observe("[, 2]")).toBe("[[hole],2]");
+          const extra = observe("Object.assign([], { x: 1 })");
+          expect(extra).toBe(observe("Object.assign([], { x: 1 })"));
+          expect(extra).not.toBe(observe("Object.assign([], { x: 2 })"));
+          expect(extra).not.toBe(
+            observe("Object.defineProperty([], 'x', {value:1})")
+          );
+          expect(extra).not.toBe(
+            observe(
+              "Object.assign(Object.defineProperty({}, 'length', {value:0,writable:true}), {x:1})"
+            )
+          );
+          expect(observe("Object.assign(Array(2), { '01': 1 })")).toContain(
+            '"01":1'
+          );
+          expect(
+            observe("Object.assign(Array(2), { [Symbol('x')]: 1 })")
+          ).toContain("@symbol:");
+          expect(
+            observe(
+              "Object.defineProperty([], 'x', { get() { throw Error() } })"
+            )
+          ).toContain("accessor");
+        });
+      });
+
+      it("fails closed on unreadable or over-budget array properties", async () => {
+        await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
+          for (const code of [
+            "new Proxy([], { ownKeys() { throw Error() } })",
+            "Object.assign(Array(49).fill(0), {x:1})",
+            "Object.assign(Array(51), {x:1})",
+          ]) {
+            expect(sandbox.evaluate(code).truncated, code).toBe(true);
+          }
+        });
+      });
+
       it("distinguishes a non-enumerable defineProperty from a plain assignment", async () => {
         await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
           const plain = sandbox.evaluate(

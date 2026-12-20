@@ -3842,7 +3842,7 @@ cj:runtimeSerializeComponent a cj:RuntimeComponent ;
     rdfs:label "runtime/serialize.ts"@en ;
     rdfs:comment "宿主解码序列化协议：函数 / accessor arity 允许 guest 可定义的负整数并在范围内往返；typed-array 字符串项按 decode 预算计费，bigint 项校验长度 / 范围 / 精度。"@zh ;
     cj:sourceFile "packages/engine/src/runtime/serialize.ts" ;
-    cj:evidence "packages/verification/src/engine/runtime-boundary-guards.test.ts and refine-engine-runtime.test.ts cover negative function arity round-trip, typed-array budgets and bigint bounds" .
+    cj:evidence "packages/engine/src/shim/prelude-serializer.ts records extra array keys via own descriptors. packages/engine/src/runtime/serialize.ts and packages/engine/src/describe.ts distinguish these arrays from ordinary objects and reject incomplete observations, tested in packages/verification/src/engine/descriptors.test.ts. packages/verification/src/engine/runtime-boundary-guards.test.ts and refine-engine-runtime.test.ts cover negative function arity round-trip, typed-array budgets and bigint bounds" .
 
 cj:engineRunnerComponent a cj:EngineRuntimeComponent ;
     rdfs:label "engine/verify/runner.ts"@en ;

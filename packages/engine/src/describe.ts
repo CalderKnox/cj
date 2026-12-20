@@ -1,4 +1,7 @@
-import { isDecodedErrorRecord } from "./runtime/serialize.js";
+import {
+  isDecodedArrayRecord,
+  isDecodedErrorRecord,
+} from "./runtime/serialize.js";
 import type { TypedArrayValue } from "./runtime/serialize.js";
 
 type ObservablePrimitive =
@@ -156,7 +159,8 @@ const walk: Walk = (value, seen) => {
       (key) => `${JSON.stringify(key)}:${walk(value[key], seen)}`
     );
 
-    return `{${entries.join(",")}}`;
+    const prefix = isDecodedArrayRecord(value) ? "Array" : "";
+    return `${prefix}{${entries.join(",")}}`;
   } finally {
     seen.delete(value);
   }
