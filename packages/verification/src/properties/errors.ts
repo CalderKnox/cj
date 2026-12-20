@@ -2,6 +2,122 @@
 
 import type { PropertyFailureReport } from "./harness.js";
 
+function canonicalNumber(value: number) {
+  if (Number.isNaN(value)) {
+    return "number:NaN";
+  }
+
+  if (value === Number.POSITIVE_INFINITY) {
+    return "number:Infinity";
+  }
+
+  if (value === Number.NEGATIVE_INFINITY) {
+    return "number:-Infinity";
+  }
+
+  if (Object.is(value, -0)) {
+    return "number:-0";
+  }
+
+  return `number:${String(value)}`;
+}
+
+function encodeCanonical(value: unknown, stack: Set<object>): string {
+  if (value === undefined) {
+    return "undefined";
+  }
+
+  if (value === null) {
+    return "null";
+  }
+
+  if (typeof value === "number") {
+    return canonicalNumber(value);
+  }
+
+  if (typeof value === "string") {
+    return `string:${JSON.stringify(value)}`;
+  }
+
+  if (typeof value === "boolean") {
+    return `boolean:${String(value)}`;
+  }
+
+  if (typeof value === "bigint") {
+    return `bigint:${value.toString()}n`;
+  }
+
+  if (typeof value === "symbol") {
+    return `symbol:${value.toString()}`;
+  }
+
+  if (typeof value === "function") {
+    return `function:${String(value)}`;
+  }
+
+  // SAFETY: undefined/null and primitive types returned above; remaining value is an object and all later reads validate its shape or fail closed.
+  const object = value as object;
+
+  if (stack.has(object)) {
+    return "circular";
+  }
+
+  stack.add(object);
+
+  try {
+    if (Array.isArray(object)) {
+      const parts: string[] = [];
+
+      for (let index = 0; index < object.length; index++) {
+        parts.push(
+          index in object
+            ? encodeCanonical(Reflect.get(object, index), stack)
+            : "hole"
+        );
+      }
+
+      return `array[${parts.join(",")}]`;
+    }
+
+    const tag = Object.prototype.toString.call(object);
+
+    if (tag === "[object Date]") {
+      const time = Date.prototype.getTime.call(object);
+
+      return Number.isNaN(time) ? "date:invalid" : `date:${String(time)}`;
+    }
+
+    if (tag === "[object RegExp]") {
+      const source = Reflect.get(object, "source");
+      const flags = Reflect.get(object, "flags");
+
+      return `regexp:${String(source)}/${String(flags)}`;
+    }
+
+    const keys = Object.keys(object).sort();
+
+    return `object${tag}{${keys
+      .map(
+        (key) =>
+          `${JSON.stringify(key)}:${encodeCanonical(
+            Reflect.get(object, key),
+            stack
+          )}`
+      )
+      .join(",")}}`;
+  } finally {
+    stack.delete(object);
+  }
+}
+
+/**
+ * 生成类型敏感、可比较的规范文本（区分 undefined / null / 稀疏数组）。
+ * 与报告展示用的 `safeStringify` 分离，观察比较不以可读文本是否相同为准。
+ */
+export function canonicalValueText(value: unknown) {
+  return encodeCanonical(value, new Set());
+}
+
 /** 将任意值稳定序列化为报告文本；无法序列化时返回可读回退。 */
 export function safeStringify(value: unknown) {
   try {

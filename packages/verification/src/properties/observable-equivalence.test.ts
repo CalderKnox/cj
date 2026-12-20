@@ -82,4 +82,37 @@ describe("property: observable behavior equivalence", () => {
       )
     ).toEqual({ status: "value", value: '"2-3"' });
   });
+
+  it("distinguishes negative zero, sparse arrays, cycles and hostile errors", () => {
+    const negativeZero = observeProgram("1", "-0");
+    const zero = observeProgram("1", "0");
+
+    expect(negativeZero).toEqual({ status: "value", value: "-0" });
+    expect(zero).toEqual({ status: "value", value: "0" });
+    expect(observationDiff("zero-sign", negativeZero, zero)).not.toBeNull();
+    expect(
+      observationDiff("same-zero-sign", negativeZero, observeProgram("1", "-0"))
+    ).toBeNull();
+
+    const sparse = observeProgram("1", "Array(1)");
+    const empty = observeProgram("1", "[]");
+
+    expect(sparse).toEqual({ status: "value", value: "[<hole>]" });
+    expect(observationDiff("sparse-array", sparse, empty)).not.toBeNull();
+
+    const cyclic = observeProgram("const o = {}; o.self = o; o", "o");
+
+    expect(cyclic).toEqual({
+      status: "value",
+      value: '{"self":[Circular]}',
+    });
+
+    const hostile = observeProgram(
+      "throw { get name() { throw new Error('x'); } };",
+      "1"
+    );
+
+    expect(hostile.status).toBe("throw");
+    expect(hostile.errorName).toBe("Error");
+  });
 });

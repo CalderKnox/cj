@@ -467,4 +467,23 @@ describe("property harness infrastructure", () => {
     expect(observableDiff("value", Number.NaN, Number.NaN)).toBeNull();
     expect(observableDiff("value", -0, -0)).toBeNull();
   });
+
+  it("distinguishes undefined, missing keys, sparse arrays and dates in observable diffs", () => {
+    expect(observableDiff("value", undefined, null)).not.toBeNull();
+    expect(observableDiff("value", { a: undefined }, {})).not.toBeNull();
+    expect(
+      observableDiff("value", { a: undefined }, { b: undefined })
+    ).not.toBeNull();
+    expect(observableDiff("value", [undefined], [null])).not.toBeNull();
+    const sparse: unknown[] = [];
+
+    sparse.length = 1;
+    expect(observableDiff("value", sparse, [])).not.toBeNull();
+    expect(observableDiff("value", new Date(1), new Date(2))).not.toBeNull();
+    expect(observableDiff("value", { b: 1, a: 2 }, { a: 2, b: 1 })).toBeNull();
+    expect(
+      observableDiff("value", { a: undefined }, { a: undefined })
+    ).toBeNull();
+    expect(observableDiff("value", undefined, undefined)).toBeNull();
+  });
 });

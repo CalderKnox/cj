@@ -9,6 +9,7 @@ import {
   PropertyAbortedError,
   PropertyBudgetExceededError,
   PropertyFailureError,
+  canonicalValueText,
   safeStringify,
 } from "./errors.js";
 
@@ -620,16 +621,33 @@ export function propertyRequire(
   }
 }
 
+function canonicalOrNull(value: unknown) {
+  try {
+    return canonicalValueText(value);
+  } catch {
+    return null;
+  }
+}
+
 /** 格式化两个观测值的差异；相同返回 null。 */
 export function observableDiff(
   label: string,
   actual: unknown,
   expected: unknown
 ) {
+  const actualKey = canonicalOrNull(actual);
+  const expectedKey = canonicalOrNull(expected);
+
+  if (actualKey !== null && actualKey === expectedKey) {
+    return null;
+  }
+
+  if (actualKey === null || expectedKey === null) {
+    return `${label}: unable to compare observations (unserializable value)`;
+  }
+
   const actualText = safeStringify(actual);
   const expectedText = safeStringify(expected);
 
-  return actualText === expectedText
-    ? null
-    : `${label}: actual ${actualText} != expected ${expectedText}`;
+  return `${label}: actual ${actualText} != expected ${expectedText}`;
 }

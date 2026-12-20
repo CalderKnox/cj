@@ -2,7 +2,7 @@
 
 import vm from "node:vm";
 
-import { safeStringify } from "./errors.js";
+import { canonicalValueText, safeStringify } from "./errors.js";
 
 /** 显式调用程序后的可观察结果。 */
 export type ProgramObservation =
@@ -13,7 +13,19 @@ export type ProgramObservation =
       readonly errorMessage: string;
     };
 
-function describeValue(value: unknown): string {
+function readField(value: unknown, key: string | number) {
+  if (typeof value !== "object" || value === null) {
+    return { ok: false as const, value: undefined };
+  }
+
+  try {
+    return { ok: true as const, value: Reflect.get(value, key) };
+  } catch {
+    return { ok: false as const, value: undefined };
+  }
+}
+
+function describeValue(value: unknown, seen = new Set<object>()): string {
   if (value === null) {
     return "null";
   }
@@ -26,12 +38,16 @@ function describeValue(value: unknown): string {
     return JSON.stringify(value);
   }
 
-  if (
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint"
-  ) {
-    return typeof value === "bigint" ? `${value.toString()}n` : String(value);
+  if (typeof value === "number") {
+    return Object.is(value, -0) ? "-0" : String(value);
+  }
+
+  if (typeof value === "boolean") {
+    return String(value);
+  }
+
+  if (typeof value === "bigint") {
+    return `${value.toString()}n`;
   }
 
   if (typeof value === "symbol") {
@@ -42,23 +58,48 @@ function describeValue(value: unknown): string {
     return `[function ${value.name || "anonymous"}]`;
   }
 
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => describeValue(entry)).join(",")}]`;
+  if (seen.has(value)) {
+    return "[Circular]";
   }
 
-  const entries = Object.keys(value)
-    .sort()
-    .map(
-      (key) =>
-        `${JSON.stringify(key)}:${describeValue(Reflect.get(value, key))}`
-    );
+  seen.add(value);
 
-  return `{${entries.join(",")}}`;
+  try {
+    if (Array.isArray(value)) {
+      const entries: string[] = [];
+
+      for (let index = 0; index < value.length; index++) {
+        if (!(index in value)) {
+          entries.push("<hole>");
+          continue;
+        }
+
+        const entry = readField(value, index);
+
+        entries.push(entry.ok ? describeValue(entry.value, seen) : "[throws]");
+      }
+
+      return `[${entries.join(",")}]`;
+    }
+
+    const keys = Object.keys(value).sort();
+    const entries = keys.map((key) => {
+      const entry = readField(value, key);
+
+      return `${JSON.stringify(key)}:${
+        entry.ok ? describeValue(entry.value, seen) : "[throws]"
+      }`;
+    });
+
+    return `{${entries.join(",")}}`;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 function errorNameOf(error: unknown) {
   if (typeof error === "object" && error !== null) {
-    const name = Reflect.get(error, "name");
+    const name = readField(error, "name").value;
 
     if (typeof name === "string" && name.length > 0) {
       return name;
@@ -70,7 +111,7 @@ function errorNameOf(error: unknown) {
 
 function errorMessageOf(error: unknown) {
   if (typeof error === "object" && error !== null) {
-    const message = Reflect.get(error, "message");
+    const message = readField(error, "message").value;
 
     if (typeof message === "string") {
       return message;
@@ -119,10 +160,19 @@ export function observationDiff(
   original: ProgramObservation,
   candidate: ProgramObservation
 ) {
-  const originalText = safeStringify(original);
-  const candidateText = safeStringify(candidate);
+  let originalKey: string;
+  let candidateKey: string;
 
-  return originalText === candidateText
-    ? null
-    : `${label}: original ${originalText} != candidate ${candidateText}`;
+  try {
+    originalKey = canonicalValueText(original);
+    candidateKey = canonicalValueText(candidate);
+  } catch {
+    return `${label}: unable to compare observations (unserializable value)`;
+  }
+
+  if (originalKey === candidateKey) {
+    return null;
+  }
+
+  return `${label}: original ${safeStringify(original)} != candidate ${safeStringify(candidate)}`;
 }
