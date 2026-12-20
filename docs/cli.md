@@ -28,7 +28,7 @@ CLI 有五个模式，**最多选择一个**，默认 `--clean`：
 
 `--clean` 的验证底线无法通过选项放宽：`--no-strict` 与小于 2 的 `--replays` 不会被采纳，修正结果记录在 `audit.clean.overrides`。
 
-只有显式 `--no-strict` 的 `--rebuild` / `--restore` 才会写出 `status: "unverified"` 的结果（stderr 给出 warning）；`--clean` 永不接受 unverified。审计状态缺失、未知、畸形（result / audit 形状无效）或未经 `--no-strict` 的 unverified 一律按 fail-closed 处理：退出码 1，不写结果输出（stdout / `--output`）。
+只有显式 `--no-strict` 的 `--rebuild` / `--restore` 才会写出 `status: "unverified"` 的结果（stderr 给出 warning）；`--clean` 永不接受 unverified。审计状态缺失、未知、畸形（result / audit 形状无效，或 audit / rejection 含未知字段，包括空字符串键）或未经 `--no-strict` 的 unverified 一律按 fail-closed 处理：退出码 1，不写结果输出（stdout / `--output`）。
 
 verified 模式同时给出 `--output` 与 `--audit` 时，两份结果先以独占方式写入并刷新暂存文件（保留已有目标文件的权限位）再发布：审计写失败不会产出输出，输出写失败不会留下本次运行的审计文件（已有审计文件恢复原内容；回滚重命名失败时改用复制恢复并清理备份，仍失败则在 stderr 报告保留的备份路径）。stdout 写入失败同样按失败关闭处理：向 stderr 报告诊断并返回退出码 1。
 

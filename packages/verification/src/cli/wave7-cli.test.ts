@@ -9,12 +9,14 @@ interface MockRejection {
   code?: unknown;
   message?: unknown;
   extra?: unknown;
+  ""?: unknown;
 }
 
 interface MockAudit {
   status: string;
   rejection?: MockRejection | null;
   extra?: unknown;
+  ""?: unknown;
   rounds?: unknown;
 }
 
@@ -403,7 +405,38 @@ describe("audit validation and artifact ordering", () => {
       "audit with unknown field",
       { status: "verified", rejection: null, extra: true },
     ],
+    [
+      "audit with an empty key before another unknown field",
+      { status: "verified", "": 1, extra: true },
+    ],
+    [
+      "rejection with an empty key",
+      {
+        status: "reverted",
+        rejection: { code: "rejected", message: "mismatch", "": 1 },
+      },
+    ],
   ];
+
+  it("publishes known audit and rejection fields in non-strict mode", async () => {
+    const directory = tempDirectory();
+    const input = createInput(directory);
+    const auditPath = path.join(directory, "audit.json");
+    mockState.audit = {
+      status: "unverified",
+      rejection: { code: "inconclusive", message: "insufficient evidence" },
+    };
+
+    await expect(
+      runCli(
+        [input, "--rebuild", "--no-strict", "--audit", auditPath],
+        makeIo()
+      )
+    ).resolves.toBe(0);
+    expect(JSON.parse(fs.readFileSync(auditPath, "utf-8"))).toEqual(
+      mockState.audit
+    );
+  });
 
   it.each(invalidAudits)(
     "rejects %s before writing audit or output",

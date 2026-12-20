@@ -609,7 +609,7 @@ function validateRejection(
     (key) => !KNOWN_REJECTION_FIELDS.has(key)
   );
 
-  if (unknown) {
+  if (unknown !== undefined) {
     return auditFailure(
       `${kind} returned a rejection with unknown field: ${unknown}`
     );
@@ -645,7 +645,7 @@ function validateAuditResult(audit: AuditResult, kind: string) {
     (key) => !KNOWN_AUDIT_FIELDS.has(key)
   );
 
-  if (unknown) {
+  if (unknown !== undefined) {
     return auditFailure(
       `${kind} returned an audit with unknown field: ${unknown}`
     );

@@ -3180,7 +3180,7 @@ cj:cliTransactionGuard a cj:Component ;
     rdfs:label "packages/cj/src/cli.ts CLI transaction hardening"@en ;
     rdfs:comment "CLI 第七轮加固：JSON 序列化结果必须是字符串；stdout / stderr 统一异步 / EPIPE / 监听错误处理；trace / dynamic JSON 递归校验危险键与深度 / 大小；audit 状态白名单、rejection 结构校验与 stdout 成功后发布；同级临时文件使用父目录 realpath、随机后缀、备份冲突与 lstat 非 ENOENT 失败关闭；--replays 对 restore 要求 >=2 并限制数值上限；--version 独立使用。"@zh ;
     cj:sourceFile "packages/cj/src/cli.ts" ;
-    cj:evidence "packages/verification/src/cli/wave7-cli.test.ts and wave7-scripts.test.ts cover serialization failure, stream errors, audit ordering, unsafe JSON, replay bounds, path collisions, backup continuity, corpus fetch path/redirect/byte guards and bundle staging/swap/leak scanning" ;
+    cj:evidence "packages/verification/src/cli/wave7-cli.test.ts checks rejection of empty field names in audit and rejection records. packages/verification/src/cli/wave7-cli.test.ts and wave7-scripts.test.ts cover serialization failure, stream errors, audit ordering, unsafe JSON, replay bounds, path collisions, backup continuity, corpus fetch path/redirect/byte guards and bundle staging/swap/leak scanning" ;
     cj:documentedIn cj:cliDoc .
 
 cj:inlineProgramFactsComponent a cj:Component ;
