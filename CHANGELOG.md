@@ -14,6 +14,16 @@
 | 重放无法给出确定结论 | 计时器是否超时、日志是否丢失、探针状态是否恢复 | [引擎证明边界](docs/engine-verification.md) |
 | 原先通过的验收被拒绝 | 工作树、样本数和阶段报告是否与同一轮运行一致 | [V&V 运行手册](docs/vv-runbook.md) |
 
+### 本轮变更对交付的影响
+
+**升级后优先复核过去依赖隐式假设的结果。** 同一份输入可能产生新的分析发现、保留更多原结构，或因证据不足而无法通过验收。
+
+1. **分析与改写范围。** [污点分析](docs/program-analysis.md)按解构中的字符串和数字字面量匹配来源。[方法简写](docs/reconstruction-closed-scope.md)会检查嵌套方法计算键对外层 `this` 和 `arguments` 的引用。
+2. **等价判断。** [运行时重放](docs/engine-verification.md)区分带额外属性的数组和同形对象。性质测试同时比较 Map 条目与可枚举的自有字符串数据属性，无法完整观测时不判等。
+3. **交付证据。** [CLI](docs/cli.md) 拒绝含空字段名的审计和拒绝记录。agent-text 审计区分同前缀目录，搜索结果缺少文件名时只接受能唯一定位的清单文件。
+
+CI 环境同步升级到 `pnpm/action-setup` 6.1.1 和 `actions/setup-node` 7.2.0。
+
 **如何核实交付结果**
 
 2026-12-20 第五轮新增 76 个回归用例，本地测试从 5,353 增至 5,429。该轮的 [CI](https://github.com/CalderKnox/cj/actions/runs/50563049888)、[CodeQL](https://github.com/CalderKnox/cj/actions/runs/50563049745) 和 [CD](https://github.com/CalderKnox/cj/actions/runs/50563880421) 均通过。后续提交需单独验证。
