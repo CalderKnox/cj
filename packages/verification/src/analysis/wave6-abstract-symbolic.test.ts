@@ -754,3 +754,50 @@ describe("abstract interpretation fail-closed boundaries", () => {
     ).toEqual({ kind: "unknown" });
   });
 });
+
+describe("symbolic optional chain parentheses", () => {
+  it("evaluates call arguments after a parenthesized optional chain", () => {
+    const { cfg } = functionCfg(`
+      function f() {
+        let x = 1;
+        const o = null;
+        (o?.m)(x = 2);
+        if (x === 1) { return 1; }
+        return 2;
+      }
+    `);
+    const result = executeSymbolically(cfg);
+
+    expect(returnValues(result)).toContain(2);
+  });
+
+  it("evaluates computed keys after a parenthesized optional chain", () => {
+    const { cfg } = functionCfg(`
+      function f() {
+        let x = 1;
+        const o = null;
+        (o?.p)[x = 2];
+        if (x === 1) { return 1; }
+        return 2;
+      }
+    `);
+    const result = executeSymbolically(cfg);
+
+    expect(returnValues(result)).toContain(2);
+  });
+
+  it("still short-circuits an unparenthesized optional call", () => {
+    const { cfg } = functionCfg(`
+      function f() {
+        let x = 1;
+        const o = null;
+        const v = o?.m(x = 2);
+        if (x === 1) { return 1; }
+        return 2;
+      }
+    `);
+    const result = executeSymbolically(cfg);
+
+    expect(returnValues(result)).toEqual([1]);
+  });
+});

@@ -875,6 +875,37 @@ function intervalOrUnknown(min: number, max: number) {
   return intervalValue(min, max);
 }
 
+/** 精化逻辑测试时，操作数是否可证明不会在执行中产生状态副作用。 */
+export function refinementOperandIsPure(
+  node: t.Node | null | undefined
+): boolean {
+  if (!node) return false;
+  if (t.isParenthesizedExpression(node)) {
+    return refinementOperandIsPure(node.expression);
+  }
+  if (t.isIdentifier(node) || t.isLiteral(node) || t.isThisExpression(node)) {
+    return true;
+  }
+  if (t.isUnaryExpression(node)) {
+    return (
+      (node.operator === "!" || node.operator === "typeof") &&
+      refinementOperandIsPure(node.argument)
+    );
+  }
+  if (t.isBinaryExpression(node)) {
+    return (
+      (node.operator === "===" || node.operator === "!==") &&
+      refinementOperandIsPure(node.left) &&
+      refinementOperandIsPure(node.right)
+    );
+  }
+  return (
+    t.isLogicalExpression(node) &&
+    refinementOperandIsPure(node.left) &&
+    refinementOperandIsPure(node.right)
+  );
+}
+
 /** 精化上下文：仅需解析标识符绑定 key。 */
 export interface RefineContext {
   readonly resolveKey: (identifier: t.Identifier) => string | null;

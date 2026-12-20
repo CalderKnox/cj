@@ -7,6 +7,7 @@ import {
 } from "@cj/analysis/eff.js";
 import {
   classifyExpression,
+  classifyExpressionEffects,
   classifyStatement,
 } from "@cj/analysis/effect-model.js";
 import { describe, expect, it } from "vitest";
@@ -67,6 +68,26 @@ describe("effect-model class extends boundary", () => {
   it("does not add call for a null superclass", () => {
     expect(classifyStatement(firstStatement("class C extends null {}"))).toBe(
       "bind"
+    );
+  });
+});
+
+describe("effect-model dynamic object membership", () => {
+  const expressionOf = (code: string) => {
+    const statement = parse(code, { sourceType: "script" }).program.body[0];
+
+    return statement?.type === "ExpressionStatement"
+      ? statement.expression
+      : null;
+  };
+
+  it("classifies `in` against a dynamic object as a call", () => {
+    expect(classifyExpression(expressionOf('"key" in target'))).toBe("call");
+  });
+
+  it("does not classify primitive `in` operands as a call", () => {
+    expect(classifyExpressionEffects(expressionOf('"key" in 1'))).not.toContain(
+      "call"
     );
   });
 });

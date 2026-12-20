@@ -392,9 +392,8 @@ function walkBinary(node: t.BinaryExpression, found: EffectSet) {
   if (operator === "in" || operator === "instanceof") {
     // 两者都可能抛异常并触发 Proxy trap / @@hasInstance 读取。
     add(found, "read");
-    const userCodeSide = operator === "in" ? node.left : node.right;
 
-    if (mayBeObject(userCodeSide)) {
+    if (mayBeObject(node.left) || mayBeObject(node.right)) {
       add(found, "call");
     }
   } else if (

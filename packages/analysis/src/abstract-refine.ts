@@ -19,6 +19,7 @@ import {
   isDefinitelyNullish,
   numberRange,
   refineIdentifier,
+  refinementOperandIsPure,
 } from "./abstract-value.js";
 import type { RefineContext } from "./abstract-value.js";
 import { invalidateCapturedAndGlobals } from "./call-boundary.js";
@@ -529,9 +530,14 @@ export function applyPatternEffects(
     }
 
     case "AssignmentPattern": {
-      const next = applyMaybeEffects(pattern.right, state, options);
+      if (!pattern.right) {
+        return applyPatternEffects(pattern.left, state, options);
+      }
 
-      return applyPatternEffects(pattern.left, next, options);
+      const next = applyExpressionEffects(pattern.right, state, options);
+      const joined = next === state ? state : joinStates(state, next);
+
+      return applyPatternEffects(pattern.left, joined, options);
     }
 
     case "RestElement": {
@@ -573,20 +579,6 @@ export function applyPatternEffects(
       return state;
     }
   }
-}
-
-function applyMaybeEffects(
-  node: t.Node | null | undefined,
-  state: AbstractState,
-  options?: AbstractEvalOptions
-) {
-  if (!node) {
-    return state;
-  }
-
-  const next = applyExpressionEffects(node, state, options);
-
-  return next === state ? state : joinStates(state, next);
 }
 
 function applyAssignmentEffects(
@@ -995,6 +987,13 @@ function refineLogical(
   state: AbstractState,
   context: RefineContext
 ) {
+  if (
+    !refinementOperandIsPure(expression.left) ||
+    !refinementOperandIsPure(expression.right)
+  ) {
+    return state;
+  }
+
   if (expression.operator === "&&" && polarity) {
     const leftValue = evalNode(expression.left, state, context);
 

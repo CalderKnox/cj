@@ -144,11 +144,13 @@ const compareBranchNode: CompareBranchNode = (cfg, nodeId, verdict, groups) => {
     return { compared: true, abstractOnly: true };
   }
 
-  const shared = [...abstractInfeasible].filter((direction) =>
-    directions.has(direction)
+  const oppositeDirections = [...directions].filter(
+    (direction) => !abstractInfeasible.has(direction)
   );
 
-  if (shared.length === 0) {
+  if (oppositeDirections.length > 0) {
+    const sortedDirections = [...directions].sort();
+
     return {
       compared: true,
       finding: {
@@ -159,7 +161,10 @@ const compareBranchNode: CompareBranchNode = (cfg, nodeId, verdict, groups) => {
         functionName: cfg.name ?? null,
         nodeId,
         abstract: verdict,
-        symbolic: verdict,
+        symbolic:
+          sortedDirections.length === 1 && sortedDirections[0]
+            ? sortedDirections[0]
+            : sortedDirections,
         message: `抽象解释认为只有 ${verdict} 分支可行，符号执行却证明该分支不可行`,
       },
       limitation: "layer-disagreement",

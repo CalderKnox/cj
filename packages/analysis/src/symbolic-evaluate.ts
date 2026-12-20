@@ -581,7 +581,7 @@ const evaluateMemberDetailed: EvaluateMemberDetailed = (
           value: evaluateNode(ast.object, objectPath, state, ctx),
           shortCircuited: false,
         };
-  if (objectResult.shortCircuited) {
+  if (objectResult.shortCircuited && ast.type === "OptionalMemberExpression") {
     return { value: constantValue(undefined), shortCircuited: true };
   }
   const object = objectResult.value;
@@ -632,10 +632,9 @@ function evaluateCall(
         };
   const calleeValue = calleeResult.value;
   if (
-    calleeResult.shortCircuited ||
-    (ast.type === "OptionalCallExpression" &&
-      ast.optional === true &&
-      definitelyNullish(calleeValue))
+    ast.type === "OptionalCallExpression" &&
+    (calleeResult.shortCircuited ||
+      (ast.optional === true && definitelyNullish(calleeValue)))
   ) {
     return constantValue(undefined);
   }

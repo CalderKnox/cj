@@ -1040,4 +1040,36 @@ describe("fail-closed side-effect and scope boundaries", () => {
       expect(result.branchFeasibility.get(test.id), code).toBe("true");
     }
   });
+
+  it("does not refine identifiers through effectful logical operands", () => {
+    for (const code of [
+      `function f(x) { if (x && (x = 0)) { if (x) { let y = 1; } } }`,
+      `function f(x, mutate) { if (x && mutate()) { if (x) { let y = 1; } } }`,
+    ]) {
+      const { cfg, result } = analyze(code, { name: "f" });
+      const inner = requireNode(
+        cfg.nodes.find(
+          (node) => node.kind === "test" && node.node?.type === "Identifier"
+        ),
+        "inner test"
+      );
+
+      expect(result.branchFeasibility.get(inner.id), code).toBe("both");
+    }
+  });
+
+  it("keeps refinement through pure logical operands", () => {
+    const { cfg, result } = analyze(
+      "function f(x, y) { if (x && y) { if (x) { let z = 1; } } }",
+      { name: "f" }
+    );
+    const inner = requireNode(
+      cfg.nodes.find(
+        (node) => node.kind === "test" && node.node?.type === "Identifier"
+      ),
+      "inner test"
+    );
+
+    expect(result.branchFeasibility.get(inner.id)).toBe("true");
+  });
 });

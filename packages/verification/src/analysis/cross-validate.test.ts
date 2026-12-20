@@ -263,4 +263,53 @@ describe(crossValidateBranches, () => {
     expect(result.complete).toBe(false);
     expect(result.limitations).toContain("symbolic-inconsistent");
   });
+
+  it("flags a path-local opposite prune even when another path corroborates", () => {
+    const result = crossValidateBranches(
+      [cfg(12, "mixed")],
+      new Map([[12, abstractResult({ 120: "true" })]]),
+      new Map([
+        [
+          12,
+          symbolicResult([
+            { nodeId: 120, taken: "false", pathId: "p1" },
+            { nodeId: 120, taken: "true", pathId: "p2" },
+          ]),
+        ],
+      ])
+    );
+
+    expect(result.disagreements).toHaveLength(1);
+    expect(defined(result.disagreements[0])).toMatchObject({
+      code: "layer-disagreement",
+      cfgId: 12,
+      functionName: "mixed",
+      nodeId: 120,
+      abstract: "true",
+      symbolic: ["false", "true"],
+    });
+    expect(result.corroborated).toBe(0);
+    expect(result.complete).toBe(false);
+    expect(result.limitations).toContain("layer-disagreement");
+  });
+
+  it("corroborates when every symbolic path agrees with the abstract direction", () => {
+    const result = crossValidateBranches(
+      [cfg(13)],
+      new Map([[13, abstractResult({ 130: "true" })]]),
+      new Map([
+        [
+          13,
+          symbolicResult([
+            { nodeId: 130, taken: "false", pathId: "p1" },
+            { nodeId: 130, taken: "false", pathId: "p2" },
+          ]),
+        ],
+      ])
+    );
+
+    expect(result.corroborated).toBe(1);
+    expect(result.disagreements).toEqual([]);
+    expect(result.complete).toBe(true);
+  });
 });
