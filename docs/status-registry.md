@@ -1,6 +1,8 @@
 # 当前计划状态登记表
 
-**结论：本表是仓库计划当前状态的唯一入口；未登记的计划文档不构成当前路线，历史验收只对各自记录的提交与工作树快照成立。** 当前主路线为已本地验收的[全仓库改进计划 1](improvement-plan-1-adaptive-cook.md)；历史批次见[语义可靠性改进计划](improvement-plan.md)。证据 runId、新鲜度策略与状态语义见下表与文末规则，残余限制见[历史残余与重新进入条件](historical-residuals.md)。
+**当前主路线是[全仓库改进计划 1](improvement-plan-1-adaptive-cook.md)。Wave 1 已通过本地验收。** 该结论只覆盖表中 runId 对应的提交与工作树快照。
+
+判断后续工作时，先查表中状态。未登记的计划不进入当前路线。要复核当前 HEAD，请按[运行手册](vv-runbook.md)重新执行六阶段验证。要重启历史工作，请先核对[残余问题与重新进入条件](historical-residuals.md)。
 
 ## 当前登记
 
