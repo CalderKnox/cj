@@ -1,9 +1,14 @@
 /* oxlint-disable anti-slop/no-object-parameters, anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns, anti-slop/no-unsafe-dictionary-type, anti-slop/no-unsafe-type-assertion, anti-slop/no-known-value-widening, anti-slop/require-safety-comment-for-type-assertion, typescript/method-signature-style, jsdoc-js/require-jsdoc, landmines/no-explicit-return-types -- guest probe state controller runs inside isolated realm */
+import { types } from "node:util";
+
 import type {
   EngineEvaluation,
   EngineSandbox,
 } from "../../runtime/contracts.js";
-import { probeStateIntrinsicBaseline } from "./intrinsics.js";
+import {
+  probeStateIntrinsicBaseline,
+  probeStateIntrinsicGraph,
+} from "./intrinsics.js";
 
 interface AccessorHandle {
   readonly target: object;
@@ -27,7 +32,8 @@ type StorageSnapshot = readonly { key: string; value: unknown }[];
 
 function probeStateCore(
   g: Record<string, unknown>,
-  probeStateIntrinsicBaseline: typeof import("./intrinsics.js").probeStateIntrinsicBaseline
+  probeStateIntrinsicBaseline: typeof import("./intrinsics.js").probeStateIntrinsicBaseline,
+  probeStateIntrinsicGraph: typeof import("./intrinsics.js").probeStateIntrinsicGraph
 ) {
   const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const getPrototypeOf = Object.getPrototypeOf;
@@ -203,7 +209,8 @@ function probeStateCore(
 
   const { restoreIntrinsics } = probeStateIntrinsicBaseline(
     g,
-    descriptorMatches
+    descriptorMatches,
+    probeStateIntrinsicGraph
   );
 
   function restoreGlobals() {
@@ -624,9 +631,14 @@ function probeStateTimers(
  */
 export function probeStateController(
   g: Record<string, unknown>,
-  probeStateIntrinsicBaseline: typeof import("./intrinsics.js").probeStateIntrinsicBaseline
+  probeStateIntrinsicBaseline: typeof import("./intrinsics.js").probeStateIntrinsicBaseline,
+  probeStateIntrinsicGraph: typeof import("./intrinsics.js").probeStateIntrinsicGraph
 ) {
-  const core = probeStateCore(g, probeStateIntrinsicBaseline);
+  const core = probeStateCore(
+    g,
+    probeStateIntrinsicBaseline,
+    probeStateIntrinsicGraph
+  );
   const resources = probeStateResources(g, core);
   const timers = probeStateTimers(g, core);
 
@@ -658,6 +670,62 @@ interface InstalledController {
   readonly handle: import("../../runtime/contracts.js").EngineHandle;
 }
 
+function readOutcomeOwnField(outcome: unknown, key: string) {
+  if (
+    typeof outcome !== "object" ||
+    outcome === null ||
+    types.isProxy(outcome)
+  ) {
+    return null;
+  }
+
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(outcome, key);
+
+    if (!descriptor) {
+      return { present: false, value: undefined };
+    }
+
+    if (!("value" in descriptor)) {
+      return null;
+    }
+
+    return { present: true, value: descriptor.value };
+  } catch {
+    return null;
+  }
+}
+
+function isCleanInstallOutcome(outcome: unknown) {
+  const ok = readOutcomeOwnField(outcome, "ok");
+  const truncated = readOutcomeOwnField(outcome, "truncated");
+  const timedOut = readOutcomeOwnField(outcome, "timedOut");
+
+  return (
+    ok !== null &&
+    ok.present &&
+    ok.value === true &&
+    truncated !== null &&
+    truncated.value !== true &&
+    timedOut !== null &&
+    timedOut.value !== true
+  );
+}
+
+function isControllerRestoredOutcome(outcome: unknown) {
+  const ok = readOutcomeOwnField(outcome, "ok");
+  const value = readOutcomeOwnField(outcome, "value");
+
+  return (
+    ok !== null &&
+    ok.present &&
+    ok.value === true &&
+    value !== null &&
+    value.present &&
+    value.value === 1
+  );
+}
+
 function invokeController(
   sandbox: EngineSandbox,
   handle: InstalledController["handle"]
@@ -686,10 +754,11 @@ function captureHandle(sandbox: EngineSandbox, name: string) {
 function installGuestController(sandbox: EngineSandbox) {
   const source = `(function () {
     var probeStateIntrinsicBaseline = (${probeStateIntrinsicBaseline.toString()});
+    var probeStateIntrinsicGraph = (${probeStateIntrinsicGraph.toString()});
     var probeStateCore = (${probeStateCore.toString()});
     var probeStateResources = (${probeStateResources.toString()});
     var probeStateTimers = (${probeStateTimers.toString()});
-    var controller = (${probeStateController.toString()})(globalThis, probeStateIntrinsicBaseline);
+    var controller = (${probeStateController.toString()})(globalThis, probeStateIntrinsicBaseline, probeStateIntrinsicGraph);
     globalThis.__cj_probe_begin = controller.begin;
     globalThis.__cj_probe_end = controller.end;
     return typeof controller.begin === "function" && typeof controller.end === "function";
@@ -703,12 +772,7 @@ function installGuestController(sandbox: EngineSandbox) {
     return null;
   }
 
-  if (
-    !installed ||
-    !installed.ok ||
-    installed.truncated ||
-    installed.timedOut
-  ) {
+  if (!isCleanInstallOutcome(installed)) {
     return null;
   }
 
@@ -746,7 +810,7 @@ export function createProbeStateController(sandbox: EngineSandbox) {
     },
     end: () => {
       const outcome = invokeController(sandbox, installed.end.handle);
-      return Boolean(outcome.ok && outcome.value === 1);
+      return isControllerRestoredOutcome(outcome);
     },
   } satisfies ProbeStateController;
 }

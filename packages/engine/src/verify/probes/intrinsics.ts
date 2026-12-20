@@ -5,7 +5,8 @@ export function probeStateIntrinsicBaseline(
   descriptorMatches: (
     current: PropertyDescriptor | undefined,
     baseline: PropertyDescriptor
-  ) => boolean
+  ) => boolean,
+  probeStateIntrinsicGraph: typeof import("./intrinsics.js").probeStateIntrinsicGraph
 ) {
   const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const defineProperty = Object.defineProperty;
@@ -155,6 +156,16 @@ export function probeStateIntrinsicBaseline(
     }
   }
 
+  try {
+    probeStateIntrinsicGraph(
+      g,
+      rememberIntrinsicOwn,
+      (target: unknown) => findIntrinsicTarget(target as object) !== null
+    );
+  } catch (error) {
+    void error;
+  }
+
   return {
     restoreIntrinsics() {
       let restored = true;
@@ -257,4 +268,164 @@ export function probeStateIntrinsicBaseline(
       return restored;
     },
   };
+}
+
+/**
+ * Discover shim constructors, DOM prototypes, global namespaces and global
+ * instances reachable from `globalThis` so probe state restoration also covers
+ * prototypes and objects outside the ECMAScript intrinsic list.
+ */
+export function probeStateIntrinsicGraph(
+  g: Record<string, unknown>,
+  remember: (target: unknown) => void,
+  hasTarget: (target: unknown) => boolean
+) {
+  const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const getPrototypeOf = Object.getPrototypeOf;
+  const reflectOwnKeys = Reflect.ownKeys;
+  const reflectApply = Reflect.apply;
+  const processed: unknown[] = [];
+  const queue: unknown[] = [];
+  const kinds: number[] = [];
+  const MAX_OBJECTS = 4096;
+  let head = 0;
+
+  function isObjectLike(value: unknown): value is object {
+    return (
+      value !== null &&
+      (typeof value === "object" || typeof value === "function")
+    );
+  }
+
+  function wasProcessed(value: unknown) {
+    for (let index = 0; index < processed.length; index++) {
+      if (processed[index] === value) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function enqueue(value: unknown, kind: number) {
+    if (!isObjectLike(value) || value === g || wasProcessed(value)) {
+      return;
+    }
+    if (processed.length + queue.length >= MAX_OBJECTS) {
+      return;
+    }
+    queue[queue.length] = value;
+    kinds[kinds.length] = kind;
+  }
+
+  function ownDescriptor(target: object, key: PropertyKey) {
+    let descriptor;
+    try {
+      descriptor = getOwnPropertyDescriptor(target, key);
+    } catch {
+      descriptor = undefined;
+    }
+    return descriptor;
+  }
+
+  function enqueueOwnDataValues(target: object, prototypeOnly: boolean) {
+    let keys: PropertyKey[];
+    try {
+      keys = reflectOwnKeys(target);
+    } catch {
+      return;
+    }
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index];
+      if (key === undefined) {
+        continue;
+      }
+      if (
+        target === g &&
+        typeof key === "string" &&
+        (key === "localStorage" || key === "sessionStorage")
+      ) {
+        continue;
+      }
+      const descriptor = ownDescriptor(target, key);
+      if (!descriptor) {
+        continue;
+      }
+      let value: unknown;
+      if ("value" in descriptor) {
+        value = descriptor.value;
+      } else if (target === g && typeof descriptor.get === "function") {
+        try {
+          value = reflectApply(descriptor.get, target, []);
+        } catch {
+          continue;
+        }
+      } else {
+        continue;
+      }
+      if (!isObjectLike(value)) {
+        continue;
+      }
+      if (typeof value === "function") {
+        if (target === g || hasOwnPrototype(value)) {
+          enqueue(value, 1);
+        }
+        continue;
+      }
+      if (!prototypeOnly) {
+        enqueue(value, 2);
+      }
+    }
+  }
+
+  function hasOwnPrototype(target: object) {
+    const descriptor = ownDescriptor(target, "prototype");
+    return Boolean(
+      descriptor &&
+      "value" in descriptor &&
+      isObjectLike(descriptor.value) &&
+      descriptor.value !== target
+    );
+  }
+
+  function enqueuePrototypeChain(target: unknown) {
+    let prototype: object | null = null;
+    try {
+      prototype = getPrototypeOf(target as object);
+    } catch {
+      return;
+    }
+    if (prototype) {
+      enqueue(prototype, 3);
+    }
+  }
+
+  enqueueOwnDataValues(g, false);
+  enqueuePrototypeChain(g);
+  if (!hasTarget(g)) {
+    remember(g);
+  }
+
+  while (head < queue.length) {
+    const value = queue[head];
+    const kind = kinds[head];
+    head++;
+    if (!isObjectLike(value) || wasProcessed(value)) {
+      continue;
+    }
+    processed[processed.length] = value;
+    if (!hasTarget(value)) {
+      remember(value);
+    }
+    if (kind === 1) {
+      const prototype = ownDescriptor(value, "prototype");
+      if (prototype && "value" in prototype) {
+        enqueue(prototype.value, 3);
+      }
+      continue;
+    }
+    enqueuePrototypeChain(value);
+    if (kind === 2) {
+      enqueueOwnDataValues(value, true);
+    }
+  }
 }

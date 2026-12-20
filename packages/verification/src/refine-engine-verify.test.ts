@@ -12,7 +12,7 @@ import { runProbes } from "@cj/engine/verify/index.js";
 import type { Probe } from "@cj/engine/verify/probes/types.js";
 import { describe, expect, it } from "vitest";
 
-import { recordOf } from "./engine/sandbox-fixture.js";
+import { recordOf, withSandbox } from "./engine/sandbox-fixture.js";
 
 const LIMITS = { timeoutMs: 1000 };
 
@@ -773,4 +773,333 @@ describe("probe runner intrinsic and symbol restoration", () => {
       }
     }
   });
+});
+
+describe("probe runner grouping, truncation and value validation", () => {
+  it("keeps custom probe categories from polluting host prototypes", () => {
+    const report = runProbes(stubSandbox(baseOutcome()), {
+      probes: [
+        {
+          id: "category.proto",
+          category: "__proto__",
+          description: "prototype-named category",
+          code: "1",
+          check: () => true,
+        },
+        {
+          id: "category.tostring",
+          category: "toString",
+          description: "inherited-named category",
+          code: "1",
+          check: () => true,
+        },
+        {
+          id: "category.normal",
+          category: "runner",
+          description: "ordinary category",
+          code: "1",
+          check: () => true,
+        },
+      ],
+    });
+
+    expect(report.status).toBe("pass");
+    expect(
+      Object.getOwnPropertyDescriptor(Object.prototype, "total")
+    ).toBeUndefined();
+    expect(Object.getPrototypeOf(report.groups)).toBe(Object.prototype);
+    const protoGroup = Object.getOwnPropertyDescriptor(
+      report.groups,
+      "__proto__"
+    );
+
+    expect(protoGroup?.value).toEqual({
+      total: 1,
+      passed: 1,
+      failed: 0,
+    });
+    expect(
+      Object.getOwnPropertyDescriptor(report.groups, "toString")?.value
+    ).toEqual({ total: 1, passed: 1, failed: 0 });
+    expect(report.groups.runner).toEqual({ total: 1, passed: 1, failed: 0 });
+  });
+
+  it("treats asyncOnlyTruncated evidence as truncated", () => {
+    const asyncOnly = runProbes(
+      stubSandbox({ ...baseOutcome(), asyncOnlyTruncated: true }),
+      { probes: [runnerProbe] }
+    );
+
+    expect(asyncOnly.results[0]).toMatchObject({
+      status: "fail",
+      truncated: true,
+      reason: "evaluation truncated",
+    });
+
+    const clean = runProbes(
+      stubSandbox({ ...baseOutcome(), asyncOnlyTruncated: false }),
+      { probes: [runnerProbe] }
+    );
+
+    expect(clean.results[0]).toMatchObject({
+      status: "pass",
+      truncated: false,
+    });
+  });
+
+  it("refuses proxy and accessor-laden outcome values without invoking traps", () => {
+    let proxyTouched = 0;
+    const proxyValue = new Proxy(
+      {},
+      {
+        getPrototypeOf() {
+          proxyTouched += 1;
+          throw new Error("getPrototypeOf trap must not run");
+        },
+        get() {
+          proxyTouched += 1;
+          throw new Error("get trap must not run");
+        },
+        ownKeys() {
+          proxyTouched += 1;
+          throw new Error("ownKeys trap must not run");
+        },
+        getOwnPropertyDescriptor() {
+          proxyTouched += 1;
+          throw new Error("descriptor trap must not run");
+        },
+      }
+    );
+    // SAFETY: deliberately hostile decoded-value fixture for runtime refusal.
+    const proxyReport = runProbes(
+      stubSandbox(baseOutcome({ value: proxyValue as never })),
+      { probes: [runnerProbe] }
+    );
+
+    expect(proxyReport.results[0]).toMatchObject({
+      status: "fail",
+      reason: "evaluation returned invalid value",
+    });
+    expect(proxyTouched).toBe(0);
+
+    let getterTouched = 0;
+    const accessorValue = {};
+    Object.defineProperty(accessorValue, "secret", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterTouched += 1;
+        return 1;
+      },
+    });
+    const accessorReport = runProbes(
+      // SAFETY: deliberately hostile nested value fixture for runtime refusal.
+      stubSandbox(baseOutcome({ value: { nested: accessorValue } as never })),
+      { probes: [runnerProbe] }
+    );
+
+    expect(accessorReport.results[0]).toMatchObject({
+      status: "fail",
+      reason: "evaluation returned invalid value",
+    });
+    expect(getterTouched).toBe(0);
+
+    const acceptedProbe: Probe = {
+      id: "runner.value-accepted",
+      category: "runner",
+      description: "accepts descriptor-safe decoded containers",
+      code: "1",
+      check(value) {
+        if (value instanceof Map) {
+          return value.get("a") === 1;
+        }
+        if (Array.isArray(value)) {
+          return value[0] === 1 && value[1] === "x";
+        }
+        return false;
+      },
+    };
+    const acceptMap = runProbes(
+      stubSandbox(baseOutcome({ value: new Map([["a", 1]]) })),
+      { probes: [acceptedProbe] }
+    );
+    const acceptArray = runProbes(
+      stubSandbox(baseOutcome({ value: [1, "x"] })),
+      { probes: [acceptedProbe] }
+    );
+
+    expect(acceptMap.results[0]).toMatchObject({ status: "pass" });
+    expect(acceptArray.results[0]).toMatchObject({ status: "pass" });
+  });
+});
+
+describe("probe runner fallback metadata and restoration", () => {
+  it("does not invoke accessors on controller install or fallback baseline outcomes", () => {
+    let getterTouched = 0;
+    const hostileInstall = baseOutcome();
+    Object.defineProperty(hostileInstall, "ok", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterTouched += 1;
+        throw new Error("install getter must not run");
+      },
+    });
+    const hostileBaseline = baseOutcome();
+    Object.defineProperty(hostileBaseline, "ok", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterTouched += 1;
+        throw new Error("baseline getter must not run");
+      },
+    });
+    const sandbox = {
+      ...stubSandbox(baseOutcome()),
+      environmentSource: () => "var __cj_helpers = 1;",
+      evaluate: (code: string) => {
+        if (code.startsWith("(function () {")) {
+          return hostileInstall;
+        }
+        if (code === "Object.getOwnPropertyNames(globalThis)") {
+          return hostileBaseline;
+        }
+        return baseOutcome();
+      },
+      captureGlobal: () => {
+        throw new Error("captureGlobal unavailable");
+      },
+    } satisfies EngineSandbox;
+
+    const report = runProbes(sandbox, { probes: [runnerProbe] });
+
+    expect(report.results[0], JSON.stringify(report.results[0])).toMatchObject({
+      status: "pass",
+    });
+    expect(getterTouched).toBe(0);
+  });
+
+  it("fails closed when fallback probe state restoration reports failure", () => {
+    const sandbox = {
+      ...stubSandbox(baseOutcome()),
+      environmentSource: () => "var __cj_helpers = 1;",
+      evaluate: (code: string) => {
+        if (code.startsWith("(function () {")) {
+          return baseOutcome({ value: 1 });
+        }
+        if (code.startsWith("(function (baseline, title)")) {
+          return baseOutcome({ value: 0 });
+        }
+        if (code === "Object.getOwnPropertyNames(globalThis)") {
+          return baseOutcome({ value: ["window"] });
+        }
+        return baseOutcome();
+      },
+      captureGlobal: () => {
+        throw new Error("captureGlobal unavailable");
+      },
+    } satisfies EngineSandbox;
+
+    const report = runProbes(sandbox, { probes: [runnerProbe] });
+
+    expect(report.results).toHaveLength(1);
+    expect(report.results[0]).toMatchObject({
+      status: "fail",
+      actual: "state-restoration-failed",
+      reason: "probe state restoration failed",
+    });
+  });
+});
+
+describe("probe runner shim prototype and global restoration", () => {
+  for (const runtime of ["quickjs", "vm"] as const) {
+    it(`${runtime}: restores shim prototypes, global instances and global prototype`, async () => {
+      await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
+        const poison: Probe = {
+          id: "state.shim-poison",
+          category: "state",
+          description: "mutates shim prototypes and global prototype",
+          code: `(function () {
+            Storage.prototype.getItem = function () { return "poison"; };
+            window.__cj_poison = 1;
+            Window.prototype.__cj_poison = 1;
+            document.createElement = function () { return null; };
+            history.pushState = function () {};
+            Object.setPrototypeOf(Array.prototype, null);
+            Object.setPrototypeOf(globalThis, null);
+            return 0;
+          })()`,
+          check: () => false,
+        };
+        const verify: Probe = {
+          id: "state.shim-verify",
+          category: "state",
+          description: "checks prototype and instance restoration",
+          code: `({
+            storage: localStorage.getItem("missing"),
+            globalLeak: "__cj_poison" in globalThis,
+            windowLeak: Object.prototype.hasOwnProperty.call(Window.prototype, "__cj_poison"),
+            create: typeof document.createElement,
+            pushState: typeof history.pushState,
+            arrayProto: Object.getPrototypeOf(Array.prototype) === Object.prototype,
+            globalProto: Object.getPrototypeOf(globalThis) === Window.prototype
+          })`,
+          check(value) {
+            const observed = recordOf(value);
+
+            return (
+              observed.storage === null &&
+              observed.globalLeak === false &&
+              observed.windowLeak === false &&
+              observed.create === "function" &&
+              observed.pushState === "function" &&
+              observed.arrayProto === true &&
+              observed.globalProto === true
+            );
+          },
+        };
+        const report = runProbes(sandbox, { probes: [poison, verify] });
+
+        expect(report.results[0]).toMatchObject({ status: "fail" });
+        expect(
+          report.results[1],
+          JSON.stringify(report.results[1])
+        ).toMatchObject({ status: "pass" });
+      });
+    });
+
+    it(`${runtime}: fails closed when probe state cannot be restored`, async () => {
+      await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
+        const poison: Probe = {
+          id: "state.unrestorable",
+          category: "state",
+          description: "adds non-configurable prototype state",
+          code: `(function () {
+            Object.defineProperty(Window.prototype, "__cj_fixed", {
+              value: 1,
+              writable: true,
+              configurable: false
+            });
+            return 0;
+          })()`,
+          check: () => true,
+        };
+        const later: Probe = {
+          id: "state.never-runs",
+          category: "state",
+          description: "must not execute after failed restoration",
+          code: "1",
+          check: () => true,
+        };
+        const report = runProbes(sandbox, { probes: [poison, later] });
+
+        expect(report.results).toHaveLength(1);
+        expect(report.results[0]).toMatchObject({
+          status: "fail",
+          actual: "state-restoration-failed",
+          reason: "probe state restoration failed",
+        });
+      });
+    });
+  }
 });

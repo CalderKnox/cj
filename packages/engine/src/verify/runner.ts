@@ -90,7 +90,7 @@ export function runProbes(
         restorationFailed = !controller.end();
         drainAsyncError(sandbox);
       } else if (state) {
-        restoreProbeState(sandbox, state);
+        restorationFailed = !restoreProbeState(sandbox, state);
       }
     }
 
@@ -124,13 +124,15 @@ export function runProbes(
   const passed = results.filter((entry) => entry.status === "pass").length;
   const failed = results.length - passed;
   const groups: Record<string, ProbeGroup> = {};
+  const grouped = new Map<string, ProbeGroup>();
 
   for (const entry of results) {
-    const group = (groups[entry.category] ??= {
-      total: 0,
-      passed: 0,
-      failed: 0,
-    });
+    let group = grouped.get(entry.category);
+
+    if (!group) {
+      group = { total: 0, passed: 0, failed: 0 };
+      grouped.set(entry.category, group);
+    }
 
     group.total++;
 
@@ -139,6 +141,18 @@ export function runProbes(
     } else {
       group.failed++;
     }
+  }
+
+  // Define own enumerable properties so probe-supplied category names such as
+  // "__proto__" or "toString" cannot collide with Object.prototype and
+  // pollute the host realm.
+  for (const [category, group] of grouped) {
+    Object.defineProperty(groups, category, {
+      value: group,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
 
   return {
@@ -307,7 +321,9 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
 
     last = { value: validatedOutcome.value };
     truncated ||=
-      validatedOutcome.truncated || validatedOutcome.droppedLogs > 0;
+      validatedOutcome.truncated ||
+      validatedOutcome.asyncOnlyTruncated ||
+      validatedOutcome.droppedLogs > 0;
     timedOut ||= validatedOutcome.timedOut;
 
     const stepAsync = selectAsyncError(probe, [
@@ -335,7 +351,11 @@ function runProbe(sandbox: EngineSandbox, probe: Probe) {
       break;
     }
 
-    if (validatedOutcome.truncated || validatedOutcome.droppedLogs > 0) {
+    if (
+      validatedOutcome.truncated ||
+      validatedOutcome.asyncOnlyTruncated ||
+      validatedOutcome.droppedLogs > 0
+    ) {
       failureReason = "evaluation truncated";
       failed = true;
       break;
@@ -410,6 +430,7 @@ interface ValidatedOutcome {
   readonly truncated: boolean;
   readonly timedOut: boolean;
   readonly droppedLogs: number;
+  readonly asyncOnlyTruncated: boolean;
   readonly error: { readonly name: string; readonly message: string } | null;
   readonly asyncError: ThrownDescription | null;
 }
@@ -648,9 +669,12 @@ function readValidatedOutcome(rawOutcome: EngineEvaluation | null | undefined) {
       return "evaluation returned an invalid outcome";
     }
 
-    // SAFETY: createSandbox() decodes guest values into host DecodedValue
-    // instances before returning an EngineEvaluation; validation only checks
-    // that the field is an own data property.
+    if (!isValidOutcomeValue(valueField.value, new Set<object>())) {
+      return "evaluation returned invalid value";
+    }
+
+    // SAFETY: isValidOutcomeValue() established that the field is a
+    // descriptor-safe host DecodedValue tree before probes inspect it.
     const value = valueField.value as ProbeValue;
 
     return {
@@ -660,12 +684,155 @@ function readValidatedOutcome(rawOutcome: EngineEvaluation | null | undefined) {
       truncated: truncatedField.value,
       timedOut: timedOutField.value,
       droppedLogs: droppedField.value,
+      asyncOnlyTruncated:
+        asyncOnlyField.present && asyncOnlyField.value === true,
       error: error.value,
       asyncError: asyncError.value,
     } satisfies ValidatedOutcome;
   } catch {
     return "evaluation returned an invalid outcome";
   }
+}
+
+const VIEW_PROTOTYPES = new Set<object>([
+  DataView.prototype,
+  Int8Array.prototype,
+  Uint8Array.prototype,
+  Uint8ClampedArray.prototype,
+  Int16Array.prototype,
+  Uint16Array.prototype,
+  Int32Array.prototype,
+  Uint32Array.prototype,
+  Float32Array.prototype,
+  Float64Array.prototype,
+  BigInt64Array.prototype,
+  BigUint64Array.prototype,
+]);
+
+function isValidOutcomeValue(raw: unknown, seen: Set<object>) {
+  if (raw === null || raw === undefined) {
+    return true;
+  }
+
+  const kind = typeof raw;
+
+  if (
+    kind === "string" ||
+    kind === "number" ||
+    kind === "boolean" ||
+    kind === "bigint" ||
+    kind === "symbol"
+  ) {
+    return true;
+  }
+
+  if (kind !== "object" || types.isProxy(raw) || seen.has(raw)) {
+    return false;
+  }
+
+  seen.add(raw);
+
+  try {
+    return isValidOutcomeObject(raw, seen);
+  } finally {
+    seen.delete(raw);
+  }
+}
+
+function isValidOutcomeObject(raw: object, seen: Set<object>) {
+  if (types.isDate(raw)) {
+    return (
+      Object.getPrototypeOf(raw) === Date.prototype &&
+      isValidOwnDataObject(raw, seen, null)
+    );
+  }
+
+  if (types.isRegExp(raw)) {
+    return (
+      Object.getPrototypeOf(raw) === RegExp.prototype &&
+      isValidOwnDataObject(raw, seen, null)
+    );
+  }
+
+  if (types.isMap(raw)) {
+    if (Object.getPrototypeOf(raw) !== Map.prototype) {
+      return false;
+    }
+    // SAFETY: types.isMap() established the host Map internal slot.
+    const entries = Map.prototype.entries.call(raw as Map<unknown, unknown>);
+
+    for (const [key, item] of entries) {
+      if (!isValidOutcomeValue(key, seen) || !isValidOutcomeValue(item, seen)) {
+        return false;
+      }
+    }
+
+    return isValidOwnDataObject(raw, seen, null);
+  }
+
+  if (types.isSet(raw)) {
+    if (Object.getPrototypeOf(raw) !== Set.prototype) {
+      return false;
+    }
+    // SAFETY: types.isSet() established the host Set internal slot.
+    const items = Set.prototype.values.call(raw as Set<unknown>);
+
+    for (const item of items) {
+      if (!isValidOutcomeValue(item, seen)) {
+        return false;
+      }
+    }
+
+    return isValidOwnDataObject(raw, seen, null);
+  }
+
+  if (ArrayBuffer.isView(raw)) {
+    if (!VIEW_PROTOTYPES.has(Object.getPrototypeOf(raw))) {
+      return false;
+    }
+
+    return isValidOwnDataObject(raw, seen, null);
+  }
+
+  if (Array.isArray(raw)) {
+    if (Object.getPrototypeOf(raw) !== Array.prototype) {
+      return false;
+    }
+
+    return isValidOwnDataObject(raw, seen, "length");
+  }
+
+  const prototype = Object.getPrototypeOf(raw);
+
+  if (prototype !== Object.prototype && prototype !== null) {
+    return false;
+  }
+
+  return isValidOwnDataObject(raw, seen, null);
+}
+
+function isValidOwnDataObject(
+  raw: object,
+  seen: Set<object>,
+  ignoredKey: string | null
+) {
+  for (const key of Reflect.ownKeys(raw)) {
+    if (ignoredKey !== null && key === ignoredKey) {
+      continue;
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(raw, key);
+
+    if (!descriptor || !("value" in descriptor)) {
+      return false;
+    }
+
+    if (!isValidOutcomeValue(descriptor.value, seen)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function normalizeThrownDescription(raw: unknown) {
@@ -791,30 +958,53 @@ function hasLiveEnvironment(sandbox: EngineSandbox) {
   }
 }
 
+function readProbeBaselineGlobals(raw: EngineEvaluation | null | undefined) {
+  const validated = readValidatedOutcome(raw);
+
+  if (typeof validated === "string") {
+    return null;
+  }
+
+  if (
+    !validated.ok ||
+    validated.truncated ||
+    validated.timedOut ||
+    validated.asyncOnlyTruncated ||
+    validated.droppedLogs > 0 ||
+    validated.error !== null
+  ) {
+    return null;
+  }
+
+  const rawNames = validated.value;
+
+  if (!Array.isArray(rawNames) || types.isProxy(rawNames)) {
+    return null;
+  }
+
+  const names: string[] = [];
+
+  for (let index = 0; index < rawNames.length; index++) {
+    const entry = readOwnDataField(rawNames, String(index));
+
+    if (!entry || !entry.present || typeof entry.value !== "string") {
+      return null;
+    }
+
+    names.push(entry.value);
+  }
+
+  return names;
+}
+
 function captureProbeState(sandbox: EngineSandbox) {
   let baselineGlobals: readonly string[] | null = null;
   const title = readDocumentTitle(sandbox.config);
 
   try {
-    const outcome = sandbox.evaluate("Object.getOwnPropertyNames(globalThis)");
-
-    if (
-      outcome &&
-      outcome.ok &&
-      !outcome.truncated &&
-      !outcome.timedOut &&
-      Array.isArray(outcome.value)
-    ) {
-      const names: string[] = [];
-      for (const name of outcome.value) {
-        if (typeof name === "string") {
-          names.push(name);
-        }
-      }
-      if (names.length === outcome.value.length) {
-        baselineGlobals = names;
-      }
-    }
+    baselineGlobals = readProbeBaselineGlobals(
+      sandbox.evaluate("Object.getOwnPropertyNames(globalThis)")
+    );
   } catch {
     baselineGlobals = null;
   }
@@ -824,7 +1014,7 @@ function captureProbeState(sandbox: EngineSandbox) {
 
 function restoreProbeState(sandbox: EngineSandbox, state: ProbeState) {
   if (state.baselineGlobals === null && state.title === null) {
-    return;
+    return true;
   }
 
   const baselineLiteral =
@@ -834,34 +1024,55 @@ function restoreProbeState(sandbox: EngineSandbox, state: ProbeState) {
   const titleLiteral =
     state.title === null ? "null" : jsonStringLiteral(state.title);
   const code = `(function (baseline, title) {
+    var ok = true;
     if (baseline) {
       var keep = Object.create(null);
       for (var i = 0; i < baseline.length; i++) keep[baseline[i]] = true;
       var names;
-      try { names = Object.getOwnPropertyNames(globalThis); } catch (error) { names = []; }
+      try { names = Object.getOwnPropertyNames(globalThis); } catch (error) { ok = false; names = []; }
       for (var j = 0; j < names.length; j++) {
         var name = names[j];
         if (keep[name]) continue;
         try {
           var descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
           if (descriptor && descriptor.configurable) delete globalThis[name];
-        } catch (error) { void error; }
+          else ok = false;
+        } catch (error) { ok = false; }
+        try {
+          if (Object.getOwnPropertyDescriptor(globalThis, name)) ok = false;
+        } catch (error) { ok = false; }
       }
     }
     if (title !== null) {
       try {
-        if (typeof document === "object" && document !== null) document.title = title;
-      } catch (error) { void error; }
+        if (typeof document === "object" && document !== null) {
+          document.title = title;
+          if (document.title !== title) ok = false;
+        } else {
+          ok = false;
+        }
+      } catch (error) { ok = false; }
     }
-    return 0;
+    return ok ? 1 : 0;
   })(${baselineLiteral}, ${titleLiteral})`;
 
   try {
-    sandbox.evaluate(code);
-    drainAsyncError(sandbox);
+    const outcome = readValidatedOutcome(sandbox.evaluate(code));
+    const asyncFailure = drainAsyncError(sandbox);
+
+    return (
+      typeof outcome !== "string" &&
+      outcome.ok &&
+      !outcome.truncated &&
+      !outcome.timedOut &&
+      !outcome.asyncOnlyTruncated &&
+      outcome.droppedLogs === 0 &&
+      outcome.error === null &&
+      outcome.value === 1 &&
+      asyncFailure === null
+    );
   } catch {
-    // Probe state restoration is best effort; a failed cleanup must not turn
-    // already collected probe evidence into an uncaught host exception.
+    return false;
   }
 }
 
@@ -870,27 +1081,24 @@ function readDocumentTitle(config: EngineSandbox["config"]) {
     return null;
   }
 
-  const documentDescriptor = Object.getOwnPropertyDescriptor(
-    config,
-    "document"
-  );
+  const documentField = readOwnDataField(config, "document");
 
-  if (!documentDescriptor || !("value" in documentDescriptor)) {
+  if (!documentField || !documentField.present) {
     return null;
   }
 
-  const document = documentDescriptor.value;
+  const document = documentField.value;
 
   if (typeof document !== "object" || document === null) {
     return null;
   }
 
-  const titleDescriptor = Object.getOwnPropertyDescriptor(document, "title");
+  const titleField = readOwnDataField(document, "title");
 
-  return titleDescriptor &&
-    "value" in titleDescriptor &&
-    typeof titleDescriptor.value === "string"
-    ? titleDescriptor.value
+  return titleField &&
+    titleField.present &&
+    typeof titleField.value === "string"
+    ? titleField.value
     : null;
 }
 
