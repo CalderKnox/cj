@@ -184,6 +184,40 @@ describe("stable domain error model", () => {
       }).error.cause
     ).toMatchObject({ code: null, message: "ordinary", name: "Error" });
   });
+
+  it("maps CjError causes without duplicating the CjError itself", () => {
+    const withCause = new CjError("CJ_CLI_USAGE", "bad input", {
+      cause: new Error("root cause"),
+    });
+    const mapped = mapErrorToStderr(withCause, { errorFormat: "json" });
+    const parsed = JSON.parse(mapped.output) as {
+      error: { cause: unknown };
+    };
+
+    expect(mapped.normalized.cause).toMatchObject({
+      name: "Error",
+      message: "root cause",
+      code: null,
+    });
+    expect(mapped.envelope.error.cause).toEqual(mapped.normalized.cause);
+    expect(parsed.error.cause).toEqual(mapped.envelope.error.cause);
+
+    const withoutCause = new CjError("CJ_CLI_USAGE", "plain failure");
+    const plain = mapErrorToStderr(withoutCause, { errorFormat: "json" });
+
+    expect(plain.normalized.cause).toBeNull();
+    expect(plain.envelope.error.cause).toBeNull();
+    expect(plain.output).not.toContain('"name":"CjError"');
+
+    const generic = mapErrorToStderr(new Error("ordinary"), {
+      errorFormat: "json",
+    });
+
+    expect(generic.envelope.error.cause).toMatchObject({
+      name: "Error",
+      message: "ordinary",
+    });
+  });
 });
 
 describe("schema version registry and compatibility matrix", () => {

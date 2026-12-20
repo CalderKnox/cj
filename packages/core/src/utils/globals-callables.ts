@@ -1,15 +1,18 @@
 import type { Binding, NodePath, Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
+import { destructuringValueSources } from "./globals-alias-sources.js";
 import {
   arrayIndexFromKey,
   elementSourcesAt,
   functionCallSitesOf,
+  isUnknownValueNode,
   patternContainsIdentifier as patternContainsTarget,
   staticMemberKey,
 } from "./globals-alias-values.js";
 import {
   defaultExpressionsForBinding,
+  inlineFunctionScope,
   isFunctionNode,
   staticObjectMemberKey,
   unwrapExpressionNode,
@@ -308,35 +311,6 @@ const callReturnValueSources: CallReturnValueSources = (
   return results;
 };
 
-const inlineScopeCache = new WeakMap<t.Node, Scope | null>();
-
-function inlineFunctionScope(
-  node: t.Function,
-  fallback: Scope | null | undefined
-) {
-  if (inlineScopeCache.has(node)) {
-    return inlineScopeCache.get(node) ?? null;
-  }
-
-  const programPath = fallback?.getProgramParent().path;
-  let found: Scope | null = null;
-
-  if (programPath?.isProgram()) {
-    programPath.traverse({
-      Function(path) {
-        if (path.node === node) {
-          found = path.scope;
-          path.stop();
-        }
-      },
-    });
-  }
-
-  inlineScopeCache.set(node, found);
-
-  return found;
-}
-
 function returnScopeOf(
   callee: CallableInfo,
   fallback: Scope | null | undefined
@@ -572,19 +546,29 @@ const callableInfosOfBinding: CallableInfosOfBinding = (binding, seen) => {
     if (bindingPath.isFunctionDeclaration()) {
       results.push({ node: bindingPath.node, scope: bindingPath.scope });
     } else if (bindingPath.isVariableDeclarator()) {
-      const { id } = bindingPath.node;
+      const { id, init } = bindingPath.node;
 
-      results.push(...callableInfosOfPath(bindingPath.get("init"), seen));
+      if (t.isIdentifier(id)) {
+        results.push(...callableInfosOfPath(bindingPath.get("init"), seen));
+      } else if (init) {
+        results.push(
+          ...destructuredCallableInfos(
+            id,
+            init,
+            binding.scope,
+            binding.identifier,
+            seen
+          )
+        );
+      }
 
-      if (!t.isIdentifier(id)) {
-        for (const expression of defaultExpressionsForBinding(
-          id,
-          binding.identifier
-        )) {
-          results.push(
-            ...callableInfosOfExpression(expression, binding.scope, seen)
-          );
-        }
+      for (const expression of defaultExpressionsForBinding(
+        id,
+        binding.identifier
+      )) {
+        results.push(
+          ...callableInfosOfExpression(expression, binding.scope, seen)
+        );
       }
     }
 
@@ -610,9 +594,19 @@ const callableInfosOfBinding: CallableInfosOfBinding = (binding, seen) => {
 
       if (
         operator === "=" &&
-        t.isIdentifier(left, { name: binding.identifier.name })
+        (t.isIdentifier(left) ||
+          t.isObjectPattern(left) ||
+          t.isArrayPattern(left))
       ) {
-        results.push(...callableInfosOfPath(violation.get("right"), seen));
+        results.push(
+          ...destructuredCallableInfos(
+            left,
+            violation.node.right,
+            violation.scope,
+            binding.identifier,
+            seen
+          )
+        );
       }
     }
 
@@ -621,6 +615,27 @@ const callableInfosOfBinding: CallableInfosOfBinding = (binding, seen) => {
     seen.delete(binding);
   }
 };
+
+function destructuredCallableInfos(
+  pattern: t.Node,
+  init: t.Node,
+  scope: Scope,
+  target: t.Identifier,
+  seen: CallableSeen
+) {
+  return expressionValueSources(init, scope, seen).flatMap((source) => {
+    const node = unwrapExpressionNode(source.node);
+    if (!node) {
+      return [];
+    }
+    const sourceScope = source.scope ?? scope;
+    return destructuringValueSources(pattern, target, node, sourceScope)
+      .filter((value) => !isUnknownValueNode(value.node))
+      .flatMap((value) =>
+        callableInfosOfExpression(value.node, value.scope, seen)
+      );
+  });
+}
 
 function paramCallArgumentInfos(binding: Binding, seen: CallableSeen) {
   const functionPath = binding.scope.path;

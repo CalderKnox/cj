@@ -1,6 +1,37 @@
+import type { Scope } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import { patternContainsIdentifier as patternContainsTarget } from "./globals-alias-values.js";
+
+const inlineScopeCache = new WeakMap<t.Node, Scope | null>();
+
+/** Resolve the Babel scope of an inline function node, caching the lookup. */
+export function inlineFunctionScope(
+  node: t.Function,
+  fallback: Scope | null | undefined
+) {
+  if (inlineScopeCache.has(node)) {
+    return inlineScopeCache.get(node) ?? null;
+  }
+
+  const programPath = fallback?.getProgramParent().path;
+  let found: Scope | null = null;
+
+  if (programPath?.isProgram()) {
+    programPath.traverse({
+      Function(path) {
+        if (path.node === node) {
+          found = path.scope;
+          path.stop();
+        }
+      },
+    });
+  }
+
+  inlineScopeCache.set(node, found);
+
+  return found;
+}
 
 /** 解开括号与序列表达式，返回末尾表达式节点。 */
 export function unwrapExpressionNode(node: t.Node | null | undefined) {
@@ -103,9 +134,14 @@ export function staticObjectMemberKey(
   return null;
 }
 
-/** 是否为内联函数表达式或箭头函数。 */
+/** 是否为函数声明、内联函数表达式、箭头函数或对象方法。 */
 export function isFunctionNode(
   node: t.Node | null | undefined
-): node is t.FunctionExpression | t.ArrowFunctionExpression {
-  return t.isFunctionExpression(node) || t.isArrowFunctionExpression(node);
+): node is t.Function {
+  return (
+    t.isFunctionDeclaration(node) ||
+    t.isFunctionExpression(node) ||
+    t.isArrowFunctionExpression(node) ||
+    t.isObjectMethod(node)
+  );
 }

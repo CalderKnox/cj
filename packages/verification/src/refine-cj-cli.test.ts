@@ -252,6 +252,36 @@ describe("refine: evidence JSON error classification", () => {
     expect(envelope.error.message).toContain("trace must be a JSON object");
   });
 
+  it("accepts valid evidence within the byte bound and rejects oversized evidence as invalid", async () => {
+    const valid = writeFixture(
+      "dynamic-valid.json",
+      JSON.stringify({ schemaVersion: 1, complete: true })
+    );
+    const ok = makeIo();
+
+    await expect(
+      runCli([input, "--analyze", "--dynamic", valid], ok)
+    ).resolves.toBe(0);
+    expect(ok.stderrText()).toBe("");
+
+    const oversized = writeFixture(
+      "dynamic-oversized.json",
+      "x".repeat(1_048_577)
+    );
+    const io = makeIo();
+
+    await expect(
+      runCli(
+        [input, "--analyze", "--dynamic", oversized, "--error-format", "json"],
+        io
+      )
+    ).resolves.toBe(1);
+
+    const envelope = parseEnvelope(io.stderrText());
+    expect(envelope.error.code).toBe("CJ_CLI_EVIDENCE_INVALID");
+    expect(envelope.error.message).toContain("exceeds 1048576 bytes");
+  });
+
   it("preserves schema version error codes for explicit unsupported versions", async () => {
     const evidence = writeFixture(
       "dynamic-v2.json",

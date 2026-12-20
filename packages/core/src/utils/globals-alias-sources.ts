@@ -261,8 +261,21 @@ function isGlobalObjectExpressionNodeInner(
     );
   }
 
-  if (t.isAssignmentExpression(current) && current.operator === "=") {
-    return isGlobalObjectExpressionNode(current.right, scope, seen);
+  if (t.isAssignmentExpression(current)) {
+    if (current.operator === "=") {
+      return isGlobalObjectExpressionNode(current.right, scope, seen);
+    }
+
+    if (
+      current.operator === "||=" ||
+      current.operator === "&&=" ||
+      current.operator === "??="
+    ) {
+      return (
+        isGlobalObjectExpressionNode(current.left, scope, seen) ||
+        isGlobalObjectExpressionNode(current.right, scope, seen)
+      );
+    }
   }
 
   if (t.isMemberExpression(current) || t.isOptionalMemberExpression(current)) {
@@ -697,6 +710,31 @@ const patternValueSources: PatternValueSources = (
   return results;
 };
 
+type DestructuringValueSources = (
+  pattern: t.Node,
+  target: t.Identifier,
+  source: t.Node,
+  scope: Scope
+) => ExpressionSource[];
+
+/**
+ * Resolve every expression a destructuring pattern target may receive from
+ * `source`, following stable object/array bindings and spread semantics.
+ */
+export const destructuringValueSources: DestructuringValueSources = (
+  pattern,
+  target,
+  source,
+  scope
+) =>
+  patternValueSources(
+    pattern,
+    target,
+    { node: source, scope },
+    scope,
+    new Set()
+  );
+
 type MemberPropertySourcesFromValue = (
   source: ExpressionSource,
   key: string | null,
@@ -753,9 +791,14 @@ function objectMemberSources(
     }
 
     if (t.isObjectMethod(property)) {
-      if (property.kind === "get" && objectMethodMayMatchKey(property, key)) {
-        results.push(...getterReturnSources(property, scope));
+      if (objectMethodMayMatchKey(property, key)) {
+        if (property.kind === "get") {
+          results.push(...getterReturnSources(property, scope));
+        } else if (property.kind === "method") {
+          results.push({ node: property, scope });
+        }
       }
+
       continue;
     }
 

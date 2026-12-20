@@ -712,8 +712,18 @@ export function mapErrorToStderr(
 ): StderrMappingResult {
   const normalized = normalizeError(error, options.fallbackCode);
   const message = options.message ?? normalized.message;
+  let cause: unknown = error;
+
+  if (isCjError(error)) {
+    try {
+      cause = error.cause;
+    } catch {
+      cause = error;
+    }
+  }
+
   const envelope = createErrorEnvelope(normalized.code, message, {
-    cause: error,
+    cause,
     details: options.details ?? normalized.details,
     exitCode: normalized.exitCode,
   });

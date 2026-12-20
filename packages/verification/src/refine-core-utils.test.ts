@@ -117,6 +117,40 @@ describe("unbound logical assignment global aliases", () => {
 
     expect(destructured.has("*")).toBe(true);
   });
+
+  it("propagates global aliases through value-producing logical assignments", () => {
+    for (const code of [
+      'var h; var q = (h ||= globalThis); var k = "x"; q[k] = 1;',
+      'var h; var q = (h ??= window); var k = "x"; q[k] = 1;',
+      'var h = {}; var q = (h &&= globalThis); var k = "x"; q[k] = 1;',
+      'var g = globalThis; var h = {}; var q = (h ||= g); var k = "x"; q[k] = 1;',
+      'function f(g) { var k = "x"; g[k] = 1; } var h; f(h ||= globalThis);',
+    ]) {
+      expect(
+        collectGlobalMemberWrites(programPathOf(code)).has("*"),
+        code
+      ).toBe(true);
+    }
+
+    const dynamic = collectGlobalTaint(
+      programPathOf('var h; var q = (h ||= window); const e = q.eval; e("1");')
+    );
+
+    expect(dynamic.hasDynamicCode).toBe(true);
+  });
+
+  it("keeps non-global logical assignment values untainted", () => {
+    for (const code of [
+      'var h = 1; var q = (h ||= {}); var k = "x"; q[k] = 1;',
+      'var h = {}; var q = (h &&= {}); var k = "x"; q[k] = 1;',
+      'var h = null; var q = (h ??= {}); var k = "x"; q[k] = 1;',
+    ]) {
+      expect(
+        collectGlobalMemberWrites(programPathOf(code)).has("*"),
+        code
+      ).toBe(false);
+    }
+  });
 });
 
 describe("apply array binding stability", () => {

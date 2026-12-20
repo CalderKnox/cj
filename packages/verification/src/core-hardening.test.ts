@@ -353,3 +353,35 @@ describe("destructuring source override semantics", () => {
     }
   });
 });
+
+describe("destructured callable resolution", () => {
+  it("resolves callables bound through object and array destructuring", () => {
+    for (const code of [
+      'var k = "x"; var { get } = { get: function () { return String.prototype; } }; var p = get(); p[k] = function () {};',
+      'var k = "x"; var { get } = { get() { return String.prototype; } }; var p = get(); p[k] = function () {};',
+      'var k = "x"; var [get] = [function () { return String.prototype; }]; var p = get(); p[k] = function () {};',
+      'var k = "x"; var o = { get: function () { return String.prototype; } }; var { get } = o; var p = get(); p[k] = function () {};',
+      'var k = "x"; function make() { return { get: function () { return String.prototype; } }; } var { get } = make(); var p = get(); p[k] = function () {};',
+      'var k = "x"; var get; ({ get } = { get: function () { return String.prototype; } }); var p = get(); p[k] = function () {};',
+    ]) {
+      const taint = collectGlobalTaint(programPathOf(code));
+
+      expect(taint.prototypeTainted.has("*"), code).toBe(true);
+      expect(taint.unobservableWrites.length, code).toBeGreaterThan(0);
+    }
+  });
+
+  it("leaves ordinary destructured callables untainted", () => {
+    for (const code of [
+      'var k = "x"; var { get } = { get: function () { return {}; } }; var p = get(); p[k] = function () {};',
+      'var k = "x"; var { get } = { get() { return {}; } }; var p = get(); p[k] = function () {};',
+      'var k = "x"; var [get] = [function () { return {}; }]; var p = get(); p[k] = function () {};',
+      'var k = "x"; var o = { get: function () { return {}; } }; var { get } = o; var p = get(); p[k] = function () {};',
+    ]) {
+      const taint = collectGlobalTaint(programPathOf(code));
+
+      expect(taint.prototypeTainted.has("*"), code).toBe(false);
+      expect(taint.prototypeTainted.has("x"), code).toBe(false);
+    }
+  });
+});

@@ -35,7 +35,10 @@ function readBoundedEvidenceText(filePath: string) {
   }
 
   if (info.size > MAX_EVIDENCE_JSON_BYTES) {
-    throw new Error(`JSON input exceeds ${MAX_EVIDENCE_JSON_BYTES} bytes`);
+    throw new CjError(
+      "CJ_CLI_EVIDENCE_INVALID",
+      `JSON input exceeds ${MAX_EVIDENCE_JSON_BYTES} bytes`
+    );
   }
 
   const handle = openSync(filePath, "r");
@@ -52,7 +55,10 @@ function readBoundedEvidenceText(filePath: string) {
       total += read;
 
       if (total > MAX_EVIDENCE_JSON_BYTES) {
-        throw new Error(`JSON input exceeds ${MAX_EVIDENCE_JSON_BYTES} bytes`);
+        throw new CjError(
+          "CJ_CLI_EVIDENCE_INVALID",
+          `JSON input exceeds ${MAX_EVIDENCE_JSON_BYTES} bytes`
+        );
       }
     }
   } finally {
