@@ -3872,7 +3872,7 @@ cj:propertyObserverComponent a cj:Component ;
     rdfs:label "verification/properties/observe.ts"@en ;
     rdfs:comment "性质测试可观察值执行：独立 VM 上下文阻止宿主 realm 逃逸；观察值区分 -0、稀疏数组空洞、循环、抛错 getter，并用类型感知 canonical 文本比较 undefined / 缺失键 / 数组空洞 / NaN / ±Infinity / Date / RegExp / 键顺序。"@zh ;
     cj:sourceFile "packages/verification/src/properties/observe.ts" ;
-    cj:evidence "packages/verification/src/properties/observable-equivalence.test.ts and harness.test.ts cover host escape refusal, -0 / hole / cycle / throwing getter observation and canonical diff collisions" .
+    cj:evidence "packages/verification/src/properties/observe.ts and packages/verification/src/properties/errors.ts include enumerable own string properties alongside Map entries. packages/verification/src/properties/observable-equivalence.test.ts and harness.test.ts cover host escape refusal, -0 / hole / cycle / throwing getter observation and canonical diff collisions" .
 
 cj:actionPinGuardComponent a cj:Component ;
     rdfs:label "action pin YAML guard"@en ;

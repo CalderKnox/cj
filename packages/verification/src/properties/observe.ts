@@ -2,10 +2,15 @@
 
 import vm from "node:vm";
 
-import { canonicalValueText, safeStringify } from "./errors.js";
+import {
+  canonicalValueText,
+  mapOwnProperties,
+  safeStringify,
+} from "./errors.js";
 
 /** 显式调用程序后的可观察结果。 */
 export type ProgramObservation =
+  | { readonly status: "unserializable" }
   | { readonly status: "value"; readonly value: string }
   | {
       readonly status: "throw";
@@ -23,6 +28,167 @@ function readField(value: unknown, key: string | number) {
   } catch {
     return { ok: false as const, value: undefined };
   }
+}
+
+function objectTag(value: unknown) {
+  if (typeof value !== "object" || value === null) {
+    return "";
+  }
+
+  try {
+    return Object.prototype.toString.call(value);
+  } catch {
+    return "";
+  }
+}
+
+function describeOwnEntries(value: unknown, seen: Set<object>) {
+  if (typeof value !== "object" || value === null) {
+    return "";
+  }
+
+  const keys = Object.keys(value).sort();
+
+  return keys
+    .map((key) => {
+      const entry = readField(value, key);
+
+      return `${JSON.stringify(key)}:${
+        entry.ok ? describeValue(entry.value, seen) : "[throws]"
+      }`;
+    })
+    .join(",");
+}
+
+function mapEntriesOf(value: unknown) {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+
+  try {
+    return Map.prototype.entries.call(value);
+  } catch {
+    return null;
+  }
+}
+
+function setValuesOf(value: unknown) {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+
+  try {
+    return Set.prototype.values.call(value);
+  } catch {
+    return null;
+  }
+}
+
+function describeSpecialObject(value: unknown, tag: string, seen: Set<object>) {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+
+  const object = value;
+
+  if (tag === "[object Date]") {
+    try {
+      const time: number = Date.prototype.getTime.call(object);
+
+      return Number.isNaN(time) ? "date:invalid" : `date:${String(time)}`;
+    } catch {
+      return null;
+    }
+  }
+
+  if (tag === "[object RegExp]") {
+    const source = readField(object, "source");
+    const flags = readField(object, "flags");
+
+    if (source.ok && flags.ok) {
+      return `regexp:${String(source.value)}/${String(flags.value)}`;
+    }
+
+    return null;
+  }
+
+  if (tag === "[object Map]") {
+    const entries = mapEntriesOf(object);
+
+    if (!entries) {
+      return null;
+    }
+
+    const parts: string[] = [];
+
+    for (const [key, entry] of entries) {
+      parts.push(`${describeValue(key, seen)}=>${describeValue(entry, seen)}`);
+    }
+
+    const properties = mapOwnProperties(object, (entry) =>
+      describeValue(entry, seen)
+    );
+    return `map{${parts.join(",")}}${properties}`;
+  }
+
+  if (tag === "[object Set]") {
+    const values = setValuesOf(object);
+
+    if (!values) {
+      return null;
+    }
+
+    const parts: string[] = [];
+
+    for (const entry of values) {
+      parts.push(describeValue(entry, seen));
+    }
+
+    return `set{${parts.join(",")}}`;
+  }
+
+  if (tag === "[object Number]" || tag === "[object String]") {
+    try {
+      if (tag === "[object Number]") {
+        const primitive: number = Number.prototype.valueOf.call(object);
+
+        return `boxed-number:${
+          Object.is(primitive, -0) ? "-0" : String(primitive)
+        }`;
+      }
+
+      const primitive: string = String.prototype.valueOf.call(object);
+
+      return `boxed-string:${JSON.stringify(primitive)}`;
+    } catch {
+      return null;
+    }
+  }
+
+  if (tag === "[object Boolean]") {
+    try {
+      const primitive: boolean = Boolean.prototype.valueOf.call(object);
+
+      return `boxed-boolean:${String(primitive)}`;
+    } catch {
+      return null;
+    }
+  }
+
+  if (tag === "[object Error]") {
+    const name = readField(object, "name");
+    const message = readField(object, "message");
+
+    if (!name.ok || !message.ok) {
+      return null;
+    }
+
+    return `error:${JSON.stringify(String(name.value))}:${JSON.stringify(
+      String(message.value)
+    )}{${describeOwnEntries(object, seen)}}`;
+  }
+
+  return null;
 }
 
 function describeValue(value: unknown, seen = new Set<object>()): string {
@@ -82,16 +248,17 @@ function describeValue(value: unknown, seen = new Set<object>()): string {
       return `[${entries.join(",")}]`;
     }
 
-    const keys = Object.keys(value).sort();
-    const entries = keys.map((key) => {
-      const entry = readField(value, key);
+    const tag = objectTag(value);
 
-      return `${JSON.stringify(key)}:${
-        entry.ok ? describeValue(entry.value, seen) : "[throws]"
-      }`;
-    });
+    if (tag.length > 0) {
+      const special = describeSpecialObject(value, tag, seen);
 
-    return `{${entries.join(",")}}`;
+      if (special !== null) {
+        return special;
+      }
+    }
+
+    return `{${describeOwnEntries(value, seen)}}`;
   } finally {
     seen.delete(value);
   }
@@ -136,21 +303,22 @@ export function observeProgram(
   callExpression: string,
   timeoutMs = 500
 ) {
+  let value: unknown;
   try {
     const script = `(() => {\n${source}\n; return (${callExpression});\n})()`;
     const context = vm.createContext(Object.create(null));
-    const value = vm.runInContext(script, context, { timeout: timeoutMs });
-
-    return {
-      status: "value" as const,
-      value: describeValue(value),
-    };
+    value = vm.runInContext(script, context, { timeout: timeoutMs });
   } catch (error) {
     return {
       status: "throw" as const,
       errorName: errorNameOf(error),
       errorMessage: errorMessageOf(error),
     };
+  }
+  try {
+    return { status: "value" as const, value: describeValue(value) };
+  } catch {
+    return { status: "unserializable" as const };
   }
 }
 
@@ -160,6 +328,12 @@ export function observationDiff(
   original: ProgramObservation,
   candidate: ProgramObservation
 ) {
+  if (
+    original.status === "unserializable" ||
+    candidate.status === "unserializable"
+  ) {
+    return `${label}: unable to compare observations (unserializable value)`;
+  }
   let originalKey: string;
   let candidateKey: string;
 

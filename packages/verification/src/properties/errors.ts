@@ -22,6 +22,162 @@ function canonicalNumber(value: number) {
   return `number:${String(value)}`;
 }
 
+function encodeOwnEntries(value: unknown, stack: Set<object>) {
+  if (typeof value !== "object" || value === null) {
+    return "";
+  }
+
+  const keys = Object.keys(value).sort();
+
+  return keys
+    .map(
+      (key) =>
+        `${JSON.stringify(key)}:${encodeCanonical(
+          Reflect.get(value, key),
+          stack
+        )}`
+    )
+    .join(",");
+}
+
+/** 保留 Map 自有的可枚举数据属性，拒绝无法可靠比较的键和访问器。 */
+export function mapOwnProperties(
+  object: unknown,
+  encode: (entry: unknown) => string
+) {
+  if (typeof object !== "object" || object === null) {
+    throw new TypeError("Expected a Map object");
+  }
+  const keys: string[] = [];
+  for (const key of Reflect.ownKeys(object)) {
+    const descriptor = Object.getOwnPropertyDescriptor(object, key);
+    if (!descriptor?.enumerable) continue;
+    if (typeof key !== "string" || !("value" in descriptor)) {
+      throw new TypeError("Unsupported enumerable Map property");
+    }
+    keys.push(key);
+  }
+  if (keys.length === 0) return "";
+  const fields = keys
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${encode(Reflect.get(object, key))}`);
+  return `{${fields.join(",")}}`;
+}
+
+function mapEntriesOf(value: unknown) {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+
+  try {
+    return Map.prototype.entries.call(value);
+  } catch {
+    return null;
+  }
+}
+
+function setValuesOf(value: unknown) {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+
+  try {
+    return Set.prototype.values.call(value);
+  } catch {
+    return null;
+  }
+}
+
+function encodeSpecialObject(value: unknown, tag: string, stack: Set<object>) {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+
+  const object = value;
+
+  if (tag === "[object Map]") {
+    const entries = mapEntriesOf(object);
+
+    if (!entries) {
+      return null;
+    }
+
+    const parts: string[] = [];
+
+    for (const [key, entry] of entries) {
+      parts.push(
+        `${encodeCanonical(key, stack)}=>${encodeCanonical(entry, stack)}`
+      );
+    }
+
+    const properties = mapOwnProperties(object, (entry) =>
+      encodeCanonical(entry, stack)
+    );
+    return `map{${parts.join(",")}}${properties}`;
+  }
+
+  if (tag === "[object Set]") {
+    const values = setValuesOf(object);
+
+    if (!values) {
+      return null;
+    }
+
+    const parts: string[] = [];
+
+    for (const entry of values) {
+      parts.push(encodeCanonical(entry, stack));
+    }
+
+    return `set{${parts.join(",")}}`;
+  }
+
+  if (
+    tag === "[object Number]" ||
+    tag === "[object String]" ||
+    tag === "[object Boolean]"
+  ) {
+    try {
+      if (tag === "[object Number]") {
+        const primitive: number = Number.prototype.valueOf.call(object);
+
+        return `boxed-number:${canonicalNumber(primitive)}`;
+      }
+
+      if (tag === "[object String]") {
+        const primitive: string = String.prototype.valueOf.call(object);
+
+        return `boxed-string:${JSON.stringify(primitive)}`;
+      }
+
+      const primitive: boolean = Boolean.prototype.valueOf.call(object);
+
+      return `boxed-boolean:${String(primitive)}`;
+    } catch {
+      return null;
+    }
+  }
+
+  if (tag === "[object Error]") {
+    let name: unknown;
+    let message: unknown;
+
+    try {
+      name = Reflect.get(object, "name");
+      message = Reflect.get(object, "message");
+    } catch {
+      return null;
+    }
+
+    return `error:${encodeCanonical(name, stack)}:${encodeCanonical(
+      message,
+      stack
+    )}{${encodeOwnEntries(object, stack)}}`;
+  }
+
+  return null;
+}
+
 function encodeCanonical(value: unknown, stack: Set<object>): string {
   if (value === undefined) {
     return "undefined";
@@ -94,17 +250,13 @@ function encodeCanonical(value: unknown, stack: Set<object>): string {
       return `regexp:${String(source)}/${String(flags)}`;
     }
 
-    const keys = Object.keys(object).sort();
+    const special = encodeSpecialObject(object, tag, stack);
 
-    return `object${tag}{${keys
-      .map(
-        (key) =>
-          `${JSON.stringify(key)}:${encodeCanonical(
-            Reflect.get(object, key),
-            stack
-          )}`
-      )
-      .join(",")}}`;
+    if (special !== null) {
+      return special;
+    }
+
+    return `object${tag}{${encodeOwnEntries(object, stack)}}`;
   } finally {
     stack.delete(object);
   }

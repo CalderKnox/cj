@@ -486,4 +486,74 @@ describe("property harness infrastructure", () => {
     ).toBeNull();
     expect(observableDiff("value", undefined, undefined)).toBeNull();
   });
+
+  it("compares enumerable Map fields and rejects unsupported keys", () => {
+    const map = Object.assign(new Map(), { x: 1, y: 2 });
+    expect(
+      observableDiff("map", map, Object.assign(new Map(), { y: 2, x: 1 }))
+    ).toBeNull();
+    expect(
+      observableDiff("map", map, Object.assign(new Map(), { x: 2, y: 2 }))
+    ).not.toBeNull();
+    const unsupported = Object.assign(new Map(), { [Symbol("x")]: 1 });
+    expect(observableDiff("map", unsupported, unsupported)).toContain(
+      "unable to compare"
+    );
+  });
+
+  it("preserves map, set, boxed and error contents in observable diffs", () => {
+    expect(
+      observableDiff("value", new Map([["a", 1]]), new Map([["a", 1]]))
+    ).toBeNull();
+    expect(
+      observableDiff("value", new Map([["a", 1]]), new Map([["a", 2]]))
+    ).not.toBeNull();
+    expect(
+      observableDiff("value", new Map([["a", 1]]), new Map([["b", 1]]))
+    ).not.toBeNull();
+    expect(
+      observableDiff(
+        "value",
+        new Map([
+          ["a", 1],
+          ["b", 2],
+        ]),
+        new Map([
+          ["b", 2],
+          ["a", 1],
+        ])
+      )
+    ).not.toBeNull();
+    expect(observableDiff("value", new Set([1]), new Set([1]))).toBeNull();
+    expect(observableDiff("value", new Set([1]), new Set([2]))).not.toBeNull();
+    expect(observableDiff("value", new Map(), new Set())).not.toBeNull();
+    expect(
+      observableDiff(
+        "value",
+        Reflect.construct(Number, [1]),
+        Reflect.construct(Number, [2])
+      )
+    ).not.toBeNull();
+    expect(
+      observableDiff(
+        "value",
+        Reflect.construct(String, ["a"]),
+        Reflect.construct(String, ["b"])
+      )
+    ).not.toBeNull();
+    expect(
+      observableDiff(
+        "value",
+        Reflect.construct(Boolean, [true]),
+        Reflect.construct(Boolean, [false])
+      )
+    ).not.toBeNull();
+    expect(observableDiff("value", new Error("a"), new Error("a"))).toBeNull();
+    expect(
+      observableDiff("value", new Error("a"), new Error("b"))
+    ).not.toBeNull();
+    expect(
+      observableDiff("value", new Error("a"), new TypeError("a"))
+    ).not.toBeNull();
+  });
 });

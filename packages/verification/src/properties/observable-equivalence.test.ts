@@ -115,4 +115,83 @@ describe("property: observable behavior equivalence", () => {
     expect(hostile.status).toBe("throw");
     expect(hostile.errorName).toBe("Error");
   });
+
+  it("compares guest Map fields", () => {
+    const map = observeProgram("1", "Object.assign(new Map(), { x: 1 })");
+    const same = observeProgram("1", "Object.assign(new Map(), { x: 1 })");
+    const changed = observeProgram("1", "Object.assign(new Map(), { x: 2 })");
+    expect(observationDiff("map", map, same)).toBeNull();
+    expect(observationDiff("map", map, changed)).not.toBeNull();
+  });
+
+  it.each([
+    "Object.defineProperty(new Map(), 'x', { enumerable: true, get() { return 1 } })",
+    "Object.assign(new Map(), { [Symbol('x')]: 1 })",
+  ])(
+    "rejects unsupported Map observations separately from guest errors: %s",
+    (expression) => {
+      const first = observeProgram("1", expression);
+      const second = observeProgram("1", expression);
+      const guest = observeProgram(
+        "throw new TypeError('Unsupported enumerable Map property')",
+        "1"
+      );
+      expect(first.status).toBe("unserializable");
+      expect(second.status).toBe("unserializable");
+      expect(guest.status).toBe("throw");
+      expect(observationDiff("map", first, second)).toContain(
+        "unable to compare"
+      );
+      expect(observationDiff("map", first, guest)).toContain(
+        "unable to compare"
+      );
+      expect(observationDiff("map", guest, second)).toContain(
+        "unable to compare"
+      );
+    }
+  );
+
+  it("distinguishes guest maps, sets, dates, regexps, boxed values and errors", () => {
+    const map = observeProgram("1", "new Map([['a', 1]])");
+    const sameMap = observeProgram("1", "new Map([['a', 1]])");
+    const otherMap = observeProgram("1", "new Map([['a', 2]])");
+
+    expect(observationDiff("same-map", map, sameMap)).toBeNull();
+    expect(observationDiff("map", map, otherMap)).not.toBeNull();
+    expect(
+      observationDiff(
+        "set",
+        observeProgram("1", "new Set([1])"),
+        observeProgram("1", "new Set([2])")
+      )
+    ).not.toBeNull();
+    expect(
+      observationDiff(
+        "date",
+        observeProgram("1", "new Date(1)"),
+        observeProgram("1", "new Date(2)")
+      )
+    ).not.toBeNull();
+    expect(
+      observationDiff(
+        "regexp",
+        observeProgram("1", "/a/g"),
+        observeProgram("1", "/b/g")
+      )
+    ).not.toBeNull();
+    expect(
+      observationDiff(
+        "boxed",
+        observeProgram("1", "new Number(1)"),
+        observeProgram("1", "new Number(2)")
+      )
+    ).not.toBeNull();
+    expect(
+      observationDiff(
+        "error",
+        observeProgram("1", "new Error('a')"),
+        observeProgram("1", "new Error('b')")
+      )
+    ).not.toBeNull();
+  });
 });

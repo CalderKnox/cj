@@ -176,6 +176,8 @@
 
 ## 5. 证据结构
 
+性质测试比较 Map 时同时记录条目和可枚举的字符串自有数据属性。遇到可枚举访问器或 Symbol 键时，观察器报告无法序列化。即使两次观察都失败，也不能据此认定行为一致。
+
 普通数组保留索引、空洞和原有指纹。带额外自有键的数组按描述符记录索引、长度和额外属性（包括不可枚举键和 Symbol）。宿主解码时标记这类数组，使其与同形普通对象的指纹不同。键枚举失败或超出观测预算时，序列化器设置 `truncated`，阻止等价判定。回归用例见 `packages/verification/src/engine/descriptors.test.ts`。
 
 `pnpm engine:verify` 先构建，再由 `packages/verification/src/engine/report.ts` 输出 JSON 证据；字段以该文件为准。
