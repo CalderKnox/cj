@@ -631,6 +631,7 @@ function advanceQuickJS(session: QuickJSSession, ms: number) {
   }
   const delta = normalizeAdvanceMs(ms);
   const previous = state.budget;
+  state.interrupted = false;
   state.budget = createInterruptBudget(limits.timeoutMs);
   let argument = null;
   try {
@@ -656,6 +657,9 @@ function advanceQuickJS(session: QuickJSSession, ms: number) {
       result.dispose();
     }
   } catch (error) {
+    if (state.interrupted) {
+      state.settleTruncated = true;
+    }
     recordQuickJSAsyncError(
       state,
       limits,
@@ -690,6 +694,7 @@ function drainTimersQuickJS(
     return { fired: 0, truncated: true, pending: 0 };
   }
   const previous = state.budget;
+  state.interrupted = false;
   state.budget = createInterruptBudget(limits.timeoutMs);
   let horizonArgument = null;
   let budgetArgument = null;
@@ -715,6 +720,9 @@ function drainTimersQuickJS(
       result.dispose();
     }
   } catch (error) {
+    if (state.interrupted) {
+      state.settleTruncated = true;
+    }
     recordQuickJSAsyncError(
       state,
       limits,

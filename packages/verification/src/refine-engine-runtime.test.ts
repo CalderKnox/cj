@@ -435,6 +435,139 @@ describe("refine: quickjs microtask settlement respects settleMicrotasks", () =>
   });
 });
 
+describe("fifth audit: stack, timer timeout and function arity boundaries", () => {
+  for (const runtime of RUNTIMES) {
+    it(`${runtime}: serializes Error stacks without invoking guest accessors`, async () => {
+      const sandbox = await createSandbox({ runtime, limits: LIMITS });
+
+      try {
+        const normal = sandbox.evaluate('new Error("normal-boom")');
+
+        expect(normal.ok).toBe(true);
+        expect(recordOf(normal.value).stack).toContain("normal-boom");
+
+        const hostile = sandbox.evaluate(`(function () {
+          globalThis.__cj_stack_touched = 0;
+          var error = new Error("boom");
+          Object.defineProperty(error, "name", {
+            configurable: true,
+            get: function () {
+              globalThis.__cj_stack_touched += 1;
+              return "Spoof";
+            }
+          });
+          Object.defineProperty(error, "stack", {
+            configurable: true,
+            get: function () {
+              globalThis.__cj_stack_touched += 1;
+              return "Spoofed stack";
+            }
+          });
+          return error;
+        })()`);
+
+        expect(hostile.ok).toBe(true);
+        expect(hostile.truncated).toBe(false);
+        expect(hostile.value).toEqual({
+          $type: "error",
+          name: "Error",
+          message: "boom",
+        });
+        expect(sandbox.evaluate("globalThis.__cj_stack_touched").value).toBe(0);
+      } finally {
+        await sandbox.dispose();
+      }
+    });
+
+    it(`${runtime}: classifies timer callback timeouts as hard truncation`, async () => {
+      const healthy = await createSandbox({ runtime, limits: LIMITS });
+
+      try {
+        healthy.evaluate(
+          "setTimeout(function () { globalThis.__cj_done = 1; }, 5); 0"
+        );
+        expect(healthy.advance(5)).toBe(1);
+        const observed = healthy.evaluate("globalThis.__cj_done");
+
+        expect(observed.value).toBe(1);
+        expect(observed.truncated).toBe(false);
+        expect(observed.asyncOnlyTruncated).toBe(false);
+      } finally {
+        await healthy.dispose();
+      }
+
+      const starved = await createSandbox({
+        runtime,
+        limits: { timeoutMs: 80 },
+      });
+
+      try {
+        starved.evaluate("setTimeout(function () { while (true) {} }, 0); 0");
+        expect(starved.advance(10)).toBe(0);
+        const observed = starved.evaluate("0");
+
+        expect(observed.truncated).toBe(true);
+        expect(observed.asyncOnlyTruncated).toBe(false);
+      } finally {
+        await starved.dispose();
+      }
+
+      const drained = await createSandbox({
+        runtime,
+        limits: { timeoutMs: 80 },
+      });
+
+      try {
+        drained.evaluate("setTimeout(function () { while (true) {} }, 0); 0");
+        expect(drained.drain(10, 10).truncated).toBe(true);
+        const observed = drained.evaluate("0");
+
+        expect(observed.truncated).toBe(true);
+        expect(observed.asyncOnlyTruncated).toBe(false);
+      } finally {
+        await drained.dispose();
+      }
+    });
+
+    it(`${runtime}: preserves negative function and accessor arity lengths`, async () => {
+      const sandbox = await createSandbox({ runtime, limits: LIMITS });
+
+      try {
+        const result = sandbox.evaluate(`(function () {
+          var fn = function target() {};
+          Object.defineProperty(fn, "length", { value: -3 });
+          var holder = {};
+          Object.defineProperty(holder, "x", {
+            get: fn,
+            enumerable: false,
+            configurable: false
+          });
+          return { fn: fn, holder: holder };
+        })()`);
+
+        expect(result.ok).toBe(true);
+        expect(result.truncated).toBe(false);
+        expect(result.value).toEqual({
+          fn: { $type: "function", name: "target", length: -3 },
+          holder: {
+            x: {
+              $type: "accessor",
+              get: true,
+              set: false,
+              enumerable: false,
+              configurable: false,
+              getterName: "target",
+              getterLength: -3,
+            },
+          },
+        });
+      } finally {
+        await sandbox.dispose();
+      }
+    });
+  }
+});
+
 describe("refine: post-user-code shim intrinsics resist prototype and global mutation", () => {
   const SERIALIZE_EXPRESSION = `(function () {
     return {

@@ -261,6 +261,43 @@ export const SERIALIZER_SOURCE = String.raw`
     return reflectApply(arrayJoin, kept, ["\n"]);
   }
 
+  // Read the stack descriptor-safely: own data values are recorded, a known
+  // engine stack getter may run, and any guest-defined accessor is skipped.
+  function readTrustedStack(error) {
+    var current = error;
+    for (var depth = 0; depth < 32 && current !== null && current !== undefined; depth++) {
+      var descriptor;
+      try {
+        descriptor = getOwnPropertyDescriptor(current, "stack");
+      } catch (descriptorError) {
+        return null;
+      }
+      if (descriptor) {
+        if ("value" in descriptor) {
+          return typeof descriptor.value === "string" ? descriptor.value : null;
+        }
+        if (
+          typeof trustedStackGetter === "function" &&
+          descriptor.get === trustedStackGetter
+        ) {
+          try {
+            var nativeStack = reflectApply(trustedStackGetter, error, []);
+            return typeof nativeStack === "string" ? nativeStack : null;
+          } catch (stackReadError) {
+            return null;
+          }
+        }
+        return null;
+      }
+      try {
+        current = getPrototypeOf(current);
+      } catch (prototypeError) {
+        return null;
+      }
+    }
+    return null;
+  }
+
   function errorNode(error, state) {
     var rawName = readDataProperty(error, "name");
     var rawMessage = readDataProperty(error, "message");
@@ -271,8 +308,9 @@ export const SERIALIZER_SOURCE = String.raw`
     };
     if (cfg.policy.captureStack) {
       try {
-        if (typeof error.stack === "string") {
-          node.stack = boundProtocolString(scrubStack(error.stack), state);
+        var rawStack = readTrustedStack(error);
+        if (typeof rawStack === "string") {
+          node.stack = boundProtocolString(scrubStack(rawStack), state);
         }
       } catch (ignored) {
         void ignored;

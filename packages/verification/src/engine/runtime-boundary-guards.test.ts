@@ -1750,4 +1750,55 @@ describe("bigint typed-array serialization fidelity", () => {
     expect(quickjs.value).toEqual({ $type: "truncated", reason: "string" });
     expect(vm.value).toEqual(quickjs.value);
   });
+
+  it("accepts negative integer arities and rejects non-integer arities", () => {
+    expect(
+      normalizeResultPayload({
+        node: { type: "function", name: "f", length: -3 },
+        truncated: false,
+      })
+    ).toEqual({
+      value: { $type: "function", name: "f", length: -3 },
+      truncated: false,
+    });
+    expect(
+      normalizeResultPayload({
+        node: {
+          type: "accessor",
+          get: true,
+          set: false,
+          getterName: "g",
+          getterLength: -2,
+        },
+        truncated: false,
+      })
+    ).toEqual({
+      value: {
+        $type: "accessor",
+        get: true,
+        set: false,
+        getterName: "g",
+        getterLength: -2,
+      },
+      truncated: false,
+    });
+    expect(
+      normalizeResultPayload({
+        node: { type: "function", name: "f", length: 1.5 },
+        truncated: false,
+      })
+    ).toEqual({ value: undefined, truncated: true });
+    expect(
+      normalizeResultPayload({
+        node: {
+          type: "accessor",
+          get: true,
+          set: false,
+          getterName: "g",
+          getterLength: -1.5,
+        },
+        truncated: false,
+      })
+    ).toEqual({ value: undefined, truncated: true });
+  });
 });

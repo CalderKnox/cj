@@ -281,6 +281,23 @@ var __cj_helpers = (function () {
     return header + "\n" + reflectApply(arrayJoin, frames, ["\n"]);
   }
 
+  // Capture the engine's own stack accessor before guest code can replace it,
+  // so serialization can read native stacks without invoking guest getters.
+  var trustedStackGetter = null;
+  try {
+    var initialStackDescriptor = isQuickJS
+      ? getOwnPropertyDescriptor(Error.prototype, "stack")
+      : getOwnPropertyDescriptor(new Error(), "stack");
+    if (
+      initialStackDescriptor &&
+      typeof initialStackDescriptor.get === "function"
+    ) {
+      trustedStackGetter = initialStackDescriptor.get;
+    }
+  } catch (initialStackError) {
+    void initialStackError;
+  }
+
   if (cfg.policy.scrubStack) {
     if (isQuickJS) {
       var stackDescriptor = getOwnPropertyDescriptor(Error.prototype, "stack");
@@ -303,11 +320,19 @@ var __cj_helpers = (function () {
           enumerable: false,
           configurable: true
         });
+        trustedStackGetter = normalizedStackGetter;
       }
     } else if (typeof Error.captureStackTrace === "function") {
       var prepareStackTrace = function (error, frames) {
-        var header = error && error.name ? stringFunction(error.name) : "Error";
-        if (error && error.message) header += ": " + stringFunction(error.message);
+        var reportedName = readDataProperty(error, "name");
+        var reportedMessage = readDataProperty(error, "message");
+        var header =
+          typeof reportedName === "string" && reportedName
+            ? reportedName
+            : "Error";
+        if (typeof reportedMessage === "string" && reportedMessage) {
+          header += ": " + reportedMessage;
+        }
         var lines = [header];
         for (var i = 0; i < frames.length; i++) {
           var frame = frames[i];

@@ -337,9 +337,7 @@ function readNumberField(
   if (
     typeof field.value !== "number" ||
     (requireFinite &&
-      (!Number.isFinite(field.value) ||
-        !Number.isInteger(field.value) ||
-        field.value < 0))
+      (!Number.isFinite(field.value) || !Number.isInteger(field.value)))
   ) {
     throw malformed();
   }

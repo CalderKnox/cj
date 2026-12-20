@@ -59,6 +59,7 @@ interface VmAsyncSink {
   readonly markers: readonly GuestMarker[];
   readonly errors: ThrownDescription[];
   dropped: number;
+  hardTruncated: boolean;
 }
 
 const MAX_PROTOTYPE_WALK = 32;
@@ -457,8 +458,10 @@ function pushAsyncError(sink: VmAsyncSink, described: ThrownDescription) {
 function takeAsyncErrors(sink: VmAsyncSink) {
   const errors = sink.errors.splice(0);
   const dropped = sink.dropped;
+  const hardTruncated = sink.hardTruncated;
   sink.dropped = 0;
-  return { errors, dropped };
+  sink.hardTruncated = false;
+  return { errors, dropped, hardTruncated };
 }
 
 function flushPendingAsyncEvents() {
@@ -512,6 +515,7 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
     markers: guestMarkers,
     errors: [],
     dropped: 0,
+    hardTruncated: false,
   };
   acquireAsyncGuard(guestMarkers, asyncSink);
   let disposed = false;
@@ -592,6 +596,9 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
       if (discarded > 0) {
         asyncSink.dropped = Math.min(MAX_ASYNC_ERRORS, discarded);
       }
+      if (taken.hardTruncated) {
+        asyncSink.hardTruncated = true;
+      }
       const error = taken.errors[0] ?? null;
       if (!error) {
         return null;
@@ -606,6 +613,7 @@ const createVmRuntime: RuntimeDescriptor["create"] = async (options) => {
       releaseAsyncGuard(guestMarkers, asyncSink);
       asyncSink.errors.length = 0;
       asyncSink.dropped = 0;
+      asyncSink.hardTruncated = false;
       registeredFilenames.clear();
     },
   };
@@ -711,9 +719,9 @@ function drainVmLogs(session: VmSession) {
 }
 
 function takeBoundedAsyncError(session: VmSession) {
-  const { errors, dropped } = takeAsyncErrors(session.asyncSink);
+  const { errors, dropped, hardTruncated } = takeAsyncErrors(session.asyncSink);
   let asyncError: ThrownDescription | null = null;
-  let truncated = dropped > 0 || errors.length > 1;
+  let truncated = dropped > 0 || errors.length > 1 || hardTruncated;
   let boundedTruncated = false;
   for (const [index, error] of errors.entries()) {
     const bounded = boundThrownDescription(
@@ -728,7 +736,8 @@ function takeBoundedAsyncError(session: VmSession) {
       boundedTruncated = true;
     }
   }
-  const asyncOnly = errors.length === 1 && dropped === 0 && !boundedTruncated;
+  const asyncOnly =
+    errors.length === 1 && dropped === 0 && !boundedTruncated && !hardTruncated;
   return { asyncError, truncated, asyncOnly };
 }
 
@@ -871,6 +880,7 @@ function advanceVm(session: VmSession, ms: number) {
     return 0;
   }
   const delta = normalizeAdvanceMs(ms);
+  const startedAt = process.hrtime.bigint();
   try {
     const value = runWithGuestSink(session.asyncSink, () =>
       callGuarded(
@@ -889,6 +899,9 @@ function advanceVm(session: VmSession, ms: number) {
     }
     return value;
   } catch (error) {
+    if (isHostVmTimeout(error, startedAt, session.limits.timeoutMs)) {
+      session.asyncSink.hardTruncated = true;
+    }
     pushAsyncError(session.asyncSink, describeThrown(error));
     return 0;
   }
@@ -906,6 +919,7 @@ function drainVm(session: VmSession, horizonMs: number, maxCallbacks: number) {
   if (!request) {
     return { fired: 0, truncated: true, pending: 0 };
   }
+  const startedAt = process.hrtime.bigint();
   try {
     const payload = normalizeDrainPayload(
       runWithGuestSink(session.asyncSink, () =>
@@ -920,6 +934,9 @@ function drainVm(session: VmSession, horizonMs: number, maxCallbacks: number) {
     );
     return request.clipped ? { ...payload, truncated: true } : payload;
   } catch (error) {
+    if (isHostVmTimeout(error, startedAt, session.limits.timeoutMs)) {
+      session.asyncSink.hardTruncated = true;
+    }
     pushAsyncError(session.asyncSink, describeThrown(error));
     return { fired: 0, truncated: true, pending: 0 };
   }

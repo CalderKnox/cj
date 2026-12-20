@@ -959,6 +959,8 @@ const evaluate: Evaluate = async (
     vm = await createQuickJSVM({
       memoryLimit: limits.memoryLimitBytes,
       maxStackSize: limits.maxStackSizeBytes,
+      // Decoder results must not depend on the host machine's timezone.
+      timezoneOffset: 0,
       interruptHandler: () => {
         state.ticks += 1;
 

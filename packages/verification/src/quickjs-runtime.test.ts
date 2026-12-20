@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import process from "node:process";
 
 import { createQuickJSSandbox } from "@cj/engine/quickjs-sandbox.js";
 import { createQuickJSVM, loadQuickJSWasm } from "@cj/engine/quickjs-wasi.js";
@@ -178,5 +179,32 @@ describe("quickjs decoder sandbox double-run direct sources", () => {
       error: { message: "nondeterministic direct decoder" },
     });
     expect(sandbox.stats().doubleRun.mismatched).toBe(1);
+  });
+
+  it("decodes local Date values in host-independent UTC", async () => {
+    const savedTimezone = process.env.TZ;
+
+    try {
+      process.env.TZ = "America/New_York";
+      const western = await createQuickJSSandbox({ timeoutMs: 500 });
+      const offsetSource = "new Date(0).getTimezoneOffset()";
+
+      await western.prepare([offsetSource]);
+      expect(western.evaluate(offsetSource)).toEqual({ ok: true, value: 0 });
+
+      process.env.TZ = "Asia/Tokyo";
+      const eastern = await createQuickJSSandbox({ timeoutMs: 500 });
+      const localSource = "new Date(0).getHours()";
+
+      await eastern.prepare([offsetSource, localSource]);
+      expect(eastern.evaluate(offsetSource)).toEqual({ ok: true, value: 0 });
+      expect(eastern.evaluate(localSource)).toEqual({ ok: true, value: 0 });
+    } finally {
+      if (savedTimezone === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = savedTimezone;
+      }
+    }
   });
 });
