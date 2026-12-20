@@ -12,11 +12,11 @@
     "typecheck:check": "tsc -p tsconfig.check.json --pretty false"
   },
   "dependencies": {
-    "@babel/core": "^8.1.7",
-    "@babel/generator": "^8.1.7",
-    "@babel/parser": "^8.1.7",
-    "@babel/traverse": "^8.1.7",
-    "@babel/types": "^8.1.6",
+    "@babel/core": "^8.1.8",
+    "@babel/generator": "^8.1.8",
+    "@babel/parser": "^8.1.8",
+    "@babel/traverse": "^8.1.8",
+    "@babel/types": "^8.1.8",
     "@cj/analysis": "workspace:*",
     "@cj/core": "workspace:*",
     "@cj/engine": "workspace:*",
