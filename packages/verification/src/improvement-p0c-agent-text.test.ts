@@ -602,6 +602,72 @@ with tempfile.TemporaryDirectory() as raw:
 print("ok")
 `;
 
+const AUDIT_EVIDENCE_SCRIPT = String.raw`
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import audit
+
+with tempfile.TemporaryDirectory() as raw:
+    root = Path(raw).resolve()
+    work = root / "work"
+    runs = work / "runs"
+    repo = runs / "run_a"
+    sibling = runs / "run_b"
+    repo.mkdir(parents=True)
+    sibling.mkdir()
+    transcripts = work / "transcripts"
+    transcripts.mkdir()
+    transcript = transcripts / "run_a.jsonl"
+    events = []
+
+    def add(command, output, exit_code=0):
+        events.append({
+            "type": "item.completed",
+            "item": {
+                "type": "command_execution",
+                "command": command,
+                "exit_code": exit_code,
+                "aggregated_output": output,
+            },
+        })
+
+    tree = {
+        "docs/guide.md": "x",
+        "README.md": "x",
+        "packages/cj/README.md": "x",
+        "packages/cj/src/options.ts": "x",
+        "notes.md": "x",
+    }
+    add("cat ../run_b/docs/guide.md", "sibling text")
+    add("cat packages/cj/README.md", "inside text")
+    add("grep -n needle docs/guide.md", "2:needle")
+    add("rg -n needle README.md", "1:needle")
+    add("grep -l needle notes.md", "notes.md")
+    add("grep -n needle packages/cj/src/options.ts", "1:needle")
+    add("grep -n missing docs/guide.md", "", 1)
+    transcript.write_text("\n".join(json.dumps(event) for event in events) + "\n")
+
+    result = audit.audit(repo, tree, transcript, set(tree))
+    assert result["completed"] is False, result
+    assert any("run_b" in item for item in result["suspiciousCommands"]), result
+    assert not any(
+        "packages/cj/README.md" in item for item in result["suspiciousCommands"]
+    ), result
+    assert result["directReadCandidates"] == ["packages/cj/README.md"], result
+    assert result["searchOutputPaths"] == [
+        "README.md",
+        "docs/guide.md",
+        "notes.md",
+        "packages/cj/src/options.ts",
+    ], result
+
+print("ok")
+`;
+
 describe("P0-C agent-text harness safety", () => {
   it("rejects path traversal, symlink escapes and cleanup outside the run root", () => {
     expect(runPython(PATH_SCRIPT)).toBe("ok\n");
@@ -613,5 +679,11 @@ describe("P0-C agent-text harness safety", () => {
 
   it("returns structured per-run failures for malformed records and bounds audit git calls", () => {
     expect(runPython(MALFORMED_SCRIPT).trimEnd().endsWith("ok")).toBe(true);
+  }, 60_000);
+
+  it("flags sibling-tree reads and records single-file search output evidence", () => {
+    expect(runPython(AUDIT_EVIDENCE_SCRIPT).trimEnd().endsWith("ok")).toBe(
+      true
+    );
   }, 60_000);
 });

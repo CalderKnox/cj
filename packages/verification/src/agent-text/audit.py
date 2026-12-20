@@ -510,7 +510,11 @@ def audit(repo, tree, transcript, inventory):
                 str(HERE.parents[3]) in external
                 or str(repo.parent) in external
                 or str(repo.parent.parent) in external
-                or re.search(r"(?:[.][.]/[.][.]/|/private/tmp/(?:claude|cj[-_]))", external)
+                or re.search(
+                    r"(?:[.][.]/[.][.]/|/private/tmp/(?:claude|cj[-_]))",
+                    external,
+                )
+                or re.search(r"(?:^|[\s\\;&|(\"'=])[.][.][/\\]", external)
             )
             if outside and TEXT_OR_HARNESS.search(external):
                 # Reading text or harness files from outside this run contaminates it.
@@ -530,15 +534,27 @@ def audit(repo, tree, transcript, inventory):
                 if re.search(r"(?<![\w./-])(?:[.]/)?" + re.escape(path) + r"(?![\w./-])", command_line)
             }
             referenced.update(mentioned)
+            if SEARCH_COMMAND.search(command_line):
+                if exit_code in (0, None):
+                    matched_paths = set()
+                    for output_line in (aggregated_output or "").splitlines():
+                        if output_line in available:
+                            matched_paths.add(output_line)
+                            continue
+                        name, separator, _rest = output_line.partition(":")
+                        if separator and name in available:
+                            matched_paths.add(name)
+                    if matched_paths:
+                        searched.update(matched_paths)
+                    elif aggregated_output or exit_code == 0:
+                        # Single-file grep/rg (or -h) omits the filename; the
+                        # command line names the only files it could have read.
+                        searched.update(mentioned)
+                continue
             if exit_code not in (0, None) or not aggregated_output:
                 continue
-            if READ_COMMAND.search(command_line) and not SEARCH_COMMAND.search(command_line):
+            if READ_COMMAND.search(command_line):
                 direct.update(mentioned)
-            if SEARCH_COMMAND.search(command_line):
-                searched.update(
-                    path for path in available
-                    if f"{path}:" in aggregated_output
-                )
     return {
         "completed": tokens is not None,
         "usage": tokens,
