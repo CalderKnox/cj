@@ -3530,7 +3530,7 @@ cj:agentTextAuditComponent a cj:Component ;
     rdfs:label "agent-text audit bounded subprocess and atomic writer"@en ;
     rdfs:comment "agent-text standalone audit（P0-C）：audit.py 不导入 safety.py，自有最小环境、路径逃逸 / symlink 拒绝、有界 run_bounded()（超时、共享输出字节预算、POSIX rlimit 与宿主 RSS 轮询）约束 git rev-list / ls-tree；畸形 transcript / grade / inventory 记录按 run 返回结构化结构失败（completed:false / valid:false），不中止整个 audit pool；manipulation() 比较参考树与各条件树并覆盖被删除的非文本路径与相对 sibling 读取；searchOutputPaths 解析单文件 grep / rg 与 -l 输出；write_results() 使用 O_NOFOLLOW 独占写入并拒绝符号链接 results.json；run ID 与子路径经 canonical 校验。"@zh ;
     cj:sourceFile "packages/verification/src/agent-text/audit.py" ;
-    cj:evidence "packages/verification/src/improvement-p0c-agent-text.test.ts covers malformed transcript per-run structured failures, bounded audit git subprocess output / time / memory limits, symlink write-results destination refusal, removed non-text manipulation detection, relative sibling reads, single-file grep / rg search evidence and canonical run id / child path refusal" ;
+    cj:evidence "packages/verification/src/improvement-p0c-agent-text.test.ts checks checkout boundaries and absolute search hits without inferring multiple file matches. packages/verification/src/improvement-p0c-agent-text.test.ts covers malformed transcript per-run structured failures, bounded audit git subprocess output / time / memory limits, symlink write-results destination refusal, removed non-text manipulation detection, relative sibling reads, single-file grep / rg search evidence and canonical run id / child path refusal" ;
     cj:documentedIn cj:engineVerificationDoc .
 
 cj:coverageEvidenceGateComponent a cj:Component ;

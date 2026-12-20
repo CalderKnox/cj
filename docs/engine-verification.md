@@ -236,6 +236,8 @@
 
 ### 6.7 agent-text benchmark 子进程限制（P0-C）
 
+审计按完整目录边界识别本轮工作区，保留同前缀兄弟目录的外部读取证据。搜索结果中的工作区绝对路径按相对路径匹配清单。输出不含文件名时，仅在命令明确提及单个清单文件时推断命中。
+
 `packages/verification/src/agent-text/safety.py` 统一约束 `worker.py`、`grade.py` 与 `prepare.py` 的子进程与清理边界，`packages/verification/src/agent-text/audit.py` 独立提供同等的子进程约束：
 
 - run ID 必须匹配 `^[A-Za-z0-9_-]{1,64}$`；子路径必须落在 run root 内，拒绝 symlink 与路径逃逸；清理只允许落在 run root 内，对 symlink 仅解除链接本身；`open_exclusive_inside()` 与 `audit.write_results()` 使用 `O_NOFOLLOW` 加 `O_EXCL`（或独占截断）写出并拒绝已有 / 符号链接目标；

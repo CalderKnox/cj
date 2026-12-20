@@ -668,6 +668,134 @@ with tempfile.TemporaryDirectory() as raw:
 print("ok")
 `;
 
+const AUDIT_PATH_SCRIPT = String.raw`
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import audit
+
+with tempfile.TemporaryDirectory() as raw:
+    root = Path(raw).resolve()
+    repo = root / "runs" / "run_a"
+    sibling = root / "runs" / "run_a_sibling"
+    repo.mkdir(parents=True)
+    sibling.mkdir()
+    tree = {"docs/guide.md": "x", "docs/other.md": "x"}
+    transcript = root / "t.jsonl"
+
+    def run(commands, output="secret"):
+        events = [{
+            "type": "item.completed",
+            "item": {
+                "type": "command_execution",
+                "command": command,
+                "exit_code": 0,
+                "aggregated_output": output,
+            },
+        } for command in commands]
+        events.append({"type": "turn.completed", "usage": {"total": 1}})
+        transcript.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+        return audit.audit(repo, tree, transcript, set(tree))
+
+    inside = run([f"cat {repo}/docs/guide.md"])
+    assert inside["directReadCandidates"] == ["docs/guide.md"], inside
+    assert inside["mentionedInToolArguments"] == ["docs/guide.md"], inside
+    assert inside["suspiciousCommands"] == [], inside
+
+    outside = run([f"cat {sibling}/docs/guide.md"])
+    assert any(
+        "run_a_sibling" in item for item in outside["suspiciousCommands"]
+    ), outside
+    assert outside["directReadCandidates"] == [], outside
+    assert outside["mentionedInToolArguments"] == [], outside
+
+    assert run([f"cat {repo}@2/docs/guide.md"])["suspiciousCommands"]
+    search = f"rg hit {repo}/docs/guide.md {repo}/docs/other.md"
+    assert run([search], f"{repo}/docs/guide.md:1:hit")["searchOutputPaths"] == ["docs/guide.md"]
+    assert run([search], "hit")["searchOutputPaths"] == []
+    assert run([f"rg hit {repo}/docs/guide.md"], "hit")["searchOutputPaths"] == ["docs/guide.md"]
+
+print("ok")
+`;
+
+const AUDIT_GRADE_SCRIPT = String.raw`
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import audit
+
+TASK = "cli-delimiter"
+audit.starting_tree = lambda repo: {}
+
+def make_work(base, cells):
+    work = base
+    runs = work / "runs"
+    transcripts = work / "transcripts"
+    grades = work / "grades"
+    transcripts.mkdir(parents=True)
+    grades.mkdir()
+    assignments = {"runs": {}}
+    for run_id, (condition, grade) in cells.items():
+        (runs / run_id).mkdir(parents=True)
+        assignments["runs"][run_id] = {"condition": condition, "task": TASK}
+        (transcripts / f"{run_id}.jsonl").write_text(
+            json.dumps({"type": "turn.completed", "usage": {"total": 1}}) + "\n"
+        )
+        (grades / f"{run_id}.json").write_text(json.dumps(grade))
+    (work / "assignments.json").write_text(json.dumps(assignments))
+    (work / "inventory.tsv").write_text(
+        "path\tconditions\tA\tB\tC\nAGENTS.md\tB,C\t\t4\t4\n"
+    )
+    return work
+
+def cells(b_grade, c_grade):
+    return {
+        **{f"b{index}": ("B", b_grade) for index in range(3)},
+        **{f"c{index}": ("C", c_grade) for index in range(3)},
+    }
+
+with tempfile.TemporaryDirectory() as raw:
+    base = Path(raw).resolve()
+    good = make_work(base / "good", cells(
+        {"valid": True, "score": 10},
+        {"valid": True, "score": 0},
+    ))
+    assert audit.main([str(good)]) == 0
+    report = json.loads((good / "results.json").read_text())
+    by_id = {row["id"]: row for row in report["runs"]}
+    assert by_id["b0"]["grade"] == {"valid": True, "score": 10}, by_id["b0"]
+    assert report["selectedCondition"][TASK] == "B", report["selectedCondition"]
+
+    invalid = [
+        ("nan", {"valid": True, "score": float("nan")}),
+        ("bool-score", {"valid": True, "score": True}),
+        ("non-bool-valid", {"valid": "false", "score": 10}),
+    ]
+    for label, bad_grade in invalid:
+        work = make_work(
+            base / label,
+            cells(bad_grade, {"valid": True, "score": 0}),
+        )
+        assert audit.main([str(work)]) == 0
+        report = json.loads((work / "results.json").read_text())
+        by_id = {row["id"]: row for row in report["runs"]}
+        for run_id in ("b0", "b1", "b2"):
+            assert by_id[run_id]["grade"]["valid"] is False, (label, by_id[run_id])
+            assert "reason" in by_id[run_id]["grade"], (label, by_id[run_id])
+        assert report["selectedCondition"][TASK] is None, (
+            label,
+            report["selectedCondition"],
+        )
+
+print("ok")
+`;
+
 describe("P0-C agent-text harness safety", () => {
   it("rejects path traversal, symlink escapes and cleanup outside the run root", () => {
     expect(runPython(PATH_SCRIPT)).toBe("ok\n");
@@ -685,5 +813,13 @@ describe("P0-C agent-text harness safety", () => {
     expect(runPython(AUDIT_EVIDENCE_SCRIPT).trimEnd().endsWith("ok")).toBe(
       true
     );
+  }, 60_000);
+
+  it("records absolute in-run reads and flags shared-prefix sibling paths", () => {
+    expect(runPython(AUDIT_PATH_SCRIPT).trimEnd().endsWith("ok")).toBe(true);
+  }, 60_000);
+
+  it("rejects non-boolean and non-finite audit grade records", () => {
+    expect(runPython(AUDIT_GRADE_SCRIPT).trimEnd().endsWith("ok")).toBe(true);
   }, 60_000);
 });

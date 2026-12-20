@@ -436,10 +436,26 @@ def audit_failure(reason):
     }
 
 
+def _strip_repo_root(text, repo_text):
+    """Remove the run checkout root but never a sibling sharing its prefix."""
+    if not repo_text or repo_text in ("/", "\\"):
+        return text
+    pattern = re.escape(repo_text) + r"(?=$|[/\\\s\x22\x27;&|)])"
+    return re.sub(pattern, "", text)
+
+
+def _repo_relative_command(text, repo_text):
+    """Rewrite absolute paths inside the run checkout to workspace-relative ones."""
+    if not repo_text or repo_text in ("/", "\\"):
+        return text
+    return re.sub(re.escape(repo_text) + r"[/\\]+", "", text)
+
+
 def audit(repo, tree, transcript, inventory):
     direct, searched, referenced, suspicious, tooling = set(), set(), set(), [], []
     command_count = 0
     tokens = None
+    repo_text = str(repo)
     if not transcript.exists():
         return {"completed": False, "directReadCandidates": [], "externalToolingCommands": [],
                 "loggedToolCalls": 0, "mentionedInToolArguments": [], "searchOutputPaths": [],
@@ -505,7 +521,9 @@ def audit(repo, tree, transcript, inventory):
         for segment in re.split(r"\n|;|&&|\|\||\|", command):
             # Dependencies are not text under test: copying them from another
             # checkout is an environment event, not a leak of the text under test.
-            external = re.sub(r"\S*node_modules\S*", " ", segment.replace(str(repo), ""))
+            external = re.sub(
+                r"\S*node_modules\S*", " ", _strip_repo_root(segment, repo_text)
+            )
             outside = (
                 str(HERE.parents[3]) in external
                 or str(repo.parent) in external
@@ -529,15 +547,18 @@ def audit(repo, tree, transcript, inventory):
             for path in tree if path.startswith(".agents/skills/")
         })
         for command_line in re.split(r"\n|;\s+(?=\w)|&&\s+", command):
+            path_line = _repo_relative_command(command_line, repo_text)
             mentioned = {
                 path for path in available
-                if re.search(r"(?<![\w./-])(?:[.]/)?" + re.escape(path) + r"(?![\w./-])", command_line)
+                if re.search(r"(?<![\w./-])(?:[.]/)?" + re.escape(path) + r"(?![\w./-])", path_line)
             }
             referenced.update(mentioned)
             if SEARCH_COMMAND.search(command_line):
                 if exit_code in (0, None):
                     matched_paths = set()
                     for output_line in (aggregated_output or "").splitlines():
+                        if output_line.startswith((repo_text + "/", repo_text + "\\")):
+                            output_line = output_line[len(repo_text) + 1:]
                         if output_line in available:
                             matched_paths.add(output_line)
                             continue
@@ -546,7 +567,7 @@ def audit(repo, tree, transcript, inventory):
                             matched_paths.add(name)
                     if matched_paths:
                         searched.update(matched_paths)
-                    elif aggregated_output or exit_code == 0:
+                    elif len(mentioned) == 1 and (aggregated_output or exit_code == 0):
                         # Single-file grep/rg (or -h) omits the filename; the
                         # command line names the only files it could have read.
                         searched.update(mentioned)
@@ -585,6 +606,16 @@ def manipulation(trees, assignments):
     return not problems, problems
 
 
+def _valid_grade_score(grade):
+    score = grade.get("score") if isinstance(grade, dict) else None
+    return (
+        isinstance(grade, dict)
+        and grade.get("valid") is True
+        and type(score) in (int, float)
+        and math.isfinite(score)
+    )
+
+
 def scorecard(rows, task, protocol):
     result = {}
     for condition in protocol["conditions"]:
@@ -592,7 +623,7 @@ def scorecard(rows, task, protocol):
             row["grade"]["score"] for row in rows
             if row["condition"] == condition and row["task"] == task
             and row["audit"]["completed"] and not row["audit"]["suspiciousCommands"]
-            and row["grade"].get("valid")
+            and _valid_grade_score(row["grade"])
         ]
         needed = protocol["replicatesPerCondition"]
         result[condition] = {
@@ -702,10 +733,18 @@ def main(argv=None):
                     grade = json.loads(grade_file.read_text())
                     if not isinstance(grade, dict):
                         raise ValueError("grade record must be a JSON object")
-                    if grade.get("valid") and not isinstance(
-                        grade.get("score"), (int, float)
-                    ):
-                        raise ValueError("valid grade record needs a numeric score")
+                    valid = grade.get("valid")
+                    if valid is not None and not isinstance(valid, bool):
+                        raise ValueError("grade record valid must be a boolean")
+                    if valid is True:
+                        score = grade.get("score")
+                        if (
+                            type(score) not in (int, float)
+                            or not math.isfinite(score)
+                        ):
+                            raise ValueError(
+                                "valid grade record needs a finite numeric score"
+                            )
                 else:
                     grade = {}
             except (ValueError, OSError, json.JSONDecodeError, TypeError) as error:
