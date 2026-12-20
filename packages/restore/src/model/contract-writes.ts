@@ -1,9 +1,12 @@
-import type { NodePath } from "@babel/traverse";
+import type { Binding, NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 
 import { isCjsExportTarget, isGlobalMemberTarget } from "./contract-targets.js";
 import type { ContractExportCallTarget } from "./contract-targets.js";
-import type { InternalBindingSafety } from "./contract-types.js";
+import type {
+  InternalBindingPermission,
+  InternalBindingSafety,
+} from "./contract-types.js";
 
 type SafetyFlag = keyof InternalBindingSafety;
 
@@ -19,6 +22,55 @@ export interface ExportCallMarks {
 
 /** 调用实参 NodePath 列表。 */
 export type ExportCallArguments = readonly (NodePath | null | undefined)[];
+
+/** 收集计划中新增（且非删除）的内部绑定名。 */
+export function addedInternalBindingNames(
+  plan: Map<string, InternalBindingPermission> | null
+) {
+  const added = new Set<string>();
+  for (const [name, permission] of plan ?? []) {
+    if (permission.added && !permission.removed) {
+      added.add(name);
+    }
+  }
+  return added;
+}
+
+/** 局部绑定是否只别名到计划新增的内部绑定（避免把生成的模块别名误判为导出）。 */
+export function isLocalAddedAlias(
+  binding: Binding,
+  aliasNames: readonly string[],
+  addedNames: ReadonlySet<string>
+) {
+  return (
+    !binding.scope.path.isProgram() &&
+    aliasNames.length > 0 &&
+    aliasNames.every((aliasName) => addedNames.has(aliasName))
+  );
+}
+
+/** 提取 `.call` / `.apply` 包装调用的实际参数；无法静态展开时返回 null。 */
+export function wrappedCallArguments(
+  method: string | null,
+  args: ExportCallArguments
+) {
+  if (method === "call") {
+    return args.slice(1);
+  }
+  if (method !== "apply") {
+    return null;
+  }
+  const list = args[1];
+  if (!list?.isArrayExpression()) {
+    return null;
+  }
+  const elements = list.get("elements");
+  if (elements.some((element) => !element || element.isSpreadElement())) {
+    return null;
+  }
+  // SAFETY: the guard above rejects null and spread elements.
+  return elements as ExportCallArguments;
+}
 
 /** 按导出 / 宿主观察两侧标记调用值参数与键参数。 */
 export function markExportCallSides(

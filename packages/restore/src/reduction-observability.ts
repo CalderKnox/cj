@@ -4,6 +4,7 @@ import * as t from "@babel/types";
 import { staticDescriptorObject } from "@cj/core/utils/globals-dynamic-code.js";
 import { collectGlobalTaint } from "@cj/core/utils/globals.js";
 
+import { isGlobalReceiver } from "./model/contract-targets.js";
 import {
   objectAssignSourceProperties,
   staticKeyValue,
@@ -505,16 +506,17 @@ function recordBuiltinAccessorCall(
   const { callee, arguments: args } = path.node;
   const method = staticCalleeName(callee);
   const receiver =
-    (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) &&
-    t.isIdentifier(callee.object)
-      ? callee.object.name
+    t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)
+      ? callee.object
       : null;
-  if (!receiver || path.scope.getBinding(receiver)) {
+  if (!receiver || !method) {
     return;
   }
+  const isReceiver = (name: string) =>
+    isGlobalReceiver(receiver, path.scope, name);
   const caller = context.stack.at(-1) ?? null;
   const start = path.node.start;
-  if (method === "assign" && receiver === "Object") {
+  if (method === "assign" && isReceiver("Object")) {
     const target = resolveAccessorTarget(args[0], path.scope);
     if (target) {
       for (const property of objectAssignSourceProperties(args)) {
@@ -539,7 +541,7 @@ function recordBuiltinAccessorCall(
     }
     return;
   }
-  if (method === "set" && receiver === "Reflect") {
+  if (method === "set" && isReceiver("Reflect")) {
     const target = resolveAccessorTarget(args[0], path.scope);
     if (target) {
       const key = staticKeyValue(args[1]);
@@ -551,7 +553,7 @@ function recordBuiltinAccessorCall(
     }
     return;
   }
-  if (method === "get" && receiver === "Reflect") {
+  if (method === "get" && isReceiver("Reflect")) {
     const target = resolveAccessorTarget(args[0], path.scope);
     if (target) {
       const key = staticKeyValue(args[1]);
@@ -563,14 +565,14 @@ function recordBuiltinAccessorCall(
     }
     return;
   }
-  if ((method === "values" || method === "entries") && receiver === "Object") {
+  if ((method === "values" || method === "entries") && isReceiver("Object")) {
     const source = resolveAccessorTarget(args[0], path.scope);
     if (source) {
       pushAllAccessorKeys(context, source, start, "get");
     }
     return;
   }
-  if (method === "stringify" && receiver === "JSON") {
+  if (method === "stringify" && isReceiver("JSON")) {
     const source = resolveAccessorTarget(args[0], path.scope);
     if (source) {
       pushAllAccessorKeys(context, source, start, "get");

@@ -147,6 +147,10 @@ function contractAst(code: string) {
   });
 }
 
+function moduleAst(code: string) {
+  return parse(code, { sourceType: "module" });
+}
+
 function checkRemoved(
   inputCode: string,
   outputCode: string,
@@ -160,6 +164,31 @@ function checkRemoved(
     null,
     options
   );
+}
+
+function expectRefusedRemoval(
+  before: string,
+  after: string,
+  removed: readonly string[],
+  reason: string
+) {
+  const result = checkRemoved(before, after, removed);
+
+  expect(result.ok, before).toBe(false);
+  expect(result.failure, before).toMatchObject({
+    check: "internalBindings",
+    reason,
+  });
+}
+
+function expectAcceptedRemoval(
+  input: string,
+  output: string,
+  removed: readonly string[] = ["hidden"]
+) {
+  const result = checkRemoved(input, output, removed);
+
+  expect(result.ok, input).toBe(true);
 }
 
 type AuditValue =
@@ -970,5 +999,293 @@ describe("reduction observability · hidden accessor closure", () => {
     expect(startsFor(dynamicField)).toContain(
       dynamicField.indexOf("trigger();")
     );
+  });
+});
+
+describe("contract safety · destructuring defaults, rest and loop aliases", () => {
+  it("refuses defaulted global aliases", () => {
+    expectRefusedRemoval(
+      `let hidden = 1;
+       const { Object: O = globalThis.Object } = {};
+       O.defineProperty(module.exports, "leak", { value: hidden });`,
+      `const { Object: O = globalThis.Object } = {};
+       O.defineProperty(module.exports, "leak", { value: 1 });`,
+      ["hidden"],
+      "internal-binding-exported"
+    );
+    expectRefusedRemoval(
+      `let hidden = 1;
+       const { eval: e = globalThis.eval } = {};
+       e("hidden");`,
+      `const { eval: e = globalThis.eval } = {};
+       e("hidden");`,
+      ["hidden"],
+      "internal-binding-dynamic-read"
+    );
+  });
+
+  it("refuses rest global and for-of aliases", () => {
+    expectRefusedRemoval(
+      `let hidden = 1;
+       const { ...g } = globalThis;
+       g.leak = hidden;`,
+      `const { ...g } = globalThis;
+       g.leak = 1;`,
+      ["hidden"],
+      "internal-binding-host-observed"
+    );
+    for (const [before, after, reason] of [
+      [
+        "let hidden = 1; let a; for (a of [hidden]) {} globalThis.leak = a;",
+        "let a; for (a of [1]) {} globalThis.leak = a;",
+        "internal-binding-host-observed",
+      ],
+      [
+        "let hidden = 1; let a; for (a of [hidden]) {} module.exports = a;",
+        "let a; for (a of [1]) {} module.exports = a;",
+        "internal-binding-exported",
+      ],
+      [
+        "let hidden = 1; let g; for (g of [globalThis]) {} g.leak = hidden;",
+        "let g; for (g of [globalThis]) {} g.leak = 1;",
+        "internal-binding-host-observed",
+      ],
+    ] as const) {
+      expectRefusedRemoval(before, after, ["hidden"], reason);
+    }
+  });
+
+  it("accepts defaulted and loop aliases unrelated to the removed binding", () => {
+    for (const [before, after] of [
+      [
+        `let hidden = 1;
+         const { Object: O = globalThis.Object } = {};
+         O.defineProperty({}, "x", { value: 1 });`,
+        `const { Object: O = globalThis.Object } = {};
+         O.defineProperty({}, "x", { value: 1 });`,
+      ],
+      [
+        "let hidden = 1; let a; for (a of [2]) {} globalThis.leak = a;",
+        "let a; for (a of [2]) {} globalThis.leak = a;",
+      ],
+    ] as const) {
+      expectAcceptedRemoval(before, after);
+    }
+  });
+});
+
+describe("contract safety · non-program alias expansion", () => {
+  it("refuses exporting or host observation through a function-local alias", () => {
+    expectRefusedRemoval(
+      `let hidden = 1;
+       function leak() {
+         const alias = hidden;
+         module.exports.x = alias;
+       }`,
+      `function leak() {
+         const alias = 1;
+         module.exports.x = alias;
+       }`,
+      ["hidden"],
+      "internal-binding-exported"
+    );
+    expectRefusedRemoval(
+      `let hidden = 1;
+       function expose() {
+         let alias;
+         alias = hidden;
+         globalThis.x = alias;
+       }`,
+      `function expose() {
+         let alias;
+         alias = 1;
+         globalThis.x = alias;
+       }`,
+      ["hidden"],
+      "internal-binding-host-observed"
+    );
+  });
+
+  it("accepts unrelated and shadowed function-local aliases", () => {
+    for (const [input, output] of [
+      [
+        `let hidden = 1;
+         function leak() {
+           const alias = 2;
+           module.exports.x = alias;
+         }`,
+        `function leak() {
+           const alias = 2;
+           module.exports.x = alias;
+         }`,
+      ],
+      [
+        `let hidden = 1;
+         function leak(hidden) {
+           module.exports.x = hidden;
+         }`,
+        `function leak(hidden) {
+           module.exports.x = hidden;
+         }`,
+      ],
+    ] as const) {
+      expectAcceptedRemoval(input, output);
+    }
+  });
+});
+
+describe("contract safety · ESM named export closure", () => {
+  function checkModuleRemoved(
+    inputCode: string,
+    outputCode: string,
+    removed: readonly string[]
+  ) {
+    const options = { internalBindings: { removed } };
+
+    return checkContract(
+      buildContract(moduleAst(inputCode), options),
+      moduleAst(outputCode),
+      null,
+      options
+    );
+  }
+
+  it("refuses removing a binding referenced by an exported alias or declaration", () => {
+    for (const [before, after] of [
+      [
+        "let hidden = 1; const alias = hidden; export { alias };",
+        "const alias = 1; export { alias };",
+      ],
+      [
+        "let hidden = 1; export const alias = hidden;",
+        "export const alias = 1;",
+      ],
+    ] as const) {
+      const result = checkModuleRemoved(before, after, ["hidden"]);
+
+      expect(result.ok, before).toBe(false);
+      expect(result.failure, before).toMatchObject({
+        check: "internalBindings",
+        reason: "internal-binding-exported",
+      });
+    }
+  });
+
+  it("accepts removing a binding unrelated to an ESM export", () => {
+    const result = checkModuleRemoved(
+      "let hidden = 1; const alias = 2; export { alias };",
+      "const alias = 2; export { alias };",
+      ["hidden"]
+    );
+
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe("contract safety · reflection export call wrappers", () => {
+  it("refuses exporting through call/apply wrapped reflection methods", () => {
+    for (const [before, after, reason] of [
+      [
+        `let hidden = 1;
+         Object.defineProperty.call(Object, module.exports, "leak", {
+           value: hidden,
+         });`,
+        `Object.defineProperty.call(Object, module.exports, "leak", {
+           value: 1,
+         });`,
+        "internal-binding-exported",
+      ],
+      [
+        `let hidden = 1;
+         Reflect.set.apply(Reflect, [globalThis, "leak", hidden]);`,
+        `Reflect.set.apply(Reflect, [globalThis, "leak", 1]);`,
+        "internal-binding-host-observed",
+      ],
+    ] as const) {
+      expectRefusedRemoval(before, after, ["hidden"], reason);
+    }
+  });
+
+  it("accepts wrapper calls targeting a local object", () => {
+    expectAcceptedRemoval(
+      `let hidden = 1;
+       Object.defineProperty.call(Object, {}, "x", { value: hidden });`,
+      `Object.defineProperty.call(Object, {}, "x", { value: 1 });`
+    );
+  });
+});
+
+describe("contract safety · update and delete write targets", () => {
+  it("refuses removing computed keys written through module.exports", () => {
+    for (const [before, after] of [
+      [`let key = "x"; module.exports[key]++;`, `module.exports["x"]++;`],
+      [`let key = "x"; ++module.exports[key];`, `++module.exports["x"];`],
+      [
+        `let key = "x"; delete module.exports[key];`,
+        `delete module.exports["x"];`,
+      ],
+    ] as const) {
+      expectRefusedRemoval(before, after, ["key"], "internal-binding-exported");
+    }
+  });
+
+  it("accepts update and delete targets on local objects", () => {
+    for (const [before, after] of [
+      [
+        `let key = "x"; let local = {}; local[key]++;`,
+        `let local = {}; local["x"]++;`,
+      ],
+      [
+        `let key = "x"; let local = {}; delete local[key];`,
+        `let local = {}; delete local["x"];`,
+      ],
+    ] as const) {
+      expectAcceptedRemoval(before, after, ["key"]);
+    }
+  });
+});
+
+describe("reduction observability · aliased builtin receivers", () => {
+  const holder = [
+    "var sink = {};",
+    "var holder = {",
+    "  get trap() {",
+    '    Object.defineProperty(sink, "secret", { value: 1 });',
+    "    return 2;",
+    "  },",
+    "};",
+  ];
+
+  it("tracks hidden accessors through aliased Object, Reflect and JSON receivers", () => {
+    for (const [alias, trigger] of [
+      ["const O = Object;", "return O.values(holder);"],
+      ["const R = Reflect;", 'return R.get(holder, "trap");'],
+      ["const J = globalThis.JSON;", "return J.stringify(holder);"],
+    ] as const) {
+      const code = [
+        ...holder,
+        alias,
+        `function trigger() { ${trigger} }`,
+        "trigger();",
+        '"done";',
+      ].join("\n");
+      const { starts } = collectUnobservableEffectStarts(contractAst(code));
+
+      expect(starts, alias).toContain(code.indexOf("trigger();"));
+    }
+  });
+
+  it("accepts aliased builtin reads on objects without accessors", () => {
+    const code = [
+      ...holder,
+      "var plain = { value: 1 };",
+      "const O = Object;",
+      "function trigger() { return O.values(plain); }",
+      "trigger();",
+      '"done";',
+    ].join("\n");
+    const { starts } = collectUnobservableEffectStarts(contractAst(code));
+
+    expect(starts).not.toContain(code.indexOf("trigger();"));
   });
 });

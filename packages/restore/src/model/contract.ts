@@ -13,7 +13,7 @@ import {
   isGlobalReceiver,
   isGlobalTarget,
   staticMemberName,
-  violationAssignmentForBinding,
+  violationValuePath,
 } from "./contract-targets.js";
 import type { ContractExportCallTarget } from "./contract-targets.js";
 import type {
@@ -32,10 +32,13 @@ import type {
   ModuleLinkageEntry,
 } from "./contract-types.js";
 import {
+  addedInternalBindingNames,
+  isLocalAddedAlias,
   markAssignmentSafety,
   markExportCallSides,
   markResolvedExportCalls,
   markWriteTargets,
+  wrappedCallArguments,
 } from "./contract-writes.js";
 import type { ExportCallMarks } from "./contract-writes.js";
 
@@ -176,7 +179,7 @@ function buildContractDetails(
     contract.internalBindingFacts = {
       sourceType: ast.program.sourceType,
       kinds: Object.fromEntries(kinds),
-      safety: collectInternalBindingSafety(ast, names),
+      safety: collectInternalBindingSafety(ast, names, plan),
       permissions: Object.fromEntries(plan),
     };
   }
@@ -635,16 +638,21 @@ function collectAliasNames(
     collect(declaratorInitPath(binding.path));
   }
   for (const violation of binding.constantViolations) {
-    const assignment = violationAssignmentForBinding(violation, binding);
-    if (assignment) {
-      collect(assignmentRightPath(assignment));
+    const valuePath = violationValuePath(violation, binding);
+    if (valuePath) {
+      collect(valuePath);
     }
   }
   return [...found];
 }
 
-function collectInternalBindingSafety(ast: File, names: readonly string[]) {
+function collectInternalBindingSafety(
+  ast: File,
+  names: readonly string[],
+  plan: Map<string, InternalBindingPermission> | null
+) {
   const nameSet = new Set(names);
+  const addedNames = addedInternalBindingNames(plan);
   const classifyReflection = createReflectionReadClassifier(ast);
   const classifyExportCall = createExportCallClassifier(ast);
   const safety: Record<string, InternalBindingSafety> = Object.fromEntries(
@@ -690,13 +698,16 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
       return;
     }
     const binding = nodePath.scope.getBinding(name);
-    if (!binding || !binding.scope.path.isProgram()) {
+    if (!binding) {
       return;
     }
-    for (const aliasName of aliasNamesFor(binding)) {
-      mark(aliasName, flag);
+    const aliasNames = aliasNamesFor(binding);
+    if (!isLocalAddedAlias(binding, aliasNames, addedNames)) {
+      for (const aliasName of aliasNames) {
+        mark(aliasName, flag);
+      }
+      expandBinding(binding, flag);
     }
-    expandBinding(binding, flag);
   };
   const markReferences = (
     nodePath: NodePath | null | undefined,
@@ -747,13 +758,9 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
       markReferencesExported(bindingPath);
     }
     for (const violation of binding.constantViolations) {
-      const assignment = violationAssignmentForBinding(violation, binding);
-      if (assignment) {
-        markExportedExpression(
-          assignmentRightPath(assignment),
-          seen,
-          depth + 1
-        );
+      const valuePath = violationValuePath(violation, binding);
+      if (valuePath) {
+        markExportedExpression(valuePath, seen, depth + 1);
       }
     }
   };
@@ -829,13 +836,21 @@ function collectInternalBindingSafety(ast: File, names: readonly string[]) {
       markGlobalMemberRead(path, nameSet, mark, markAll);
     },
     ExportNamedDeclaration(path) {
-      markExportNamedSafety(path, nameSet, mark);
+      markExportNamedSafety(path, nameSet, mark, markReferencesExported);
     },
     ExportDefaultDeclaration(path) {
       markExportDefaultSafety(path, nameSet, mark, markReferencesExported);
     },
     AssignmentExpression(path) {
       markAssignmentSafety(path, exportCallMarks);
+    },
+    UpdateExpression(path) {
+      markWriteTargets(path.get("argument"), [], path, exportCallMarks);
+    },
+    UnaryExpression(path) {
+      if (path.node.operator === "delete") {
+        markWriteTargets(path.get("argument"), [], path, exportCallMarks);
+      }
     },
     ForInStatement(path) {
       markWriteTargets(
@@ -895,6 +910,27 @@ function markExportCallSafety(
   }
   const receiver = calleePath.node.object;
   const method = staticMemberName(callee);
+  if (method === "call" || method === "apply") {
+    const resolved = classifyExportCall(path);
+    if (resolved.length > 0) {
+      const effective = wrappedCallArguments(method, args);
+      const effectiveTarget = effective?.[0]?.node;
+      const effectiveCjs = isCjsExportTarget(effectiveTarget, path.scope);
+      const effectiveGlobal = isGlobalTarget(effectiveTarget, path);
+      if (effective && (effectiveCjs || effectiveGlobal)) {
+        markResolvedExportCalls(
+          resolved,
+          effective,
+          effectiveCjs,
+          effectiveGlobal,
+          marks
+        );
+      } else if (!effective) {
+        markExportCallSides(args, [], true, true, marks);
+      }
+      return;
+    }
+  }
   if (!method) {
     const globalReceiver =
       isGlobalReceiver(receiver, path.scope, "Object") ||
@@ -981,9 +1017,9 @@ function createBindingExpander(markReferences: SafetyMarkReferences) {
       markReferences(bindingPath, flag);
     }
     for (const violation of binding.constantViolations) {
-      const assignment = violationAssignmentForBinding(violation, binding);
-      if (assignment) {
-        markReferences(assignmentRightPath(assignment), flag);
+      const valuePath = violationValuePath(violation, binding);
+      if (valuePath) {
+        markReferences(valuePath, flag);
       }
     }
   };
@@ -1015,7 +1051,8 @@ function markGlobalMemberRead(
 function markExportNamedSafety(
   path: NodePath<t.ExportNamedDeclaration>,
   nameSet: ReadonlySet<string>,
-  mark: SafetyMark
+  mark: SafetyMark,
+  markReferencesExported: SafetyMarkExported
 ) {
   for (const specifier of path.node.specifiers) {
     const local =
@@ -1026,12 +1063,21 @@ function markExportNamedSafety(
       mark(local, "exported");
     }
   }
+  if (!path.node.source) {
+    for (const specifierPath of path.get("specifiers")) {
+      if (specifierPath.isExportSpecifier()) {
+        markReferencesExported(specifierPath.get("local"));
+      }
+    }
+  }
   if (path.node.declaration) {
     for (const name of declarationNames(path.node.declaration)) {
       if (nameSet.has(name)) {
         mark(name, "exported");
       }
     }
+    // SAFETY: the declaration guard above guarantees this child path exists.
+    markReferencesExported(path.get("declaration") as NodePath);
   }
 }
 
@@ -1058,9 +1104,6 @@ function markExportDefaultSafety(
 // SAFETY: VariableDeclarator.init is always a child NodePath.
 const declaratorInitPath = (path: NodePath) =>
   path.isVariableDeclarator() ? (path.get("init") as NodePath) : null;
-// SAFETY: AssignmentExpression.right is always a child NodePath.
-const assignmentRightPath = (assignment: NodePath<t.AssignmentExpression>) =>
-  assignment.get("right") as NodePath;
 function isUnboundIdentifier(
   node: t.Node | null | undefined,
   path: NodePath,

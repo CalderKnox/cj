@@ -30,6 +30,21 @@ export const violationAssignmentForBinding: (
   return violation;
 };
 
+/** Resolve the value expression path introduced by an assignment / loop violation. */
+export const violationValuePath: (
+  violation: NodePath,
+  binding: Binding
+) => NodePath | null = (violation, binding) => {
+  if (violation.isAssignmentExpression()) {
+    const assignment = violationAssignmentForBinding(violation, binding);
+    return assignment ? assignment.get("right") : null;
+  }
+  if (violation.isForOfStatement() || violation.isForInStatement()) {
+    return violation.get("right");
+  }
+  return null;
+};
+
 function unwrapExpression(node: t.Node | null | undefined = null) {
   let current = node;
   while (current && t.isParenthesizedExpression(current)) {
@@ -116,6 +131,15 @@ function collectPatternAliasValues(
   }
   if (t.isAssignmentPattern(pattern)) {
     collectPatternAliasValues(pattern.left, name, source, root, path, values);
+    // A missing destructured property falls back to the default expression.
+    collectPatternAliasValues(
+      pattern.left,
+      name,
+      pattern.right,
+      pattern.right,
+      path,
+      values
+    );
     return;
   }
   if (t.isRestElement(pattern)) {
@@ -178,6 +202,63 @@ function collectPatternAliasValues(
   }
 }
 
+function forOfAliasValues(
+  violation: NodePath<t.ForOfStatement>,
+  name: string,
+  values: AliasValue[]
+) {
+  const right = unwrapExpression(violation.node.right);
+  if (!right) {
+    return;
+  }
+  const elements = t.isArrayExpression(right) ? right.elements : [right];
+  const left = violation.node.left;
+  for (const element of elements) {
+    if (!element || !t.isExpression(element)) {
+      continue;
+    }
+    if (t.isIdentifier(left)) {
+      if (left.name === name) {
+        values.push({ node: element, path: violation });
+      }
+    } else if (!t.isVariableDeclaration(left)) {
+      collectPatternAliasValues(
+        left,
+        name,
+        element,
+        element,
+        violation,
+        values
+      );
+    }
+  }
+}
+
+function violationAliasValues(
+  violation: NodePath,
+  binding: Binding,
+  name: string
+) {
+  const values: AliasValue[] = [];
+  if (violation.isForOfStatement()) {
+    forOfAliasValues(violation, name, values);
+    return values;
+  }
+  const assignment = violationAssignmentForBinding(violation, binding);
+  if (!assignment?.node.right) {
+    return values;
+  }
+  const { left, right } = assignment.node;
+  if (t.isIdentifier(left)) {
+    if (left.name === name) {
+      values.push({ node: right, path: assignment });
+    }
+  } else {
+    collectPatternAliasValues(left, name, right, right, assignment, values);
+  }
+  return values;
+}
+
 function bindingAliasValues(binding: Binding) {
   const values: AliasValue[] = [];
   const name = binding.identifier?.name;
@@ -196,18 +277,7 @@ function bindingAliasValues(binding: Binding) {
     }
   }
   for (const violation of binding.constantViolations) {
-    const assignment = violationAssignmentForBinding(violation, binding);
-    if (!assignment?.node.right) {
-      continue;
-    }
-    const { left, right } = assignment.node;
-    if (t.isIdentifier(left)) {
-      if (left.name === name) {
-        values.push({ node: right, path: assignment });
-      }
-    } else {
-      collectPatternAliasValues(left, name, right, right, assignment, values);
-    }
+    values.push(...violationAliasValues(violation, binding, name));
   }
   return values;
 }
@@ -343,13 +413,10 @@ function isGlobalObjectExpression(
 
 function bindingAliasesGlobalObject(binding: Binding, seen: Set<Binding>) {
   for (const value of bindingAliasValues(binding)) {
+    const root = value.node ?? value.wildcardRoot;
     if (
-      value.node &&
-      isGlobalObjectExpression(
-        value.node,
-        lookupForPath(value.path),
-        new Set(seen)
-      )
+      root &&
+      isGlobalObjectExpression(root, lookupForPath(value.path), new Set(seen))
     ) {
       return true;
     }
