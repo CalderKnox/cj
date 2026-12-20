@@ -347,6 +347,21 @@ function methodKeyName(key: t.ObjectProperty["key"]) {
   return null;
 }
 
+/** 计算属性名在外层求值，只有参数和方法体引入新的 this 和 arguments。 */
+function skipNestedFunctionScope(inner: NodePath<t.Function>) {
+  if (inner.isArrowFunctionExpression()) {
+    return;
+  }
+
+  if (inner.isObjectMethod() || inner.isClassMethod()) {
+    inner.skipKey("params");
+    inner.skipKey("body");
+    return;
+  }
+
+  inner.skip();
+}
+
 /**
  * 方法体不得通过 `this` 观察对象上任何函数成员的身份。
  *
@@ -368,11 +383,7 @@ function methodBodySafe(
   let unsafe: string | null = null;
 
   valuePath.traverse({
-    Function(inner) {
-      if (!inner.isArrowFunctionExpression()) {
-        inner.skip();
-      }
-    },
+    Function: skipNestedFunctionScope,
     Super(superPath) {
       // 对象方法（getter / setter / 普通方法）的 `super` 沿对象原型查找：
       // 原型方法可能以 `this.a` 观察被转换函数，或 `super` 调用本身把
@@ -1033,11 +1044,7 @@ function argumentsExposureReason(valuePath: NodePath<t.FunctionExpression>) {
   let unsafe: string | null = null;
 
   valuePath.traverse({
-    Function(inner) {
-      if (!inner.isArrowFunctionExpression()) {
-        inner.skip();
-      }
-    },
+    Function: skipNestedFunctionScope,
     Identifier(identifierPath) {
       if (identifierPath.node.name !== "arguments") {
         return;

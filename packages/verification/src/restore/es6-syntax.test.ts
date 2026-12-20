@@ -333,6 +333,17 @@ const ACCEPT_CASES: readonly AcceptCase[] = [
     },
   },
   {
+    name: "nested computed method keeps its own receiver in the body",
+    input:
+      "(function () { const o = { x: 'b', a: function () { return { [this.x]() { return typeof this.a; } }.b(); } }; return o.a(); })();",
+    kind: "shorthand-property",
+    check: "local-method-identity",
+    code: "method-shorthand",
+    expect(code) {
+      expect(code).not.toContain("a: function");
+    },
+  },
+  {
     name: "method keeps other this properties",
     input:
       "(function () { const o = { x: 1, a: function () { return this.x + 1; } }; return o.a(); })();",
@@ -850,6 +861,24 @@ const REFUSE_CASES = [
     kind: "shorthand-property",
     check: "identity",
     code: "method-self-reference",
+    retain: "a: function",
+  },
+  {
+    name: "computed object method key observes outer function prototype",
+    input:
+      "(function () { const o = { a: function () { return Object.keys({ [typeof this.a.prototype]() {} })[0]; } }; return o.a(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "method-self-reference",
+    retain: "a: function",
+  },
+  {
+    name: "computed class method key observes outer arguments.callee",
+    input:
+      "(function () { const o = { a: function () { class C { [typeof arguments.callee.prototype]() {} } return 'object' in C.prototype; } }; return o.a(); })();",
+    kind: "shorthand-property",
+    check: "identity",
+    code: "arguments-callee",
     retain: "a: function",
   },
   {
