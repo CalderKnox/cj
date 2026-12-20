@@ -881,3 +881,137 @@ describe("CJIR v2 export declaration evaluation", () => {
     ).not.toEqual({ ok: true, value: 0 });
   });
 });
+
+describe("CJIR v2 compound member assignment semantics", () => {
+  it("does not treat a compound member assignment result as the right operand", () => {
+    const compound = analyze(
+      "let r=0; const o={p:-1}; if ((o.p += 1)) { r=1; } else { r=2; } r;"
+    );
+
+    expect(
+      constantAt(compound.flow, lastRead(compound.module, "r")).ok,
+      "compound result must stay unknown"
+    ).toBe(false);
+
+    for (const [code, expected] of [
+      ["let r=0; const o={p:0}; if ((o.p = 1)) { r=1; } else { r=2; } r;", 1],
+      ["let r=0; const o={p:0}; if ((o.p = 0)) { r=1; } else { r=2; } r;", 2],
+    ] as const) {
+      const { module, flow } = analyze(code);
+
+      expect(constantAt(flow, lastRead(module, "r")), code).toEqual({
+        ok: true,
+        value: expected,
+      });
+    }
+  });
+
+  it("reads a compound member target getter before the right side", () => {
+    const prefix =
+      "let x=1; let y=0; const o={get p(){x=2; return 0}, set p(v){}}; ";
+    const compound = analyze(`${prefix} o.p += (y = x); y;`);
+
+    expect(
+      constantAt(compound.flow, lastRead(compound.module, "y")).ok,
+      "getter may mutate x before the right side reads it"
+    ).toBe(false);
+
+    const simple = analyze(`${prefix} o.p = (y = x); y;`);
+
+    expect(constantAt(simple.flow, lastRead(simple.module, "y"))).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  it("routes compound identifier coercion throws into catch", () => {
+    const code =
+      'let y=0; let x=1; try { x += { "valueOf"() { throw 1; } }; } catch (e) { y=1; } y;';
+    const { module, flow } = analyze(code);
+    const catchWrite = module.ops.find(
+      (op) =>
+        op.name === "jsir.assignment_expression" &&
+        op.attributes.operator === "="
+    );
+
+    if (!catchWrite) {
+      throw new Error("fixture has no catch assignment");
+    }
+
+    expect(flow.states.has(pointOf(catchWrite))).toBe(true);
+    expect(constantAt(flow, lastRead(module, "y")).ok).toBe(false);
+
+    const finallyPath = analyze(
+      "let x=1; try { x += 1; } finally { x = 2; } x;"
+    );
+
+    expect(
+      constantAt(finallyPath.flow, lastRead(finallyPath.module, "x"))
+    ).toEqual({ ok: true, value: 2 });
+  });
+});
+
+describe("CJIR v2 logical assignment short-circuiting", () => {
+  it("skips and takes logical assignment right sides by operator", () => {
+    const cases = [
+      ["let x=0; x ||= 2; x;", "x", 2],
+      ["let x=1; x ||= 2; x;", "x", 1],
+      ["let x=1; x &&= 2; x;", "x", 2],
+      ["let x=0; x &&= 2; x;", "x", 0],
+      ["let x=null; x ??= 2; x;", "x", 2],
+      ["let x=0; x ??= 2; x;", "x", 0],
+    ] as const;
+
+    for (const [code, name, expected] of cases) {
+      const { module, flow } = analyze(code);
+
+      expect(constantAt(flow, lastRead(module, name)), code).toEqual({
+        ok: true,
+        value: expected,
+      });
+    }
+  });
+
+  it("does not run skipped right-side effects", () => {
+    const cases = [
+      ["let x=1; let y=0; x ||= (y=1); x; y;", "x", 1, "y", 0],
+      ["let x=0; let y=0; x &&= (y=1); x; y;", "x", 0, "y", 0],
+      ["let x=0; let y=0; x ??= (y=1); x; y;", "x", 0, "y", 0],
+    ] as const;
+
+    for (const [
+      code,
+      firstName,
+      firstValue,
+      secondName,
+      secondValue,
+    ] of cases) {
+      const { module, flow } = analyze(code);
+
+      expect(constantAt(flow, lastRead(module, firstName)), code).toEqual({
+        ok: true,
+        value: firstValue,
+      });
+      expect(constantAt(flow, lastRead(module, secondName)), code).toEqual({
+        ok: true,
+        value: secondValue,
+      });
+    }
+  });
+
+  it("joins unknown logical assignment paths and member getters", () => {
+    const unknown = analyze("let x=flag; let y=0; x ??= (y=1); y;");
+
+    expect(constantAt(unknown.flow, lastRead(unknown.module, "y")).ok).toBe(
+      false
+    );
+
+    const member = analyze(
+      "let x=0; let y=0; const o={get p(){x=2; return 1}, set p(v){}}; o.p ||= (y=1); y;"
+    );
+
+    expect(constantAt(member.flow, lastRead(member.module, "y")).ok).toBe(
+      false
+    );
+  });
+});

@@ -114,13 +114,20 @@ const MAY_THROW = new Set([
   "jsir.coercion_boundary",
 ]);
 
+const COMPUTED_KEY_OPS = new Set([
+  "jsir.object_property",
+  "jsir.object_property_ref",
+  "jsir.object_method",
+  "jsir.class_method",
+  "jsir.class_private_method",
+  "jsir.class_property",
+]);
+
 const simpleRef = (segment: IRSegment | undefined) => {
   if (!segment || typeof segment !== "object" || !("def" in segment)) {
     return false;
   }
-
   const def = Reflect.get(segment, "def");
-
   return (
     typeof def === "object" &&
     def !== null &&
@@ -146,30 +153,44 @@ function iterationLeft(op: IROp) {
   if (!f || f.index > l.index || op.index !== l.index + 1) return null;
   return { first: f, left: l, right: r };
 }
+
+const LOGICAL_ASSIGNMENT_OPS = new Set(["&&=", "||=", "??="]);
+
+/** 逻辑赋值的左值、右值范围：跳过右值时要直达赋值之后的程序点。 */
+function logicalAssignmentSite(op: IROp) {
+  const operator = op.attributes.operator;
+  if (op.name !== "jsir.assignment_expression") return null;
+  if (typeof operator !== "string" || !LOGICAL_ASSIGNMENT_OPS.has(operator)) {
+    return null;
+  }
+  const left = valueDef(op.segments.left);
+  const right = valueDef(op.segments.right);
+  const block = op.block;
+  if (!left || !right || !block) return null;
+  if (left.block !== block || right.block !== block) return null;
+  if (op.index !== right.index + 1 || left.index + 1 > right.index) return null;
+  const firstRight = block.ops[left.index + 1];
+  return firstRight ? { assignment: op, firstRight, left, operator } : null;
+}
+
+type LogicalAssignmentSite = NonNullable<
+  ReturnType<typeof logicalAssignmentSite>
+>;
+
 const mayThrowOp = (op: IROp) => {
-  if (MAY_THROW.has(op.name)) {
-    return true;
-  }
-
+  if (MAY_THROW.has(op.name)) return true;
   if (op.name === "jsir.assignment_expression") {
-    return !simpleRef(op.segments.left);
+    const operator = op.attributes.operator;
+    const logical =
+      typeof operator === "string" && LOGICAL_ASSIGNMENT_OPS.has(operator);
+    return !simpleRef(op.segments.left) || (operator !== "=" && !logical);
   }
-
   if (op.name === "jsir.variable_declarator") {
     return op.segments.id != null && !simpleRef(op.segments.id);
   }
-
-  if (
-    op.name === "jsir.object_property" ||
-    op.name === "jsir.object_property_ref" ||
-    op.name === "jsir.object_method" ||
-    op.name === "jsir.class_method" ||
-    op.name === "jsir.class_private_method" ||
-    op.name === "jsir.class_property"
-  ) {
+  if (COMPUTED_KEY_OPS.has(op.name)) {
     return op.attributes.computed === true;
   }
-
   return false;
 };
 
@@ -242,6 +263,10 @@ class OpCFGBuilder {
   private readonly continueTargetIds = new Set<number>();
   private readonly classPlans = new Map<number, ClassBodyPlan>();
   private readonly classOverrides = new Map<number, ClassOverride>();
+  private readonly logicalAssignments = new Map<
+    number,
+    LogicalAssignmentSite
+  >();
 
   private readonly ancestorsOf: (op: IROp) => Ancestor[] = (op) => {
     const cached = this.ancestorCache.get(op.id);
@@ -989,6 +1014,17 @@ class OpCFGBuilder {
         continue;
       }
 
+      const site = this.logicalAssignments.get(op.id);
+      if (site) {
+        const takeKind = site.operator === "&&=" ? "true" : "false";
+        const skipKind = takeKind === "true" ? "false" : "true";
+        this.add(op.id, runtimeEntryId(site.firstRight), takeKind);
+        const skip = this.continuationTargets(site.assignment);
+        addAll(op.id, skip, skipKind, this.add);
+        if (mayThrowOp(op)) addAll(op.id, throwTargets, "next", this.add);
+        continue;
+      }
+
       for (const target of this.continuationTargets(op)) {
         this.add(op.id, target, continuationKind(op));
       }
@@ -1026,6 +1062,11 @@ class OpCFGBuilder {
 
     this.buildClassPlans();
     this.buildIterationOverrides();
+
+    for (const op of module.ops) {
+      const site = logicalAssignmentSite(op);
+      if (site) this.logicalAssignments.set(site.left.id, site);
+    }
   }
 }
 
@@ -1068,17 +1109,12 @@ export const regionExit: (region: IRRegion | undefined) => number | null = (
  */
 function addControlEdges(op: IROp, targets: readonly number[], add: AddEdge) {
   const handler = handlerFor(op.name);
-
-  if (handler) {
-    handler(op, targets, add);
-  }
+  if (handler) handler(op, targets, add);
 }
 
 function runtimeFields(name: string) {
-  // SAFETY: RUNTIME_REGIONS is a string-keyed table of field-name arrays.
-  return (
-    (Reflect.get(RUNTIME_REGIONS, name) as readonly string[] | undefined) ?? []
-  );
+  const fields = Reflect.get(RUNTIME_REGIONS, name);
+  return Array.isArray(fields) ? fields : [];
 }
 
 function handlerFor(name: string) {
@@ -1089,27 +1125,18 @@ function handlerFor(name: string) {
 const runtimeEntryId: (op: IROp) => number = (op) => {
   for (const field of runtimeFields(op.name)) {
     const entry = regionEntry(op.regions[field]);
-
-    if (entry != null) {
-      return entry;
-    }
+    if (entry != null) return entry;
   }
-
   return op.id;
 };
 
 const runtimeExitId: (op: IROp) => number = (op) => {
   const fields = runtimeFields(op.name);
-
   for (let index = fields.length - 1; index >= 0; index--) {
     const field = fields[index];
     const exit = field ? regionExit(op.regions[field]) : null;
-
-    if (exit != null) {
-      return exit;
-    }
+    if (exit != null) return exit;
   }
-
   return op.id;
 };
 
@@ -1119,9 +1146,7 @@ function addAll(
   kind: OpCFGEdgeKind,
   add: AddEdge
 ) {
-  for (const target of targets) {
-    add(from, target, kind);
-  }
+  for (const target of targets) add(from, target, kind);
 }
 
 function addBranch(
@@ -1132,12 +1157,8 @@ function addBranch(
   add: AddEdge
 ) {
   const entry = regionEntry(region);
-
-  if (entry == null) {
-    addAll(from, targets, kind, add);
-  } else {
-    add(from, entry, kind);
-  }
+  if (entry == null) addAll(from, targets, kind, add);
+  else add(from, entry, kind);
 }
 
 function addLogicalTargets(
@@ -1166,11 +1187,7 @@ const HANDLERS = {
     const test = op.regions.test;
     const testEntry = regionEntry(test);
     const testExit = regionExit(test);
-
-    if (testEntry != null) {
-      add(op.id, testEntry, "next");
-    }
-
+    if (testEntry != null) add(op.id, testEntry, "next");
     if (testExit != null) {
       add(testExit, regionEntry(op.regions.body) ?? testEntry ?? op.id, "true");
       addAll(testExit, targets, "false", add);
@@ -1180,9 +1197,7 @@ const HANDLERS = {
     const test = op.regions.test;
     const testEntry = regionEntry(test);
     const testExit = regionExit(test);
-
     add(op.id, regionEntry(op.regions.body) ?? testEntry, "next");
-
     if (testExit != null) {
       add(testExit, regionEntry(op.regions.body) ?? testEntry ?? op.id, "true");
       addAll(testExit, targets, "false", add);
@@ -1193,19 +1208,13 @@ const HANDLERS = {
     const testEntry = regionEntry(test);
     const bodyEntry = regionEntry(op.regions.body);
     const updateEntry = regionEntry(op.regions.update);
-
     add(
       op.id,
       regionEntry(op.regions.init) ?? testEntry ?? bodyEntry ?? updateEntry,
       "next"
     );
-
-    if (!test) {
-      return;
-    }
-
+    if (!test) return;
     const testExit = regionExit(test);
-
     if (testExit != null) {
       add(testExit, bodyEntry ?? updateEntry ?? testEntry ?? op.id, "true");
       addAll(testExit, targets, "false", add);
@@ -1219,15 +1228,11 @@ const HANDLERS = {
         add(op.id, runtimeEntryId(caseOp), "case");
       }
     }
-
     addAll(op.id, targets, "next", add);
   },
   "jsir.try_statement": (op, _targets, add) => {
     const entry = regionEntry(op.regions.block);
-
-    if (entry != null) {
-      add(op.id, entry, "next");
-    }
+    if (entry != null) add(op.id, entry, "next");
   },
   "jsir.logical_expression": (op, targets, add) => {
     const operator = operatorOf(op);
@@ -1259,7 +1264,6 @@ function forEachHandler(op: IROp, targets: readonly number[], add: AddEdge) {
 
 function operatorOf(op: IROp) {
   const operator = op.attributes.operator;
-
   return typeof operator === "string" ? operator : "";
 }
 
@@ -1269,22 +1273,13 @@ function operatorOf(op: IROp) {
  */
 function rootEntry(module: ModuleIR, add: AddEdge) {
   const root = module.root;
-
-  if (!root) {
-    return "exit";
-  }
-
+  if (!root) return "exit";
   const directives = root.regions.directives;
   const body = root.regions.body;
   const bodyFirst = body?.block?.ops[0];
   const bodyEntry = bodyFirst ? runtimeEntryId(bodyFirst) : null;
-
-  if (directives && body) {
-    add(regionExit(directives), bodyEntry, "next");
-  }
-
+  if (directives && body) add(regionExit(directives), bodyEntry, "next");
   const first = (directives ? regionEntry(directives) : null) ?? bodyEntry;
-
   return first == null ? "exit" : pointOf({ id: first });
 }
 

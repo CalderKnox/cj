@@ -197,7 +197,13 @@ const ANALYSIS = path.resolve(
 // taint logical-assignment/optional-chain/exported-class effects; measured
 // +139 lines (47,974 to 48,113) with acceptance/refusal tests and no relaxed
 // analysis gate. Cross-validation helper typing added 1 line (48,114).
-const BASELINE = 48114;
+// Fifth refinement batch (2026-12-20): IR compound/logical assignment result,
+// member getter order, throw edges and logical short-circuit CFG/dataflow;
+// abstract logical refinement purity, in/instanceof effects, mixed symbolic
+// prune disagreement, parenthesized optional chain; taint destructuring
+// defaults and static-block control-flow joins; measured +28 lines
+// (48,114 to 48,142) with acceptance/refusal tests and no relaxed gate.
+const BASELINE = 48142;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));

@@ -63,7 +63,8 @@ type TransferHandler = (
   state: AbstractState,
   module: ModuleIR,
   values: AbstractValues,
-  capturedKeys?: ReadonlySet<string>
+  capturedKeys?: ReadonlySet<string>,
+  compoundTargets?: ReadonlySet<number>
 ) => TransferResult;
 
 /**
@@ -79,6 +80,7 @@ export function runDataflow(
   // 一次这些 key，任何调用 op 之后把它们（以及未绑定全局）降级为
   // unknown，与抽象解释的调用边界保持一致。
   const capturedKeys = capturedWriteKeys(module);
+  const boundaries = scanAssignmentBoundaries(module);
   const maxVisits = positiveInteger(options.maxVisits, DEFAULT_MAX_VISITS);
   const states = new Map<string, AbstractState>();
   const values = new Map<number, AbstractValue>();
@@ -118,7 +120,17 @@ export function runDataflow(
     visits += 1;
 
     const state = states.get(point) ?? new Map();
-    const result = transfer(op, state, module, values, capturedKeys);
+    const result = transfer(
+      op,
+      state,
+      module,
+      values,
+      capturedKeys,
+      boundaries.compound
+    );
+    const truthiness = boundaries.nullish.has(op.id)
+      ? nullishTruthiness(result.value)
+      : result.truthiness;
     const sourceLoops = iterationAncestors(op, loopCache);
 
     if (op.results.length > 0) {
@@ -126,11 +138,11 @@ export function runDataflow(
     }
 
     for (const edge of cfg.succ.get(point) ?? []) {
-      if (edge.kind === "true" && result.truthiness === "false") {
+      if (edge.kind === "true" && truthiness === "false") {
         continue;
       }
 
-      if (edge.kind === "false" && result.truthiness === "true") {
+      if (edge.kind === "false" && truthiness === "true") {
         continue;
       }
 
@@ -225,7 +237,6 @@ function joinStateValues(
   if (left?.kind === "constant" && right?.kind === "constant") {
     return Object.is(left.value, right.value) ? left : UNKNOWN;
   }
-
   return joinValues(left ?? UNKNOWN, right ?? UNKNOWN);
 }
 
@@ -235,12 +246,13 @@ function transfer(
   state: AbstractState,
   module: ModuleIR,
   values: AbstractValues,
-  capturedKeys: ReadonlySet<string>
+  capturedKeys: ReadonlySet<string>,
+  compoundTargets: ReadonlySet<number>
 ) {
   const handler = handlerFor(op.name);
 
   if (handler) {
-    return handler(op, state, module, values, capturedKeys);
+    return handler(op, state, module, values, capturedKeys, compoundTargets);
   }
 
   return {
@@ -252,11 +264,9 @@ function transfer(
 
 function literalValueOf(op: IROp) {
   const value = Reflect.get(op.attributes, "value");
-
   if (isPrimitiveConstant(value)) {
     return value;
   }
-
   throw new TypeError(`literal op ${op.name} has a non-primitive value`);
 }
 
@@ -284,6 +294,18 @@ const TRANSFERS = {
   "jsir.new_expression": callBoundaryTransfer,
   "jsir.tagged_template_expression": callBoundaryTransfer,
   "jsir.member_expression": callBoundaryTransfer,
+  "jsir.member_expression_ref": (
+    op,
+    state,
+    _module,
+    _values,
+    keys,
+    targets
+  ) => ({
+    value: UNKNOWN,
+    state: targets?.has(op.id) ? boundaryState(state, keys) : state,
+    truthiness: "unknown",
+  }),
   "jsir.optional_member_expression": callBoundaryTransfer,
   "jsir.spread_element": callBoundaryTransfer,
   "jsir.await_expression": callBoundaryTransfer,
@@ -338,7 +360,6 @@ function identifierTransfer(op: IROp, state: AbstractState, module: ModuleIR) {
   const value = module.dynamicScope
     ? UNKNOWN
     : (state.get(bindingAttributeOf(op) ?? "") ?? UNKNOWN);
-
   return {
     value,
     state: new Map(state),
@@ -443,11 +464,17 @@ function abstractNullishness(value: AbstractValue) {
   }
 }
 
+/** `??=` 边按空值而非真值剪枝。 */
+function nullishTruthiness(value: AbstractValue) {
+  const nullish = abstractNullishness(value);
+  if (nullish === "unknown") return "unknown";
+  return nullish === "nullish" ? "false" : "true";
+}
+
 /** 字面量转移。 */
 function literal(read: (op: IROp) => PrimitiveConstant) {
   const handler: TransferHandler = (op, state) => {
     const value = constantValue(read(op));
-
     return {
       value,
       state: new Map(state),
@@ -564,41 +591,38 @@ function assignmentTransfer(
   const target = assignmentTargetOf(op.segments.left);
 
   if (target.kind === "identifier") {
+    const logical = isLogicalAssignment(operator);
     let value = right;
     let mayInvoke = false;
 
-    if (operator !== "=") {
+    if (operator !== "=" && !logical) {
       const previous = operandValue(op.segments.left, values);
-      value = isLogicalAssignment(operator)
-        ? UNKNOWN
-        : abstractBinary(operator.slice(0, -1), previous, right);
+      value = abstractBinary(operator.slice(0, -1), previous, right);
       mayInvoke =
-        !isLogicalAssignment(operator) &&
-        (mayRunUserCodeOnCoercion(previous) || mayRunUserCodeOnCoercion(right));
+        mayRunUserCodeOnCoercion(previous) || mayRunUserCodeOnCoercion(right);
     }
 
     const next = new Map(conditionalBoundary(state, mayInvoke, capturedKeys));
     next.set(target.key, value);
-
     return {
-      value,
+      value: logical ? UNKNOWN : value,
       state: next,
-      truthiness: abstractTruthiness(value),
+      truthiness: logical ? "unknown" : abstractTruthiness(value),
     } satisfies TransferResult;
   }
 
   const next = new Map(conditionalBoundary(state, true, capturedKeys));
-
   if (target.kind === "pattern") {
     for (const key of target.keys) {
       next.set(key, UNKNOWN);
     }
   }
 
+  const value = operator === "=" ? right : UNKNOWN;
   return {
-    value: right,
+    value,
     state: next,
-    truthiness: abstractTruthiness(right),
+    truthiness: abstractTruthiness(value),
   } satisfies TransferResult;
 }
 
@@ -659,28 +683,16 @@ function declaratorTransfer(
 function declarationOfDeclarator(op: IROp) {
   const declarations = op.block?.region;
   const declaration = declarations?.parent;
-
-  if (
-    declarations?.field !== "declarations" ||
-    declaration?.name !== "jsir.variable_declaration"
-  ) {
-    return null;
-  }
-
-  return declaration;
+  if (declarations?.field !== "declarations") return null;
+  return declaration?.name === "jsir.variable_declaration" ? declaration : null;
 }
 
 /** `for-in` / `for-of` 左值声明每次迭代由迭代器赋值，不能当作 undefined。 */
 function isLoopBindingDeclarator(op: IROp) {
   const declaration = declarationOfDeclarator(op);
-
-  if (!declaration) {
-    return false;
-  }
-
+  if (!declaration) return false;
   const left = declaration.block?.region;
   const loop = left?.parent;
-
   return (
     left?.field === "left" &&
     (loop?.name === "jsir.for_in_statement" ||
@@ -1052,22 +1064,41 @@ function definitionOf(segment: IRSegment | undefined) {
   if (!segment || typeof segment !== "object" || Array.isArray(segment)) {
     return null;
   }
-
   const def: unknown = Reflect.get(segment, "def");
-
   // SAFETY: IRValue.def is always an IROp by ModuleIR construction.
   return def && typeof def === "object" ? (def as IROp) : null;
 }
 
+function scanAssignmentBoundaries(module: ModuleIR) {
+  const compound = new Set<number>();
+  const nullish = new Set<number>();
+  for (const op of module.ops) {
+    if (op.name !== "jsir.assignment_expression") continue;
+    const operator = operatorOf(op);
+    if (operator === "=") continue;
+    const left = definitionOf(op.segments.left);
+    if (operator === "??=" && left) nullish.add(left.id);
+    let def = left;
+    while (def) {
+      if (def.name === "jsir.member_expression_ref") {
+        compound.add(def.id);
+        break;
+      }
+      if (def.name !== "jsir.parenthesized_expression_ref") break;
+      const segments = def.segments;
+      def =
+        segments && typeof segments === "object"
+          ? definitionOf(Reflect.get(segments, "expression"))
+          : null;
+    }
+  }
+  return { compound, nullish };
+}
+
 function bindingKeyOfDefinition(def: IROp) {
   const attributes: unknown = def.attributes;
-
-  if (!attributes || typeof attributes !== "object") {
-    return null;
-  }
-
+  if (!attributes || typeof attributes !== "object") return null;
   const binding = Reflect.get(attributes, "binding");
-
   return typeof binding === "string" ? binding : null;
 }
 
@@ -1219,19 +1250,11 @@ function invalidateCallBoundary(
   capturedKeys: ReadonlySet<string>
 ) {
   let next: AbstractState | null = null;
-
   for (const key of state.keys()) {
-    if (!capturedKeys.has(key) && !key.startsWith("global:")) {
-      continue;
-    }
-
-    if (!next) {
-      next = new Map(state);
-    }
-
+    if (!capturedKeys.has(key) && !key.startsWith("global:")) continue;
+    if (!next) next = new Map(state);
     next.set(key, UNKNOWN);
   }
-
   return next ?? state;
 }
 
@@ -1239,7 +1262,6 @@ function invalidateCallBoundary(
 function loopTransfer(field: string) {
   const handler: TransferHandler = (op, state, _module, values) => {
     const value = regionValue(op.regions[field], values);
-
     return {
       value: UNKNOWN,
       state: new Map(state),
@@ -1253,39 +1275,25 @@ function loopTransfer(field: string) {
 /** 读取 Region 终结符的值状态。 */
 function regionValue(region: IRRegion | undefined, values: AbstractValues) {
   const terminator = region?.block?.ops.at(-1);
-
-  if (terminator?.name !== "jsir.expr_region_end") {
-    return UNKNOWN;
-  }
-
+  if (terminator?.name !== "jsir.expr_region_end") return UNKNOWN;
   return operandValue(terminator.segments.value, values);
 }
 
 /** 读取操作数的值状态。 */
 function operandValue(value: IRSegment | undefined, values: AbstractValues) {
-  if (!value || typeof value !== "object") {
-    return UNKNOWN;
-  }
-
+  if (!value || typeof value !== "object") return UNKNOWN;
   const definition = Reflect.get(value, "def");
-
-  if (!definition || typeof definition !== "object") {
-    return UNKNOWN;
-  }
-
+  if (!definition || typeof definition !== "object") return UNKNOWN;
   const id = Reflect.get(definition, "id");
-
   return typeof id === "number" ? (values.get(id) ?? UNKNOWN) : UNKNOWN;
 }
 
 function operatorOf(op: IROp) {
   const operator = op.attributes.operator;
-
   return typeof operator === "string" ? operator : "";
 }
 
 function bindingAttributeOf(op: IROp) {
   const binding = op.attributes.binding;
-
   return typeof binding === "string" ? binding : null;
 }
