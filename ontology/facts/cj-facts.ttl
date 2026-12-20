@@ -1942,7 +1942,7 @@ cj:taintLayer a cj:AnalysisLayer ;
     cj:layerId "taint" ;
     cj:answeredQuestion "敏感 source 能否到达 sink？" ;
     cj:dependsOnLayer cj:structureLayer , cj:referencesLayer , cj:callgraphLayer ;
-    cj:evidence "packages/verification/src/analysis/taint.test.ts covers destructuring defaults, computed keys, callee/tag expressions, indirect eval/Function, member target evaluation order, logical-assignment short-circuit, optional-chain skipped subexpressions, exported class static effects, destructuring default skip / target ordering and static-block branch / loop / switch / try-catch joins and closure-capture/arguments fail-closed controls" ;
+    cj:evidence "packages/analysis/src/taint-flow.ts uses packages/analysis/src/taint-ast.ts to resolve literal destructuring keys with or without brackets, tested in packages/verification/src/analysis/taint.test.ts. packages/verification/src/analysis/taint.test.ts covers destructuring defaults, computed keys, callee/tag expressions, indirect eval/Function, member target evaluation order, logical-assignment short-circuit, optional-chain skipped subexpressions, exported class static effects, destructuring default skip / target ordering and static-block branch / loop / switch / try-catch joins and closure-capture/arguments fail-closed controls" ;
     cj:registeredIn "packages/analysis/src/taxonomy.ts" .
 
 cj:dynamicLayer a cj:AnalysisLayer ;

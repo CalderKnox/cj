@@ -203,7 +203,15 @@ const ANALYSIS = path.resolve(
 // prune disagreement, parenthesized optional chain; taint destructuring
 // defaults and static-block control-flow joins; measured +28 lines
 // (48,114 to 48,142) with acceptance/refusal tests and no relaxed gate.
-const BASELINE = 48142;
+// Taint flow (2026-12-20): track source paths through destructuring, carry
+// thrown taint into catch bindings and report named writes on unresolved
+// receivers. Sharing static key resolution across reads, writes and patterns
+// leaves a measured +37 lines (48,142 to 48,179), with no spare allowance.
+// Taint AST extraction (2026-12-20): isolate Babel path handling and static
+// key resolution in taint-ast.ts to keep taint-flow.ts below 1,300 lines.
+// Imports, spacing and JSDoc for four exported helpers add 12 measured
+// lines (48,179 to 48,191).
+const BASELINE = 48191;
 
 function analysisFiles() {
   return fs.readdirSync(ANALYSIS).filter((file) => /\.(?:js|ts)$/.test(file));

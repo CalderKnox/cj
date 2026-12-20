@@ -443,6 +443,25 @@ describe(summarizeTaint, () => {
 });
 
 describe("taint side-effect and fail-closed coverage", () => {
+  it.each([
+    ['"search"', 1],
+    ["0", 1],
+    ['"hash"', 0],
+    ["1", 0],
+    ["[search]", 0],
+  ] as const)(
+    "matches destructured key %s against exact sources",
+    (key, count) => {
+      const { report } = run(
+        `const { ${key}: input } = location; eval(input);`,
+        {
+          sources: ["location.search", "location.0"],
+        }
+      );
+      expect(report.findings).toHaveLength(count);
+    }
+  );
+
   it("propagates taint through destructuring defaults", () => {
     const object = run(
       "const { value = document.cookie } = {}; eval(value);"

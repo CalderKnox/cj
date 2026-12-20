@@ -5,6 +5,12 @@ import { positiveInteger } from "@cj/core/shared/budgets.js";
 import type { CallNode } from "./call-shape.js";
 import { isClassNode, isFunctionNode } from "./op-ast.js";
 import { accessPathOf } from "./references.js";
+import {
+  asStatementPath,
+  isExpressionType,
+  pathArray,
+  staticName,
+} from "./taint-ast.js";
 import { calleeIdentity, taintPolicyOf } from "./taint-spec.js";
 import {
   cloneInfo,
@@ -37,10 +43,6 @@ type EvalExpr = (
   state: Map<string, TaintInfo>,
   ctx: TaintEvaluationContext
 ) => TaintInfo;
-
-function isExpressionType(type: unknown): type is string {
-  return typeof type === "string" && type.endsWith("Expression");
-}
 
 /** 求值一个表达式的污点，并执行其中内嵌赋值的状态副作用。 */
 export const evalExpr: EvalExpr = (path, state, ctx) => {
@@ -186,46 +188,6 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
 };
 
 type EvalCallPath = NodePath<CallNode>;
-
-interface BabelPathLike {
-  readonly node: t.Node | null;
-}
-
-type PathArrayInput =
-  | BabelPathLike
-  | readonly BabelPathLike[]
-  | null
-  | undefined;
-
-function pathArray(value: PathArrayInput) {
-  if (!value) {
-    return [];
-  }
-
-  // SAFETY: every pathArray() call site passes a Babel child-path or child-path list.
-  return Array.isArray(value)
-    ? ([...value] as NodePath<t.Node | null>[])
-    : [value as NodePath<t.Node | null>];
-}
-
-function staticName(
-  node: Pick<t.MemberExpression, "computed" | "property"> | null | undefined
-) {
-  const property = node?.property;
-
-  if (!property) {
-    return null;
-  }
-
-  if (!node.computed) {
-    return t.isIdentifier(property) ? property.name : null;
-  }
-
-  if (property.type === "StringLiteral" || property.type === "NumericLiteral") {
-    return String(property.value);
-  }
-  return null;
-}
 
 function unionPaths(
   paths: readonly NodePath<t.Node | null>[],
@@ -487,6 +449,7 @@ function evalMaybeSkipped(
 }
 
 const LOGICAL_ASSIGNMENT_OPERATORS = new Set(["&&=", "||=", "??="]);
+const THROWN_KEY = "\u0000thrown";
 
 function evalAssignment(
   path: NodePath<t.AssignmentExpression>,
@@ -513,8 +476,11 @@ function evalAssignment(
     : null;
   const rightInfo = evalExpr(path.get("right"), state, ctx);
   const info = previous ? joinInfo(previous, rightInfo) : rightInfo;
+  const sourcePath = directMember
+    ? null
+    : accessPathOf(path.get("right"), ctx.table);
 
-  writeTarget(leftPath, cloneInfo(info), state, ctx, !directMember);
+  writeTarget(leftPath, cloneInfo(info), state, ctx, !directMember, sourcePath);
 
   if (skipped) {
     replaceState(state, joinState(skipped, state));
@@ -576,7 +542,8 @@ function writeTarget(
   info: TaintInfo,
   state: Map<string, TaintInfo>,
   ctx: TaintEvaluationContext,
-  evaluateMemberEffects = true
+  evaluateMemberEffects = true,
+  sourcePath: string | null = null
 ) {
   const node = path?.node;
 
@@ -596,12 +563,13 @@ function writeTarget(
           evaluateTargetEffects(path, state, ctx);
         }
         const accessPath = accessPathOf(path, ctx.table);
+        const name = staticName(node);
 
         writePath(state, accessPath, info);
         ctx.observer?.onWrite?.({
           path: node,
-          accessPath,
-          name: staticName(node),
+          accessPath: accessPath ?? (name ? `[*].${name}` : null),
+          name,
           info,
           nodeId: ctx.currentNodeId,
           loc: node.loc ?? ctx.currentLoc ?? null,
@@ -619,7 +587,8 @@ function writeTarget(
         info,
         state,
         ctx,
-        evaluateMemberEffects
+        evaluateMemberEffects,
+        sourcePath
       );
       return;
     }
@@ -638,14 +607,14 @@ function writeTarget(
         ? evalMaybeSkipped(rightPath, state, ctx, true)
         : emptyInfo();
       const boundInfo = joinInfo(info, defaultInfo);
-      writeTarget(leftPath, boundInfo, state, ctx, !leftMember);
+      writeTarget(leftPath, boundInfo, state, ctx, !leftMember, sourcePath);
       return;
     }
 
     case "RestElement": {
       // SAFETY: the switch discriminant establishes a rest element.
       const restPath = path as NodePath<t.RestElement>;
-      writeTarget(restPath.get("argument"), info, state, ctx);
+      writeTarget(restPath.get("argument"), info, state, ctx, true, sourcePath);
       return;
     }
 
@@ -678,7 +647,24 @@ function writeTarget(
           ) {
             evalExpr(property.get("key"), state, ctx);
           }
-          writeTarget(property.get("value"), info, state, ctx);
+          const key =
+            property.node.type === "ObjectProperty"
+              ? staticName(property.node)
+              : null;
+          const nextPath =
+            sourcePath && key != null ? `${sourcePath}.${key}` : null;
+          const childInfo =
+            nextPath && info.sources.size === 0
+              ? joinInfo(info, lookupRead(nextPath, key, state, ctx))
+              : info;
+          writeTarget(
+            property.get("value"),
+            childInfo,
+            state,
+            ctx,
+            true,
+            nextPath
+          );
         }
       }
       return;
@@ -690,7 +676,7 @@ function writeTarget(
 
       for (const declarator of pathArray(declarationPath.get("declarations"))) {
         if (declarator?.node) {
-          writeTarget(declarator.get("id"), info, state, ctx);
+          writeTarget(declarator.get("id"), info, state, ctx, true, sourcePath);
         }
       }
       return;
@@ -738,16 +724,21 @@ function transferNode(
 
     case "catch": {
       const param = path.get("param");
+      const thrown = lookupPath(THROWN_KEY, state);
+      state.delete(THROWN_KEY);
 
       if (param?.node) {
         writeTarget(
           param,
-          {
-            sources: new Set(),
-            provenance: [],
-            unknown: true,
-            sanitized: false,
-          },
+          joinInfo(
+            {
+              sources: new Set(),
+              provenance: [],
+              unknown: true,
+              sanitized: false,
+            },
+            thrown
+          ),
           state,
           ctx
         );
@@ -761,10 +752,16 @@ function transferNode(
         path.node.type === "ReturnStatement" ||
         path.node.type === "ThrowStatement";
       const target = statement ? path.get("argument") : path;
+      const info = target?.node ? evalExpr(target, state, ctx) : emptyInfo();
 
-      if (target?.node) {
-        evalExpr(target, state, ctx);
+      if (path.node.type === "ThrowStatement") {
+        state.set(THROWN_KEY, info);
       }
+      return state;
+    }
+
+    case "exit": {
+      state.delete(THROWN_KEY);
       return state;
     }
 
@@ -877,16 +874,6 @@ function evalClass(
 
 /** 静态块 / 类静态字段中的语句副作用（不执行方法体与实例初始化器）。 */
 /** Narrow a single-valued Babel child path lookup. */
-function asStatementPath(
-  // oxlint-disable-next-line sonarjs/max-union-size -- Babel child lookups return path-or-array unions.
-  value: NodePath<t.Node | null> | NodePath[] | null | undefined
-) {
-  if (!value || Array.isArray(value)) {
-    return null;
-  }
-  return value;
-}
-
 function evalStatementSideEffects(
   path: NodePath<t.Node | null> | null | undefined,
   state: Map<string, TaintInfo>,
@@ -958,11 +945,12 @@ function evalStatementSideEffects(
   }
 
   if (t.isForInStatement(node) || t.isForOfStatement(node)) {
-    const info = evalExpr(path.get("right"), state, ctx);
+    const right = asStatementPath(path.get("right"));
+    const info = right?.node ? evalExpr(right, state, ctx) : emptyInfo();
     const afterRight = cloneState(state);
     const left = asStatementPath(path.get("left"));
     if (left?.node) {
-      writeTarget(left, info, state, ctx);
+      writeTarget(left, info, state, ctx, true, accessPathOf(right, ctx.table));
     }
     evalStatementSideEffects(asStatementPath(path.get("body")), state, ctx);
     replaceState(state, joinState(afterRight, state));
@@ -1140,7 +1128,14 @@ function evalDeclaration(
       continue;
     }
     const info = evalExpr(declarator.get("init"), state, ctx);
-    writeTarget(declarator.get("id"), info, state, ctx);
+    writeTarget(
+      declarator.get("id"),
+      info,
+      state,
+      ctx,
+      true,
+      accessPathOf(declarator.get("init"), ctx.table)
+    );
   }
 }
 
@@ -1154,7 +1149,7 @@ function evalIteration(
   const left = path.get("left");
 
   if (left?.node) {
-    writeTarget(left, info, state, ctx);
+    writeTarget(left, info, state, ctx, true, accessPathOf(right, ctx.table));
   }
 }
 

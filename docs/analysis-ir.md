@@ -334,4 +334,4 @@ IR-0a 接受 +≤120；IR-1 / IR-2 的净 ≤ 0 是硬门禁；第二个 op 选 
 
 - **复合赋值语义**：`packages/analysis/src/ir-dataflow.ts` 仅在简单 `=` 时把 RHS 抽象值作为赋值结果，复合赋值结果保守为 unknown；成员目标复合赋值在 RHS 前建模 getter / 目标引用效果并使捕获绑定失效。
 - **隐式抛出与逻辑短路**：`packages/analysis/src/ir-cfg.ts` 为可能执行用户强转的复合赋值添加到 catch / finally 的隐式抛出边；`&&=` / `||=` / `??=` 从左引用产生条件 take / skip 边，跳过分支不执行 RHS 效果，`??=` 按空值性剪枝。
-- **证据**：`packages/verification/src/analysis/ir-dataflow.test.ts`；analysis LOC 基线 48,142（`packages/verification/src/analysis/loc-budget.test.ts`）。
+- **证据**：`packages/verification/src/analysis/ir-dataflow.test.ts`；analysis LOC 基线 48,191（解构来源路径、异常传播与未知接收者写入增加 37 行，抽取共享 AST 辅助模块及其文档增加 12 行）（`packages/verification/src/analysis/loc-budget.test.ts`）。
