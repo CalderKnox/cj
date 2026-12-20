@@ -47,7 +47,6 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
   if (!path?.node) {
     return emptyInfo();
   }
-
   const { node } = path;
 
   if (isFunctionNode(node)) {
@@ -56,7 +55,6 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
 
   if (isClassNode(node)) {
     evalClass(path, state, ctx);
-
     return emptyInfo();
   }
 
@@ -85,10 +83,8 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
 
       if (accessPath) {
         evaluateMemberChainSideEffects(path, state, ctx);
-
         return lookupRead(accessPath, staticName(node), state, ctx);
       }
-
       const objectInfo = evalExpr(path.get("object"), state, ctx);
 
       if (node.computed) {
@@ -99,7 +95,6 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
           node.type === "OptionalMemberExpression"
         );
       }
-
       return joinInfo(objectInfo, { ...emptyInfo(), unknown: true });
     }
 
@@ -168,7 +163,6 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
         state,
         ctx
       );
-
       return joinInfo(tagInfo, quasiInfo);
     }
 
@@ -182,7 +176,7 @@ export const evalExpr: EvalExpr = (path, state, ctx) => {
     }
 
     case "AssignmentPattern": {
-      return evalExpr(path.get("right"), state, ctx);
+      return evalMaybeSkipped(path.get("right"), state, ctx, true);
     }
 
     default: {
@@ -230,7 +224,6 @@ function staticName(
   if (property.type === "StringLiteral" || property.type === "NumericLiteral") {
     return String(property.value);
   }
-
   return null;
 }
 
@@ -253,7 +246,6 @@ function unionPaths(
 
     info = joinInfo(info, evalExpr(target, state, ctx));
   }
-
   return info;
 }
 
@@ -281,7 +273,6 @@ function evalConditional(
   const alternateInfo = evalExpr(path.get("alternate"), alternateState, ctx);
 
   replaceState(state, joinState(consequentState, alternateState));
-
   return joinInfo(testInfo, joinInfo(consequentInfo, alternateInfo));
 }
 
@@ -297,7 +288,6 @@ function evalLogical(
   const rightInfo = evalExpr(path.get("right"), evaluatedState, ctx);
 
   replaceState(state, joinState(skippedState, evaluatedState));
-
   return joinInfo(leftInfo, rightInfo);
 }
 
@@ -325,7 +315,6 @@ function evalObject(
       }
     }
   }
-
   return info;
 }
 
@@ -341,7 +330,6 @@ function evalCall(
   const skipped =
     path.node.type === "OptionalCallExpression" ? cloneState(state) : null;
   const argumentPaths = path.get("arguments");
-
   const argumentInfos = argumentPaths.map((argument) => {
     // SAFETY: an argument path with a node resolves to an evaluable AST node.
     const target = (
@@ -349,14 +337,12 @@ function evalCall(
         ? argument.get("argument")
         : argument
     ) as NodePath<t.Node>;
-
     return evalExpr(target, state, ctx);
   });
 
   if (skipped) {
     replaceState(state, joinState(skipped, state));
   }
-
   const policy = taintPolicyOf(callee, ctx.spec);
   ctx.observer?.onCall?.({
     path,
@@ -373,14 +359,11 @@ function evalCall(
       unknown: false,
       sanitized: true,
     };
-
     return sanitized;
   }
-
   let result = policy.source
     ? makeSource(policy.source, policy.sourceLabel, path.node.loc, ctx)
     : emptyInfo();
-
   const argumentTaint = argumentInfos.reduce<TaintInfo>(
     (accumulated, info) =>
       joinInfo(
@@ -403,7 +386,6 @@ function evalCall(
       markPropagated(receiver, ctx.currentNodeId, "<receiver>")
     );
   }
-
   const override = ctx.callOverrides?.get(
     overrideKey(ctx.cfg, ctx.currentNodeId)
   );
@@ -418,7 +400,6 @@ function evalCall(
   if (!policy.source && (result.sources.size > 0 || result.unknown)) {
     result = { ...result, unknown: true, sanitized: false };
   }
-
   return result;
 }
 
@@ -447,13 +428,11 @@ function evaluateCallee(
         node.type === "OptionalMemberExpression"
       );
     }
-
     return receiver;
   }
 
   // 非成员 callee（序列表达式 / 嵌套调用等）可能带赋值等副作用。
   evalExpr(calleePath, state, ctx);
-
   return emptyInfo();
 }
 
@@ -499,12 +478,12 @@ function evalMaybeSkipped(
   skipped: boolean
 ) {
   if (!skipped) {
-    evalExpr(path, state, ctx);
-    return;
+    return evalExpr(path, state, ctx);
   }
   const before = cloneState(state);
-  evalExpr(path, state, ctx);
+  const info = evalExpr(path, state, ctx);
   replaceState(state, joinState(before, state));
+  return info;
 }
 
 const LOGICAL_ASSIGNMENT_OPERATORS = new Set(["&&=", "||=", "??="]);
@@ -540,7 +519,6 @@ function evalAssignment(
   if (skipped) {
     replaceState(state, joinState(skipped, state));
   }
-
   return info;
 }
 
@@ -553,14 +531,12 @@ function evalUpdate(
   const accessPath = accessPathOf(argumentPath, ctx.table);
 
   evaluateTargetEffects(argumentPath, state, ctx);
-
   const name = t.isIdentifier(argumentPath.node)
     ? argumentPath.node.name
     : null;
   const info = lookupRead(accessPath, name, state, ctx);
 
   writePath(state, accessPath, info);
-
   return info;
 }
 
@@ -580,7 +556,6 @@ function evaluateTargetEffects(
   ) {
     return;
   }
-
   const objectPath = path.get("object");
 
   if (
@@ -620,7 +595,6 @@ function writeTarget(
         if (evaluateMemberEffects) {
           evaluateTargetEffects(path, state, ctx);
         }
-
         const accessPath = accessPathOf(path, ctx.table);
 
         writePath(state, accessPath, info);
@@ -632,12 +606,10 @@ function writeTarget(
           nodeId: ctx.currentNodeId,
           loc: node.loc ?? ctx.currentLoc ?? null,
         });
-
         return;
       }
 
       writePath(state, accessPathOf(path, ctx.table), info);
-
       return;
     }
 
@@ -649,23 +621,24 @@ function writeTarget(
         ctx,
         evaluateMemberEffects
       );
-
       return;
     }
 
     case "AssignmentPattern": {
       // SAFETY: the switch discriminant establishes an assignment pattern.
       const patternPath = path as NodePath<t.AssignmentPattern>;
-      const rightPath = patternPath.get("right");
-      let boundInfo = info;
+      const leftPath = patternPath.get("left");
+      const leftMember = leftPath.node?.type === "MemberExpression";
 
-      if (rightPath?.node) {
-        // 默认值在解构值为 undefined 时生效；保守地与已有污点合并。
-        boundInfo = joinInfo(info, evalExpr(rightPath, state, ctx));
+      if (leftMember) {
+        evaluateTargetEffects(leftPath, state, ctx);
       }
-
-      writeTarget(patternPath.get("left"), boundInfo, state, ctx);
-
+      const rightPath = patternPath.get("right");
+      const defaultInfo = rightPath?.node
+        ? evalMaybeSkipped(rightPath, state, ctx, true)
+        : emptyInfo();
+      const boundInfo = joinInfo(info, defaultInfo);
+      writeTarget(leftPath, boundInfo, state, ctx, !leftMember);
       return;
     }
 
@@ -673,7 +646,6 @@ function writeTarget(
       // SAFETY: the switch discriminant establishes a rest element.
       const restPath = path as NodePath<t.RestElement>;
       writeTarget(restPath.get("argument"), info, state, ctx);
-
       return;
     }
 
@@ -686,7 +658,6 @@ function writeTarget(
           writeTarget(element, info, state, ctx);
         }
       }
-
       return;
     }
 
@@ -710,7 +681,6 @@ function writeTarget(
           writeTarget(property.get("value"), info, state, ctx);
         }
       }
-
       return;
     }
 
@@ -723,7 +693,6 @@ function writeTarget(
           writeTarget(declarator.get("id"), info, state, ctx);
         }
       }
-
       return;
     }
 
@@ -753,20 +722,17 @@ function transferNode(
   switch (node.kind) {
     case "declaration": {
       evalDeclaration(path, state, ctx);
-
       return state;
     }
 
     case "iteration": {
       evalIteration(path, state, ctx);
-
       return state;
     }
 
     case "update":
     case "test": {
       evalExpr(path, state, ctx);
-
       return state;
     }
 
@@ -786,7 +752,6 @@ function transferNode(
           ctx
         );
       }
-
       return state;
     }
 
@@ -800,7 +765,6 @@ function transferNode(
       if (target?.node) {
         evalExpr(target, state, ctx);
       }
-
       return state;
     }
 
@@ -811,7 +775,6 @@ function transferNode(
 
       if (isClassNode(ast)) {
         evalClass(path, state, ctx);
-
         return state;
       }
 
@@ -836,7 +799,6 @@ function transferNode(
       } else if (isExpressionType(ast?.type)) {
         evalExpr(path, state, ctx);
       }
-
       return state;
     }
 
@@ -856,13 +818,11 @@ function evalClass(
   if (!node || !isClassNode(node)) {
     return;
   }
-
   const superPath = path.get("superClass");
 
   if (!Array.isArray(superPath) && superPath?.node) {
     evalExpr(superPath, state, ctx);
   }
-
   const bodyPath = path.get("body");
   const body =
     bodyPath && !Array.isArray(bodyPath) && bodyPath.node
@@ -872,7 +832,6 @@ function evalClass(
   if (!Array.isArray(body)) {
     return;
   }
-
   const elements = pathArray(body);
 
   for (const elementPath of elements) {
@@ -925,7 +884,6 @@ function asStatementPath(
   if (!value || Array.isArray(value)) {
     return null;
   }
-
   return value;
 }
 
@@ -942,75 +900,77 @@ function evalStatementSideEffects(
 
   if (t.isClassDeclaration(node)) {
     evalClass(path, state, ctx);
-
     return;
   }
 
   if (t.isExpressionStatement(node)) {
     evalExpr(path.get("expression"), state, ctx);
-
     return;
   }
 
   if (t.isVariableDeclaration(node)) {
     evalDeclaration(path, state, ctx);
-
     return;
   }
 
   if (t.isBlockStatement(node) || t.isStaticBlock(node)) {
     evalBlockStatements(path, state, ctx);
-
     return;
   }
 
   if (t.isIfStatement(node)) {
     evalIfStatement(path, state, ctx);
-
     return;
   }
 
   if (t.isLabeledStatement(node)) {
     evalStatementSideEffects(asStatementPath(path.get("body")), state, ctx);
-
     return;
   }
 
   if (t.isTryStatement(node)) {
     evalTryStatement(path, state, ctx);
-
     return;
   }
 
   if (t.isReturnStatement(node) || t.isThrowStatement(node)) {
     evalOptionalArgument(path, state, ctx);
-
     return;
   }
 
   if (t.isForStatement(node)) {
     evalForStatement(path, state, ctx);
-
     return;
   }
 
-  if (t.isWhileStatement(node) || t.isDoWhileStatement(node)) {
+  if (t.isWhileStatement(node)) {
     evalExpr(path.get("test"), state, ctx);
+    const before = cloneState(state);
     evalStatementSideEffects(asStatementPath(path.get("body")), state, ctx);
+    replaceState(state, joinState(before, state));
+    return;
+  }
 
+  if (t.isDoWhileStatement(node)) {
+    evalStatementSideEffects(asStatementPath(path.get("body")), state, ctx);
+    evalExpr(path.get("test"), state, ctx);
     return;
   }
 
   if (t.isForInStatement(node) || t.isForOfStatement(node)) {
-    evalExpr(path.get("right"), state, ctx);
+    const info = evalExpr(path.get("right"), state, ctx);
+    const afterRight = cloneState(state);
+    const left = asStatementPath(path.get("left"));
+    if (left?.node) {
+      writeTarget(left, info, state, ctx);
+    }
     evalStatementSideEffects(asStatementPath(path.get("body")), state, ctx);
-
+    replaceState(state, joinState(afterRight, state));
     return;
   }
 
   if (t.isSwitchStatement(node)) {
     evalSwitchStatement(path, state, ctx);
-
     return;
   }
 
@@ -1036,8 +996,20 @@ function evalIfStatement(
   ctx: TaintEvaluationContext
 ) {
   evalExpr(path.get("test"), state, ctx);
-  evalStatementSideEffects(asStatementPath(path.get("consequent")), state, ctx);
-  evalStatementSideEffects(asStatementPath(path.get("alternate")), state, ctx);
+  const base = cloneState(state);
+  const consequent = cloneState(base);
+  evalStatementSideEffects(
+    asStatementPath(path.get("consequent")),
+    consequent,
+    ctx
+  );
+  const alternate = cloneState(base);
+  evalStatementSideEffects(
+    asStatementPath(path.get("alternate")),
+    alternate,
+    ctx
+  );
+  replaceState(state, joinState(consequent, alternate));
 }
 
 function evalTryStatement(
@@ -1045,13 +1017,20 @@ function evalTryStatement(
   state: Map<string, TaintInfo>,
   ctx: TaintEvaluationContext
 ) {
+  const before = cloneState(state);
   evalStatementSideEffects(asStatementPath(path.get("block")), state, ctx);
-  const handler = path.get("handler");
-
-  if (handler && !Array.isArray(handler) && handler.node) {
-    evalStatementSideEffects(handler.get("body"), state, ctx);
+  // try 可能在完成前抛出：保留入口状态，catch 可能不执行。
+  replaceState(state, joinState(before, state));
+  const handler = asStatementPath(path.get("handler"));
+  if (handler?.node) {
+    const catchState = cloneState(state);
+    evalStatementSideEffects(
+      asStatementPath(handler.get("body")),
+      catchState,
+      ctx
+    );
+    replaceState(state, joinState(state, catchState));
   }
-
   evalStatementSideEffects(asStatementPath(path.get("finalizer")), state, ctx);
 }
 
@@ -1072,28 +1051,49 @@ function evalForStatement(
   state: Map<string, TaintInfo>,
   ctx: TaintEvaluationContext
 ) {
-  const init = path.get("init");
-
-  if (init && !Array.isArray(init) && init.node) {
+  const init = asStatementPath(path.get("init"));
+  if (init?.node) {
     if (t.isVariableDeclaration(init.node)) {
       evalDeclaration(init, state, ctx);
     } else {
       evalExpr(init, state, ctx);
     }
   }
-
-  const test = path.get("test");
-
-  if (test && !Array.isArray(test) && test.node) {
+  const test = asStatementPath(path.get("test"));
+  if (test?.node) {
     evalExpr(test, state, ctx);
   }
-
+  const before = cloneState(state);
   evalStatementSideEffects(asStatementPath(path.get("body")), state, ctx);
-
-  const update = path.get("update");
-
-  if (update && !Array.isArray(update) && update.node) {
+  const update = asStatementPath(path.get("update"));
+  if (update?.node) {
     evalExpr(update, state, ctx);
+  }
+  replaceState(state, joinState(before, state));
+}
+
+function evalSwitchPath(
+  cases: readonly NodePath[],
+  start: number,
+  testEnd: number,
+  base: ReadonlyMap<string, TaintInfo>,
+  state: Map<string, TaintInfo>,
+  ctx: TaintEvaluationContext
+) {
+  replaceState(state, cloneState(base));
+  for (let index = 0; index <= testEnd && index < cases.length; index += 1) {
+    const test = asStatementPath(cases[index]?.get("test"));
+    if (test?.node) {
+      evalMaybeSkipped(test, state, ctx, true);
+    }
+  }
+  for (let index = start; index < cases.length; index += 1) {
+    for (const statement of pathArray(cases[index]?.get("consequent"))) {
+      if (statement?.node && t.isBreakStatement(statement.node)) {
+        return;
+      }
+      evalStatementSideEffects(statement, state, ctx);
+    }
   }
 }
 
@@ -1103,22 +1103,24 @@ function evalSwitchStatement(
   ctx: TaintEvaluationContext
 ) {
   evalExpr(path.get("discriminant"), state, ctx);
-
-  for (const branch of pathArray(path.get("cases"))) {
-    if (!branch?.node || !t.isSwitchCase(branch.node)) {
+  const base = cloneState(state);
+  // SAFETY: switch-case child paths stay in the Babel path tree.
+  const cases = pathArray(path.get("cases")) as NodePath[];
+  const result = new Map<string, TaintInfo>();
+  const merge = (start: number, testEnd: number) => {
+    const branch = new Map<string, TaintInfo>();
+    evalSwitchPath(cases, start, testEnd, base, branch, ctx);
+    replaceState(result, joinState(result, branch));
+  };
+  for (let index = 0; index < cases.length; index += 1) {
+    const node = cases[index]?.node;
+    if (!node || !t.isSwitchCase(node)) {
       continue;
     }
-
-    const test = branch.get("test");
-
-    if (test && !Array.isArray(test) && test.node) {
-      evalExpr(test, state, ctx);
-    }
-
-    for (const statement of pathArray(branch.get("consequent"))) {
-      evalStatementSideEffects(statement, state, ctx);
-    }
+    merge(index, node.test ? index : cases.length - 1);
   }
+  merge(cases.length, cases.length - 1);
+  replaceState(state, result);
 }
 
 function evalDeclaration(
@@ -1137,7 +1139,6 @@ function evalDeclaration(
     if (!declarator?.node?.init) {
       continue;
     }
-
     const info = evalExpr(declarator.get("init"), state, ctx);
     writeTarget(declarator.get("id"), info, state, ctx);
   }
@@ -1169,13 +1170,11 @@ export function observeEvaluation(
     if (!reachable.has(node.id)) {
       continue;
     }
-
     const inState = inStates.get(node.id);
 
     if (!inState) {
       continue;
     }
-
     const simCtx: TaintEvaluationContext = {
       ...ctx,
       currentNodeId: node.id,
@@ -1203,9 +1202,7 @@ export function runAnalysis(
     currentNodeId: -1,
     currentLoc: null,
   };
-
   const solved = solveCfg(cfg, ctx, entryState, limits.maxIterations);
-
   return {
     cfg,
     refs,
@@ -1233,7 +1230,6 @@ function solveCfg(
     inStates.set(id, initial);
     outStates.set(id, initial);
   }
-
   const worklist = [...nodeIds].sort((left, right) => left - right);
   const queued = new Set<number>(worklist);
   const limit = positiveInteger(maxIterations, nodeIds.length * 20 + 100);
@@ -1252,7 +1248,6 @@ function solveCfg(
     head += 1;
     queued.delete(id);
     iterations += 1;
-
     const predecessors = cfg.predecessors.get(id) ?? [];
     let incoming;
 
@@ -1269,9 +1264,7 @@ function solveCfg(
     if (!stateEqual(inStates.get(id), incoming)) {
       inStates.set(id, incoming);
     }
-
     const node = cfg.nodeById.get(id);
-
     const next = node
       ? transferNode(node, cloneState(incoming), ctx)
       : incoming;
@@ -1293,6 +1286,5 @@ function solveCfg(
   if (head >= worklist.length) {
     converged = true;
   }
-
   return { inStates, outStates, iterations, converged };
 }

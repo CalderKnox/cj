@@ -916,3 +916,158 @@ describe("taint short-circuit and exported class coverage", () => {
     expect(analyzeTaint(clean.program).findings).toEqual([]);
   });
 });
+
+describe("taint destructuring defaults and static-block control flow", () => {
+  it("merges destructuring default side effects and target order", () => {
+    const object = run(
+      [
+        "let x = document.cookie;",
+        "({ y = (x = 'safe') } = { y: 1 });",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const array = run(
+      [
+        "let x = document.cookie;",
+        "const [ y = (x = 'safe') ] = [1];",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const targetOrder = run(
+      [
+        "let x = 'safe';",
+        "const box = {};",
+        "[ box[(x = 'clean')] = (x = document.cookie) ] = [];",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const clean = run(
+      [
+        "let x = 'safe';",
+        "const box = {};",
+        "[ box[(x = 'clean')] = (x = 'safe') ] = [];",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+
+    expect(object.findings).toHaveLength(1);
+    expect(array.findings).toHaveLength(1);
+    expect(targetOrder.findings).toHaveLength(1);
+    expect(clean.findings).toEqual([]);
+  });
+
+  it("merges static-block branch and loop states", () => {
+    const ifSkip = run(
+      [
+        "let x = document.cookie;",
+        "class C { static { if (flag) { x = 'safe'; } } }",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const ifElse = run(
+      [
+        "let x = 'safe';",
+        "class C { static { if (flag) { x = document.cookie; } else { x = 'safe'; } } }",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const whileSkip = run(
+      [
+        "let x = document.cookie;",
+        "class C { static { while (flag) { x = 'safe'; } } }",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const doWhileOrder = run(
+      [
+        "let x = 'safe';",
+        "class C { static { do { x = 'safe'; } while (x = document.cookie); } }",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const forOf = run(
+      [
+        "let y = 'safe';",
+        "class C { static { for (const x of document.cookie) { y = x; } } }",
+        "eval(y);",
+      ].join("\n")
+    ).report;
+    const forOfSkip = run(
+      [
+        "let y = document.cookie;",
+        "class C { static { for (const x of []) { y = 'safe'; } } }",
+        "eval(y);",
+      ].join("\n")
+    ).report;
+    const clean = run(
+      [
+        "let x = 'safe';",
+        "class C { static { if (flag) { x = 'safe'; } else { x = 'safe'; } } }",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+
+    for (const report of [
+      ifSkip,
+      ifElse,
+      whileSkip,
+      doWhileOrder,
+      forOf,
+      forOfSkip,
+    ]) {
+      expect(report.findings).toHaveLength(1);
+    }
+    expect(clean.findings).toEqual([]);
+  });
+
+  it("merges static-block try and switch states", () => {
+    const catchMaybe = run(
+      [
+        "let x = document.cookie;",
+        "class C { static { try { maybeThrow(); } catch { x = 'safe'; } } }",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const tryPartial = run(
+      [
+        "let x = document.cookie;",
+        "class C { static { try { maybeThrow(); x = 'safe'; } catch {} } }",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const finalizer = run(
+      [
+        "let x = document.cookie;",
+        "class C { static { try { } finally { x = 'safe'; } } }",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const switchSkip = run(
+      [
+        "let x = document.cookie;",
+        "class C { static { switch (v) { case 1: x = 'safe'; } } }",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+    const switchFallthrough = run(
+      [
+        "let x = 'safe';",
+        "class C { static { switch (v) { case 1: x = document.cookie; case (x = 'safe'): eval(x); } } }",
+      ].join("\n")
+    ).report;
+    const clean = run(
+      [
+        "let x = 'safe';",
+        "class C { static { try { x = 'safe'; } catch { x = 'safe'; } switch (v) { case 1: x = 'safe'; } } }",
+        "eval(x);",
+      ].join("\n")
+    ).report;
+
+    expect(catchMaybe.findings).toHaveLength(1);
+    expect(tryPartial.findings).toHaveLength(1);
+    expect(finalizer.findings).toEqual([]);
+    expect(switchSkip.findings).toHaveLength(1);
+    expect(switchFallthrough.findings).toHaveLength(1);
+    expect(clean.findings).toEqual([]);
+  });
+});
