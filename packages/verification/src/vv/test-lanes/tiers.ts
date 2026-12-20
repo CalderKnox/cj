@@ -746,17 +746,20 @@ function isValidTierLaneTelemetry(entry: JsonSerializable | undefined) {
     return false;
   }
 
+  const seedLane =
+    entry.laneId === "test/fuzz" || entry.laneId === "test/property";
+
   return (
     typeof entry.laneId === "string" &&
     entry.laneId.trim() !== "" &&
     isFiniteNonNegativeNumberValue(entry.durationMs) &&
-    typeof entry.cases === "number" &&
-    entry.cases > 0 &&
     isNonNegativeIntegerValue(entry.cases) &&
+    entry.cases > 0 &&
     isNonNegativeIntegerValue(entry.skipped) &&
-    (entry.seed === null || isNonNegativeIntegerValue(entry.seed)) &&
+    (entry.seed === null ? !seedLane : isNonNegativeIntegerValue(entry.seed)) &&
     (entry.coverage === null || typeof entry.coverage === "boolean") &&
-    (entry.rssBytes === null || isNonNegativeIntegerValue(entry.rssBytes))
+    isNonNegativeIntegerValue(entry.rssBytes) &&
+    entry.rssBytes > 0
   );
 }
 
@@ -894,6 +897,9 @@ function evaluateTierGateReport(
   }
 
   const laneIds = new Set<string>();
+  let laneCasesTotal = 0;
+  let laneRssBytesMax = 0;
+  let laneSeed: number | null = null;
 
   for (const entry of raw.lanes) {
     if (!isRecordValue(entry) || typeof entry.laneId !== "string") {
@@ -915,6 +921,21 @@ function evaluateTierGateReport(
     }
 
     laneIds.add(entry.laneId);
+
+    if (isNonNegativeIntegerValue(entry.cases)) {
+      laneCasesTotal += entry.cases;
+    }
+
+    if (
+      isNonNegativeIntegerValue(entry.rssBytes) &&
+      entry.rssBytes > laneRssBytesMax
+    ) {
+      laneRssBytesMax = entry.rssBytes;
+    }
+
+    if (laneSeed === null && isNonNegativeIntegerValue(entry.seed)) {
+      laneSeed = entry.seed;
+    }
   }
 
   const expectedLaneIds = definition.lanes;
@@ -946,6 +967,19 @@ function evaluateTierGateReport(
       findings,
       "tier",
       `P1-D tier ${definition.tier} requires passing coverage evidence`
+    );
+    return false;
+  }
+
+  if (
+    summary.cases !== laneCasesTotal ||
+    summary.seed !== laneSeed ||
+    summary.rssBytes !== laneRssBytesMax
+  ) {
+    pushReportInvalid(
+      findings,
+      "tier",
+      "P1-D tier report summary telemetry does not match lane telemetry"
     );
     return false;
   }

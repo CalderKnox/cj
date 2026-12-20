@@ -386,6 +386,22 @@ function checkShaclResult(entry: BatchEntry | undefined, findings: Finding[]) {
     : null;
   const violationsWellFormed =
     violationsValue === undefined || violations !== null;
+  const focusNodes = result.focus_nodes;
+  const violationCount = result.violation_count;
+
+  for (const [field, value] of [
+    ["focus_nodes", focusNodes],
+    ["violation_count", violationCount],
+  ] as const) {
+    if (value !== undefined && value !== null && !isValidCount(value)) {
+      findings.push({
+        severity: "error",
+        code: "ontology-shacl-result-invalid",
+        message: `SHACL result ${field} must be a non-negative integer`,
+        detail: { field, value },
+      });
+    }
+  }
 
   if (violationsWellFormed && violations) {
     for (const violation of violations.slice(0, MAX_ONTOLOGY_DETAILS)) {
@@ -417,12 +433,24 @@ function checkShaclResult(entry: BatchEntry | undefined, findings: Finding[]) {
       code: "ontology-shacl-nonconforming",
       message: "SHACL reported conforms=false without violation details",
     });
+  } else if (
+    conforms === true &&
+    (violations?.length ?? 0) === 0 &&
+    isValidCount(violationCount) &&
+    violationCount > 0
+  ) {
+    findings.push({
+      severity: "error",
+      code: "ontology-shacl-violation",
+      message: `SHACL reported conforms=true with ${violationCount} violation(s) but no violation details`,
+      detail: { violation_count: violationCount, violations: violationsValue },
+    });
   }
 
   return {
     conforms: conforms === true,
-    focusNodes: numberOrNull(result.focus_nodes),
-    violations: numberOrNull(result.violation_count),
+    focusNodes: numberOrNull(focusNodes),
+    violations: numberOrNull(violationCount),
   };
 }
 

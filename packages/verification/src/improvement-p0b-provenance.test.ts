@@ -829,6 +829,71 @@ describe("workflow YAML structure", () => {
   }
 });
 
+describe("action pin enforcement", () => {
+  function runPins(files: Record<string, string>) {
+    const directory = temporaryDirectory("cj-action-pins-");
+    const script = path.join(
+      directory,
+      ".github",
+      "scripts",
+      "check-action-pins.mjs"
+    );
+
+    writeFile(
+      script,
+      fs.readFileSync(path.join(scriptsDir, "check-action-pins.mjs"))
+    );
+
+    for (const [relative, content] of Object.entries(files)) {
+      writeFile(path.join(directory, relative), content);
+    }
+
+    return runNode(script, [], { cwd: directory });
+  }
+
+  it("accepts pinned, quoted, flow-style and local action references", () => {
+    const result = runPins({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  ci:",
+        "    steps:",
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+        '      - "uses": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"',
+        "      - 'uses' : actions/cache@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+        "      - { uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 }",
+        "      - uses: ./.github/actions/local",
+        "",
+      ].join("\n"),
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("rejects unpinned or empty uses keys in quoted, spaced and flow form", () => {
+    const variants: [string, string][] = [
+      ["quoted key", '      - "uses": actions/checkout@v4'],
+      ["single-quoted key", "      - 'uses': actions/checkout@v4"],
+      ["space before colon", "      - uses : actions/checkout@v4"],
+      ["flow mapping", "      - { uses: actions/checkout@v4 }"],
+      ["empty value", "      - uses:"],
+    ];
+
+    for (const [label, line] of variants) {
+      const result = runPins({
+        ".github/workflows/ci.yml": [
+          "jobs:",
+          "  ci:",
+          "    steps:",
+          line,
+          "",
+        ].join("\n"),
+      });
+
+      expect(result.status, label).toBe(1);
+    }
+  });
+});
+
 describe("CD provenance enforcement", () => {
   it("requires explicit workflow_dispatch SHA and CI run inputs without github.sha fallback", () => {
     const workflow = read(".github/workflows/cd.yml");
@@ -1393,6 +1458,16 @@ describe("shared evidence freshness and manifest validation", () => {
 
     expect(clean.status, clean.stderr).toBe(0);
     expect(clean.stdout.trim()).toBe(runId);
+
+    const cleanWithoutCommit = runEvidenceVerifier(directory, [
+      "--reports-dir",
+      ".vv/reports",
+      "--mode",
+      "clean",
+    ]);
+
+    expect(cleanWithoutCommit.status, cleanWithoutCommit.stderr).toBe(0);
+    expect(cleanWithoutCommit.stdout.trim()).toBe(runId);
   });
 
   it("rejects missing evidence and usage errors", () => {
@@ -1602,6 +1677,17 @@ describe("shared evidence freshness and manifest validation", () => {
         args: ["--mode", "clean", "--expected-commit", COMMIT],
         expected: "worktree is dirty",
         label: "dirty worktree for expected commit",
+        setup: (_directory, reports, runId) => {
+          const manifest = makeManifest(runId);
+
+          manifest.environment.git.dirty = true;
+          writeEvidenceChain(reports, runId, manifest);
+        },
+      },
+      {
+        args: ["--mode", "clean"],
+        expected: "worktree is dirty",
+        label: "dirty worktree without expected commit",
         setup: (_directory, reports, runId) => {
           const manifest = makeManifest(runId);
 

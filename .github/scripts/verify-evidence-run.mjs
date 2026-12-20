@@ -751,8 +751,18 @@ function verify(options) {
   validateManifestSchema(manifest, runDir);
   verifyEvidenceChain(manifest, runDir);
 
+  // Clean-runner verification always requires a clean producer worktree,
+  // independent of whether an expected commit anchor was supplied.
+  if (options.mode === "clean") {
+    const git = manifest.environment?.git;
+
+    if (!isObject(git) || git.dirty !== false) {
+      fail("V&V manifest worktree is dirty");
+    }
+  }
+
   if (options.expectedCommit !== null) {
-    const git = manifest.environment.git;
+    const git = manifest.environment?.git;
 
     if (!isObject(git)) {
       fail(`Malformed V&V manifest git binding in ${runDir}`);
@@ -762,13 +772,6 @@ function verify(options) {
       fail(
         `V&V manifest git commit ${String(git.commit)} does not match expected ${options.expectedCommit}`
       );
-    }
-
-    // Clean-runner verification always requires a clean producer worktree.
-    // Invocation-mode trusted V&V intentionally overlays the base harness on
-    // the candidate checkout, so its worktree can be dirty by construction.
-    if (options.mode === "clean" && git.dirty !== false) {
-      fail("V&V manifest worktree is dirty");
     }
   }
 

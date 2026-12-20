@@ -1106,6 +1106,118 @@ describe("tier planning and telemetry", () => {
       ])
     );
   });
+
+  it("rejects forged tier report telemetry that disagrees with the lane records", () => {
+    const base = validTierReport();
+    const firstLane = base.lanes[0];
+
+    if (!firstLane) {
+      throw new Error("valid tier report has no lanes");
+    }
+
+    const withLanes = (
+      mutate: (lanes: LaneTelemetry[]) => void
+    ): TierReport => {
+      const lanes = base.lanes.map((lane) => ({ ...lane }));
+
+      mutate(lanes);
+      return { ...base, lanes };
+    };
+    const updateLane = (
+      lanes: LaneTelemetry[],
+      laneId: string,
+      update: Partial<LaneTelemetry>
+    ) => {
+      const index = lanes.findIndex((lane) => lane.laneId === laneId);
+      const lane = lanes[index];
+
+      expect(index, laneId).toBeGreaterThanOrEqual(0);
+
+      if (!lane) {
+        throw new Error(`missing lane ${laneId}`);
+      }
+
+      lanes[index] = { ...lane, ...update };
+    };
+    const firstLaneId = firstLane.laneId;
+    const forged: [string, TierReport][] = [
+      [
+        "lane rssBytes null",
+        withLanes((lanes) => {
+          updateLane(lanes, firstLaneId, { rssBytes: null });
+        }),
+      ],
+      [
+        "lane rssBytes zero",
+        withLanes((lanes) => {
+          updateLane(lanes, firstLaneId, { rssBytes: 0 });
+        }),
+      ],
+      [
+        "fuzz lane without seed",
+        withLanes((lanes) => {
+          updateLane(lanes, "test/fuzz", { seed: null });
+        }),
+      ],
+      [
+        "property lane without seed",
+        withLanes((lanes) => {
+          updateLane(lanes, "test/property", { seed: null });
+        }),
+      ],
+      [
+        "summary cases mismatch",
+        {
+          ...base,
+          summary: { ...base.summary, cases: base.summary.cases + 1 },
+        },
+      ],
+      [
+        "summary seed mismatch",
+        {
+          ...base,
+          summary: { ...base.summary, seed: 99 },
+        },
+      ],
+      [
+        "summary rssBytes mismatch",
+        {
+          ...base,
+          summary: {
+            ...base.summary,
+            rssBytes: (base.summary.rssBytes ?? 0) + 1,
+          },
+        },
+      ],
+    ];
+
+    for (const [label, tier] of forged) {
+      const evaluation = evaluateP1dReports({
+        schemaVersion: P1D_REPORT_SCHEMA_VERSION,
+        tier,
+        coverage: validCoverageReport(),
+        periodic: validPeriodicReport(),
+      });
+
+      expect(evaluation.ok, label).toBe(false);
+      expect(evaluation.gates.tier, label).toBe(false);
+      expect(evaluation.findings, label).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: "p1d-tier-report-invalid" }),
+        ])
+      );
+    }
+
+    const accepted = evaluateP1dReports({
+      schemaVersion: P1D_REPORT_SCHEMA_VERSION,
+      tier: base,
+      coverage: validCoverageReport(),
+      periodic: validPeriodicReport(),
+    });
+
+    expect(accepted.ok).toBe(true);
+    expect(accepted.gates.tier).toBe(true);
+  });
 });
 
 describe("seed matrix, shrink evidence and failure artifacts", () => {

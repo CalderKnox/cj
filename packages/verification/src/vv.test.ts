@@ -1720,14 +1720,24 @@ describe("acceptance stage", () => {
       evaluate: {
         meta,
         status: "pass",
-        thresholds: Array.from({ length: 8 }, (_, index) => ({
-          id: `threshold-${index + 1}`,
-          actual: 1,
-          comparator: ">=",
-          limit: 1,
-          status: "pass",
-        })),
+        thresholds: [
+          {
+            id: "minCases",
+            actual: 5,
+            comparator: ">=",
+            limit: 1,
+            status: "pass",
+          },
+          ...Array.from({ length: 7 }, (_, index) => ({
+            id: `threshold-${index + 2}`,
+            actual: 1,
+            comparator: ">=",
+            limit: 1,
+            status: "pass",
+          })),
+        ],
         summary: {
+          total: 5,
           thresholds: { passed: 8, failed: 0, skipped: 0 },
           errors: 0,
           score: 100,
@@ -1968,6 +1978,77 @@ describe("acceptance stage", () => {
       expect(
         result.criteria.find((entry) => entry.id === "evaluate.thresholds")
           ?.status
+      ).toBe("fail");
+    }
+  });
+
+  it("rejects evaluate artifacts without a consistent minCases binding", async () => {
+    const tamperings = [
+      {
+        label: "total below minCases",
+        apply: (evaluate: StageArtifact) => {
+          evaluate.summary = { ...evaluate.summary, total: 0 };
+          evaluate.thresholds = (evaluate.thresholds ?? []).map((entry) =>
+            entry.id === "minCases" ? { ...entry, actual: 0 } : entry
+          );
+        },
+      },
+      {
+        label: "missing minCases threshold",
+        apply: (evaluate: StageArtifact) => {
+          evaluate.thresholds = (evaluate.thresholds ?? []).filter(
+            (entry) => entry.id !== "minCases"
+          );
+          evaluate.summary = {
+            ...evaluate.summary,
+            thresholds: { passed: 7, failed: 0, skipped: 0 },
+          };
+        },
+      },
+      {
+        label: "minCases limit does not match config",
+        apply: (evaluate: StageArtifact) => {
+          evaluate.thresholds = (evaluate.thresholds ?? []).map((entry) =>
+            entry.id === "minCases" ? { ...entry, limit: 2 } : entry
+          );
+        },
+      },
+      {
+        label: "minCases actual does not match summary total",
+        apply: (evaluate: StageArtifact) => {
+          evaluate.thresholds = (evaluate.thresholds ?? []).map((entry) =>
+            entry.id === "minCases" ? { ...entry, actual: 4 } : entry
+          );
+        },
+      },
+      {
+        label: "minCases comparator is wrong",
+        apply: (evaluate: StageArtifact) => {
+          evaluate.thresholds = (evaluate.thresholds ?? []).map((entry) =>
+            entry.id === "minCases" ? { ...entry, comparator: "<=" } : entry
+          );
+        },
+      },
+    ];
+
+    for (const { label, apply } of tamperings) {
+      const ctx = craftedContext();
+      const evaluate = ctx.artifacts.evaluate;
+
+      if (!evaluate) {
+        throw new Error("crafted evaluate artifact missing");
+      }
+
+      apply(evaluate);
+      resignEvidence(ctx);
+
+      const result = await runAccept(ctx);
+
+      expect(result.verdict, label).toBe("REJECTED");
+      expect(
+        result.criteria.find((entry) => entry.id === "evaluate.thresholds")
+          ?.status,
+        label
       ).toBe("fail");
     }
   });

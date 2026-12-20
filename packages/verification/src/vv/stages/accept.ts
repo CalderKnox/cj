@@ -12,6 +12,7 @@ import {
   manifestConfigBindingIssues,
   validateStageEvidence,
 } from "../evidence.js";
+import type { ArtifactThreshold } from "../evidence.js";
 import { evaluateWorktreeRevalidation } from "../harness/environment.js";
 import { stageFile } from "../stage-order.js";
 import type { StageName } from "../stage-order.js";
@@ -334,6 +335,12 @@ export async function runAccept(ctx: StageContext) {
 
   const evaluateErrors = evaluate?.summary?.errors;
   const minEvaluateCases = ctx.config.evaluate.thresholds.minCases;
+  const evaluateTotal = evaluate?.summary?.total;
+  const minCasesValid = minCasesBindingValid(
+    thresholdList,
+    evaluateTotal,
+    minEvaluateCases
+  );
 
   const evaluateOk =
     evaluate?.status === "pass" &&
@@ -343,7 +350,8 @@ export async function runAccept(ctx: StageContext) {
     thresholdFailed === 0 &&
     thresholdSkipped === 0 &&
     isNonNegativeInteger(evaluateErrors) &&
-    evaluateErrors === 0;
+    evaluateErrors === 0 &&
+    minCasesValid;
 
   add(
     "evaluate.thresholds",
@@ -352,9 +360,11 @@ export async function runAccept(ctx: StageContext) {
       evaluate
         ? {
             status: evaluate.status,
+            total: evaluate.summary?.total ?? null,
             thresholds: thresholdSummary,
             errors: evaluate.summary?.errors ?? null,
             score: evaluate.summary?.score ?? null,
+            minCases: minEvaluateCases,
           }
         : { reason: "evaluate artifact missing" }
     )
@@ -659,6 +669,44 @@ function addCleanCriteria(add: AddCriterion, ctx: StageContext) {
           }
         : { reason: "validate/clean lane missing" }
       : { enabled: false, reason: "validate category disabled or empty" }
+  );
+}
+
+function minCasesBindingValid(
+  thresholdList: readonly ArtifactThreshold[] | null,
+  evaluateTotal: number | undefined,
+  minCases: number
+) {
+  const entries =
+    thresholdList?.filter(
+      (entry) => isRecord(entry) && entry.id === "minCases"
+    ) ?? [];
+  const entry = entries.length === 1 ? entries[0] : undefined;
+
+  if (!isRecord(entry)) {
+    return false;
+  }
+
+  const actual = entry.actual;
+  const limit = entry.limit;
+  const actualIsCount =
+    typeof actual === "number" && Number.isSafeInteger(actual) && actual >= 0;
+  const limitIsCount =
+    typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 0;
+
+  return (
+    Number.isSafeInteger(minCases) &&
+    minCases > 0 &&
+    typeof evaluateTotal === "number" &&
+    Number.isSafeInteger(evaluateTotal) &&
+    evaluateTotal >= minCases &&
+    entries.length === 1 &&
+    entry.status === "pass" &&
+    entry.comparator === ">=" &&
+    actualIsCount &&
+    limitIsCount &&
+    actual === evaluateTotal &&
+    limit === minCases
   );
 }
 

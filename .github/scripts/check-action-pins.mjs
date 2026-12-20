@@ -14,7 +14,6 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 const failures = [];
-const pattern = /^\s*(?:-\s*)?uses:\s*(\S+)/;
 
 function walk(directory) {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -38,13 +37,20 @@ function check(file) {
   const lines = fs.readFileSync(file, "utf-8").split("\n");
 
   lines.forEach((line, index) => {
-    const match = pattern.exec(line);
+    const rawValue = parseUsesValue(line);
 
-    if (!match) {
+    if (rawValue === null) {
       return;
     }
 
-    const reference = match[1];
+    const reference = extractReference(rawValue);
+
+    if (!reference) {
+      failures.push(
+        `${relative}:${index + 1}: uses must reference an action (expected a local path or 40-hex commit SHA)`
+      );
+      return;
+    }
 
     if (reference.startsWith("./")) {
       return;
@@ -59,6 +65,62 @@ function check(file) {
       );
     }
   });
+}
+
+// Accept quoted keys, whitespace before the colon and flow mappings so a
+// malformed `uses` key cannot hide an unpinned remote action from this guard.
+function parseUsesValue(line) {
+  let rest = line.trimStart();
+
+  if (rest.startsWith("-")) {
+    const afterDash = rest.slice(1);
+
+    if (!/^\s/u.test(afterDash)) {
+      return null;
+    }
+
+    rest = afterDash.trimStart();
+  }
+
+  if (rest.startsWith("{")) {
+    rest = rest.slice(1).trimStart();
+  }
+
+  if (rest.startsWith('"uses"') || rest.startsWith("'uses'")) {
+    rest = rest.slice(6);
+  } else if (rest.startsWith("uses")) {
+    rest = rest.slice(4);
+  } else {
+    return null;
+  }
+
+  rest = rest.trimStart();
+
+  if (!rest.startsWith(":")) {
+    return null;
+  }
+
+  return rest.slice(1);
+}
+
+function extractReference(rawValue) {
+  const value = rawValue.trim();
+
+  if (value === "") {
+    return "";
+  }
+
+  const quote = value[0];
+
+  if (quote === '"' || quote === "'") {
+    const end = value.indexOf(quote, 1);
+
+    return end < 0 ? value.slice(1) : value.slice(1, end);
+  }
+
+  const match = /^[^\s#},]+/u.exec(value);
+
+  return match?.[0] ?? "";
 }
 
 walk(path.join(root, ".github"));

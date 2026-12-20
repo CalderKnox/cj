@@ -809,6 +809,71 @@ describe("ontology lane batch result hardening", () => {
       })
     );
   });
+
+  it("rejects contradictory or malformed SHACL violation metadata", async () => {
+    const rejected: {
+      code: string;
+      label: string;
+      shacl: JsonObject;
+    }[] = [
+      {
+        label: "conforms true with violation_count but no details",
+        code: "ontology-shacl-violation",
+        shacl: {
+          conforms: true,
+          focus_nodes: 1,
+          violation_count: 1,
+          violations: [],
+        },
+      },
+      {
+        label: "conforms true with violation_count and omitted details",
+        code: "ontology-shacl-violation",
+        shacl: { conforms: true, focus_nodes: 1, violation_count: 2 },
+      },
+      {
+        label: "malformed violation_count",
+        code: "ontology-shacl-result-invalid",
+        shacl: {
+          conforms: true,
+          focus_nodes: 1,
+          violation_count: "1",
+          violations: [],
+        },
+      },
+      {
+        label: "malformed focus_nodes",
+        code: "ontology-shacl-result-invalid",
+        shacl: {
+          conforms: true,
+          focus_nodes: -1,
+          violation_count: 0,
+          violations: [],
+        },
+      },
+    ];
+
+    for (const entry of rejected) {
+      const result = await runOntologyBatch({ shacl: entry.shacl });
+
+      expect(result.status, entry.label).toBe("fail");
+      expect(result.findings, entry.label).toContainEqual(
+        expect.objectContaining({ severity: "error", code: entry.code })
+      );
+    }
+
+    const accepted = await runOntologyBatch({
+      shacl: {
+        conforms: true,
+        focus_nodes: 2,
+        violation_count: 0,
+        violations: [],
+      },
+    });
+
+    expect(accepted.status).toBe("pass");
+    expect(accepted.findings).toEqual([]);
+  });
 });
 
 describe("output-lint report validation and exit accounting", () => {
