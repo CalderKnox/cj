@@ -1,53 +1,24 @@
 # cj — 证据驱动的 JavaScript 程序分析与重建系统
 
-**cj 帮助你判断重建后的 JavaScript 能否替换原程序。** 对打包、转译、压缩或混淆后的代码，先用静态分析解释程序行为，再按证据恢复结构，最后在允许执行的环境中验证候选。
+**cj 把打包、转译、压缩或混淆后的 JavaScript 重建为可读代码，并提供判断它能否替换原程序的证据。** 同一份产物可能来自多种源码。验收看的是关心的行为是否保留，而不是能否找回唯一的原稿。
 
-同一段产物可能来自多种源码。交付时应说明保留了哪些行为、验证覆盖哪些输入和环境，以及哪些问题仍无定论。
+- **不能执行输入**：用 `--analyze` 解释程序行为，或用 `--rebuild` 生成静态候选。两者都不提供运行时等价证据。
+- **允许重放输入**：默认 `--clean` 对变更候选检查静态契约、比较运行时行为并检查新增 lint 诊断。结论只覆盖[实际观测到的行为](docs/engine-verification.md)。
 
-| 目标 | 从这里开始 | 如何判断结果 |
-| --- | --- | --- |
-| 解释一条路径为何可达 | 用 [`--analyze`](docs/cli.md) 追踪控制流与数据流 | 区分已知条件、分析分歧和未知项 |
-| 在不执行输入的情况下恢复结构 | 用 [`--rebuild`](docs/bundle-rebuild.md) 生成静态候选 | 查阅改写与跳过记录，确认每次改写的依据 |
-| 评估候选能否替换输入 | 在允许重放的环境中使用默认 [`--clean`](docs/clean-spec.md) | 核对静态契约、重放差异和新增 lint 诊断 |
-
-**局部改写与整体验收是两个决定。** 缺少证据时，改写器保留原结构。即使候选通过验收，结论也只覆盖[实际观测到的行为](docs/engine-verification.md)。运行时缺失的能力和预算耗尽造成的截断都要单独审查。
-
-[使用](#使用) · [如何解读结果](#如何解读结果) · [功能概览](#功能概览) · [已知限制](#已知限制) · [架构与工程实践](#架构与工程实践) · [开发命令](#开发命令)
-
-## 从理解程序到验证重建结果
-
-1. **分析：程序如何运行？** 沿数据流追踪值的来源，沿控制流识别可达路径。即使不执行或改写输入，也能获得一份标明证据、分歧与未知项的[分析报告](docs/program-analysis.md)。
-2. **重建：哪些结构可以恢复？** 根据绑定关系、求值顺序和副作用决定能否改写。例如，两条分支最终跳到同一个状态时，cj 可以把[状态机还原为条件分支](docs/program-guide.md#switch-dispatcher-还原第-3-阶段子集)，将共享的后续语句保留在分支之后。跳转目标不明时，保留原结构。
-3. **验证：改写保留了哪些行为？** 默认流程对整份候选程序检查静态契约，在相同条件下[重放并比较](docs/restore-spec.md)原程序与变更后的程序，再检查新增的 lint 诊断。审计记录说明候选为何被接受或拒绝。
-
-**局部证据决定能否改写，整体验收决定能否交付。** 默认模式下，局部证据不足时可以跳过相应改写；整体验收失败时，库返回原始输入，CLI 不写出候选。重放结果只适用于给定的输入、运行环境和观测范围，不能推及所有浏览器和输入。
-
-## 文档决策地图
-
-**先按目标选择入口，再按证据强度选择结论。** 不确定输入能否安全执行时，先读分析与引擎边界；准备改写时，先读重建 / 还原规格；准备合并或发布时，最后读 V&V 与历史验收记录。
-
-| 目标 | 首读文档 | 再核对什么 |
-| --- | --- | --- |
-| 选择 CLI 模式 | [CLI 使用文档](docs/cli.md) | [分析与重建手册](docs/program-guide.md) 的限制与示例 |
-| 理解分析报告 | [程序分析引擎](docs/program-analysis.md) | [洞察引擎](docs/insight-engine.md) 的证据、未知和裁决 |
-| 判断能否改写 | [重建封闭范围](docs/reconstruction-closed-scope.md) | [Bundle 重建](docs/bundle-rebuild.md) 的守卫与拒绝边界 |
-| 判断能否交付 | [还原规格](docs/restore-spec.md) | [引擎验证](docs/engine-verification.md) 与 [clean 规格](docs/clean-spec.md) |
-| 贡献代码或更新门禁 | [仓库约定](AGENTS.md) | [V&V 规范](docs/verification-validation.md) 与 [本体](ontology/README.md) |
-| 查看计划状态与当前路线 | [状态登记表](docs/status-registry.md) | 证据 runId、新鲜度策略与历史验收记录 |
-| 运行或排障 V&V | [V&V 运行手册](docs/vv-runbook.md) | 本地与 hosted CI 差异、工作树、证据保留与失败归因 |
-| 核对历史残余 | [历史残余与重新进入条件](docs/historical-residuals.md) | 未支持能力、边界与重新进入门槛 |
-| 并行修复语义与验证问题 | [状态登记表](docs/status-registry.md)（当前 [计划 1](docs/improvement-plan-1-adaptive-cook.md) 与 [语义可靠性计划](docs/improvement-plan.md)） | [语义可靠性与验证改进计划](docs/improvement-plan.md) 的反例、工作包依赖、接受与拒绝条件；[全仓库改进计划 1](docs/improvement-plan-1-adaptive-cook.md) 的证据可信性、运行时边界与本地验收 |
-| 回顾历史结果 | [CHANGELOG](CHANGELOG.md) | 对应验收报告中的提交、环境和证据身份 |
+[使用](#使用) · [如何解读结果](#如何解读结果) · [已知限制](#已知限制) · [架构与工程实践](#架构与工程实践) · [文档决策地图](#文档决策地图) · [升级说明](CHANGELOG.md#unreleased)
 
 ## 使用
 
-**先决定能否执行输入，再选择交付物。** 不能执行时，用 `--analyze` 获取报告，或用 `--rebuild` 获取静态重建的源码。允许在封闭运行时执行时，默认的 `--clean` 会对变更候选做行为比较和差分 lint 检查。
+在仓库根目录运行以下命令。前两种用法不执行输入，最后一种会在封闭运行时重放程序。
 
 ```bash
 pnpm install
 
 # 先理解程序，不执行输入
 pnpm cj -- target.js --analyze --insight -o insight.json
+
+# 静态重建：保存源码和改写依据
+pnpm cj -- target.js --rebuild -o target.rebuilt.js --audit rebuild.audit.json
 
 # 默认 clean：分别保存源码与验收依据
 pnpm cj -- target.js -o target.clean.js --audit clean.audit.json
@@ -67,7 +38,7 @@ pnpm cj -- target.js -o target.clean.js --audit clean.audit.json
 
 ## 如何解读结果
 
-先看所选模式，再看审计记录。**源码发生变化、通过验证、恢复了有用结构，是三个不同的判断。**
+**先确认本次命令成功，再判断输出是否符合目标。** 默认 `--clean` 拒绝整份候选时，CLI 以退出码 `1` 结束，不写出候选；库返回原始源码。局部改写被跳过则不一定影响整体验收。
 
 | 关注点 | 查看什么 | 如何判断 |
 | --- | --- | --- |
@@ -77,7 +48,21 @@ pnpm cj -- target.js -o target.clean.js --audit clean.audit.json
 | 为什么保留原样 | `audit.refusals`、`audit.rejection` | 前者记录局部改写被跳过的原因，后者说明整份候选为何未被接受。 |
 | 结构是否改善 | `changed` 与重建前后的源码 | 格式变化也能让 `changed` 为真。要判断控制流是否恢复，应检查分支和共享尾部，而非只比较文件大小。 |
 
-例如，`audit.status` 为 `verified` 且 `changed` 为 `true`，只说明输出有变化并通过了所选模式的检查。若目标是消除状态机，还要查看输出中是否出现了预期的分支，且共享的后续语句只保留一份。
+## 从理解程序到验证重建结果
+
+以[还原状态机](docs/program-guide.md#switch-dispatcher-还原第-3-阶段子集)为例，审查者需要回答三个问题：
+
+1. **两条路径在哪里汇合？** 沿控制流追踪跳转目标。目标不明时保留原结构，不能把未探索的路径当作死代码。
+2. **共享语句会执行几次？** 若两个分支都跳到同一状态，重建时可将共享的后续语句留在条件分支之后，避免在两个分支中各复制一份。
+3. **重建后行为是否一致？** 在允许重放时，对比原程序与候选的观测结果。即使结果一致，也要检查重放是否覆盖了关心的分支。
+
+## 已知限制
+
+- **分析有预算。** 路径或步数耗尽时，报告会标记不完整。外部观测可以反驳静态判断，但不能证明其余路径不可达。
+- **重建有前提。** 例如，状态转移图含环或状态变量逃逸时，分派器可能保持原样。保留原结构与整份候选被拒绝是两种不同的结果。
+- **重放有范围。** 封闭运行时不等同于真实浏览器，也不能验证 ES module 的变更。启用 `--reduce` 前，尤其要确认观测覆盖了你关心的行为。
+
+[完整限制与示例](docs/program-guide.md#已知限制) · [真实 bundle 度量](docs/real-bundle-metrics.md)
 
 ## 功能概览
 
@@ -98,14 +83,6 @@ cj 用 Babel 的抽象语法树表示源码，结合绑定关系、数据流和�
 判断一处改写是否成立，既要知道表达式的值，也要知道它在何处、以何种方式被使用。例如，`[1, [2]].flat()[0]` 作为读取可以折叠为 `1`，但在 `[1, [2]].flat()[0]++` 中，同一位置必须保留可写引用。
 
 [分析与重建手册](docs/program-guide.md)按改写类型列出接受条件、拒绝原因和前后对照。需要复核整份输出时，分别查看[静态契约](docs/bundle-rebuild.md)、[重放与审计字段](docs/restore-spec.md)和[引擎的观测范围](docs/engine-verification.md)。
-
-## 已知限制
-
-- **分析有预算。** 路径或步数耗尽时，报告会标记不完整。外部观测可以反驳静态判断，但不能证明其余路径不可达。
-- **重建有前提。** 例如，状态转移图含环或状态变量逃逸时，分派器可能保持原样。保留原结构与整份候选被拒绝是两种不同的结果。
-- **重放有范围。** 封闭运行时不等同于真实浏览器，也不能验证 ES module 的变更。启用 `--reduce` 前，尤其要确认观测覆盖了你关心的行为。
-
-[完整限制与示例](docs/program-guide.md#已知限制) · [真实 bundle 度量](docs/real-bundle-metrics.md)
 
 ## 架构与工程实践
 
@@ -229,3 +206,15 @@ CLI 模式的完整列表、选项组合、模式 × 选项兼容规则与示例
 仓库验收检查的是 cj 的实现与验证流程，不能代替对某份输出的行为验证。`pnpm vv` 依次执行 detect → test → verify → evaluate → confirm → accept，`pnpm vv:json` 输出机器可读结果。
 证据写入 `.vv/reports/<run-id>/`。阶段契约、证据绑定和扩展方式见 [V&V 规范](docs/verification-validation.md)；本地与 hosted CI 差异、证据保留、失败归因与旧链不复用规则见 [V&V 运行手册](docs/vv-runbook.md)。
 门禁配置由 `packages/verification/src/vv/config.ts` 提供，仓库覆盖项位于 `packages/verification/src/vv/config.json`。 `validate/rebuild` 与 `validate/restore` 共用 `packages/verification/src/vv/validate/adjudication.ts` 的裁决证据断言，避免两个 lane 对同一审计契约产生漂移。
+
+## 文档决策地图
+
+| 需要做的决定 | 首读 | 进一步核对 |
+| --- | --- | --- |
+| 选择命令或库接口 | [CLI 使用文档](docs/cli.md) | [分析与重建手册](docs/program-guide.md) |
+| 解释分析结果 | [程序分析引擎](docs/program-analysis.md) | [洞察引擎](docs/insight-engine.md)的证据与分歧 |
+| 判断局部改写是否成立 | [重建封闭范围](docs/reconstruction-closed-scope.md) | [Bundle 重建](docs/bundle-rebuild.md)的守卫与拒绝条件 |
+| 判断整份候选能否交付 | [还原规格](docs/restore-spec.md) | [引擎验证](docs/engine-verification.md)与 [clean 规格](docs/clean-spec.md) |
+| 审查仓库变更 | [贡献规则](AGENTS.md) | [开发命令](#开发命令)、[本体](ontology/README.md)与 [V&V 运行手册](docs/vv-runbook.md) |
+| 选择后续工作 | [状态登记表](docs/status-registry.md) | [全仓库改进计划 1](docs/improvement-plan-1-adaptive-cook.md)、[语义可靠性计划](docs/improvement-plan.md)与[历史残余](docs/historical-residuals.md) |
+| 评估升级影响 | [CHANGELOG](CHANGELOG.md) | 对应版本、提交与验收记录 |
