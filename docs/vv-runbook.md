@@ -9,10 +9,25 @@
 ## 最短运行路径（3 步）
 
 1. 固定输入：提交目标变更并确认工作树干净；确认 Node（声明支持范围 22.18.0 / 24.11.0 / 24 / 26）、pnpm 与 `open-ontologies` 可用（非 Linux x86_64 需设置 `OPEN_ONTOLOGIES_BIN` 或 `check.ontology.binary`）。
-2. 运行完整 `pnpm vv`（hosted CI 对应 Trusted / Candidate 路径），记录 runId；需要运行时证据时同时运行 `pnpm engine:verify`。
+2. 本地运行完整 `pnpm vv`，记录 runId；hosted CI 的 Trusted 路径运行同一脚本，Candidate 路径直接运行候选构建后的 CLI，并由独立 clean runner 核验候选证据；需要运行时证据时同时运行 `pnpm engine:verify`。
 3. 保留 `.vv/reports/<runId>/` 完整证据目录（成功或失败均保留，含 `aborted.json`），确认六阶段、lane 与 criteria / requirements 结果；引用同一 runId 更新验收记录、[状态登记表](status-registry.md)、文档与本体事实，不回填旧链。
 
 细节见 §1–§6；运行前后完整清单见 §8。
+
+## 本地预检决策表
+
+**先做不改变仓库内容的检查，再做会生成构建产物的验证；只有明确要改变基线或格式时，才运行带写入语义的命令。** 这一区分避免把一次预检误当成验收，也避免用格式化或基线重建掩盖回归。
+
+| 目的 | 命令 | 是否写入受版本控制文件 | 结论边界 |
+| --- | --- | --- | --- |
+| 检查工作树与补丁 | `git status --short --branch`、`git diff --check HEAD` | 否 | 只能发现状态与已跟踪补丁的空白错误；未跟踪文件仍需单独处理 |
+| 检查源码 / 配置格式、lint 与类型 | `pnpm format:check`、`pnpm lint`、`pnpm typecheck` | 否 | 只覆盖源码 / 配置静态门禁，不替代 V&V；不检查 Markdown |
+| 检查测试与构建 | `pnpm test`、`pnpm build` | 仅生成被忽略的 `dist` 等产物 | 证明本地测试 / 构建，不证明 hosted CI |
+| 运行仓库验收 | `pnpm vv` | 生成 `.vv/` 证据并重建被忽略的 `dist` | 只有同一 runId 的六阶段链可作为本地验收依据，不能证明 hosted CI 或外部 provenance |
+| 更新基线 | `pnpm vv:baseline` | **是**（同时生成被忽略的构建产物） | 必须有明确的基线理由，并在 PR 中说明 |
+| 自动格式化源码 / 配置 | `pnpm format` 或 `pnpm fix` | **是** | 只在审查格式变化后运行，不作为验证步骤 |
+
+在 macOS 或其他非 Linux x86_64 环境中，先确认 `open-ontologies` 已由 `PATH`、`OPEN_ONTOLOGIES_BIN` 或 `check.ontology.binary` 提供；不能提供时应让门禁失败或依赖 hosted CI，不能跳过 ontology 检查。Markdown 与变更日志不在 `pnpm format:check` 的源码 / 配置扫描范围内，应单独审查其结构、链接和措辞。`pnpm vv`、构建和测试期间不要修改源码、配置、基线或文档。
 
 ## 1. 本地与 hosted CI 的差异
 
