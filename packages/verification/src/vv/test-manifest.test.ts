@@ -477,6 +477,9 @@ describe("manifest refresh helper", () => {
               { status: "passed" },
               { status: "failed" },
               { status: "pending" },
+              { status: "skipped" },
+              { status: "todo" },
+              { status: "disabled" },
             ],
           },
           {
@@ -489,5 +492,23 @@ describe("manifest refresh helper", () => {
     );
 
     expect(counts).toEqual({ [A]: 2, [B]: 1 });
+  });
+
+  it("rejects unknown assertion statuses", () => {
+    const cwd = makeTempDir();
+
+    expect(() =>
+      parseVitestFileCounts(
+        {
+          testResults: [
+            {
+              name: A,
+              assertionResults: [{ status: "mystery" }],
+            },
+          ],
+        },
+        cwd
+      )
+    ).toThrow(/unknown assertion status/u);
   });
 });

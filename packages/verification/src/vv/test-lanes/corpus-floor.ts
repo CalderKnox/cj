@@ -35,6 +35,16 @@ const TEST_DISCOVERY_EXCLUDED_DIRS = new Set([
   "coverage",
 ]);
 
+/** Vitest assertion statuses accepted by the manifest parser. */
+const VITEST_ASSERTION_STATUSES = new Set([
+  "passed",
+  "failed",
+  "pending",
+  "skipped",
+  "todo",
+  "disabled",
+]);
+
 /** 可信 V&V 作业通过该环境变量显式启用 base 清单兼容模式。 */
 export const TRUSTED_BASELINE_ENV = "CJ_VV_TRUSTED_BASELINE";
 
@@ -455,6 +465,12 @@ export function parseVitestFileCounts(report: JsonSerializable, cwd: string) {
       if (!isJsonObject(assertion) || typeof assertion.status !== "string") {
         throw new Error(
           `vitest testResults entry ${name} has a malformed assertionResults item`
+        );
+      }
+
+      if (!VITEST_ASSERTION_STATUSES.has(assertion.status)) {
+        throw new Error(
+          `vitest testResults entry ${name} has unknown assertion status: ${assertion.status}`
         );
       }
 
