@@ -2,9 +2,7 @@
 
 **先按执行权限选模式，再按审计状态判断能否使用输出。** 只需解释程序时选 `--analyze`，需要静态重建时选 `--rebuild`。允许重放且需要差分 lint 时，使用默认的 `--clean`。
 
-自动化流程应同时检查退出码和审计记录。显式放宽检查后得到的 `unverified` 候选仍需复核，不能计入已通过验收的结果。
-
-单独指定 `--sandbox` 会切换到快速路径。处理不可信输入前，请先核对[运行时隔离边界](engine-verification.md)，由宿主在进程外提供隔离。
+**处理不可信输入前，先核对[运行时隔离边界](engine-verification.md)。** 宿主需在进程外提供隔离。单独指定 `--sandbox` 或 `--decode-strings` 会切换到快速路径，不会验证整份输出。
 
 `cj` 的命令行入口是 `packages/cj/src/cli.ts`，也通过 `packages/cj/package.json` 的 `bin` 暴露为 `cj`。
 
@@ -174,10 +172,18 @@ Node Writable 始终保留原生回调结算，不因 `completion` 声明改变�
 
 ## 6. 退出码与报告判读
 
-- **0**：命令完成。报告中的 `complete: false` / `truncated: true` 只表示
-  分析置信度，不是 CLI 失败。
-- **1**：参数错误、未知分析层、输入不可读 / 非 UTF-8、观察或 trace 文件
-  不可读、写出失败（含 stdout 写入失败或回滚失败）、分析器抛错、读取 `package.json` 版本失败（含版本非字符串），或 verified 模式回退 / 拒绝未授权、未知或畸形的审计状态。
+**退出码 `0` 只表示命令完成。** 自动化流程应先检查退出码，再按模式检查本次的报告或审计文件。退出码为 `1` 时停止处理，即使目标路径上仍有上次运行留下的文件。
+
+| 退出码为 `0` 时 | 继续检查 | 可以得出的结论 |
+| --- | --- | --- |
+| `--analyze` | `complete`、各层 `truncated` 和 `limitations` | `complete: false` 或 `truncated: true` 表示分析仍有缺口，不能据此排除未覆盖的路径 |
+| `--rebuild` | `--audit` 中的 `status` | `verified` 表示通过静态检查，没有执行输入 |
+| `--restore` / `--clean` | `status`、重放范围与限制 | `verified` 的变更候选通过了所选模式的行为检查；`--clean` 还检查新增 lint 诊断 |
+| `--deobfuscate` | 输出源码 | 只完成了快速变换，没有整程序验收结论 |
+
+显式使用 `--no-strict` 的 `--rebuild` 或 `--restore` 可能写出 `unverified` 候选，必须单独复核。要区分局部跳过与整体验收失败，分别查看 `refusals` 和 `rejection`。
+
+**退出码 `1` 的排查顺序：** 先看参数和分析层名称，再检查输入编码、观察或 trace 文件、`package.json` 版本，最后核对分析异常、候选回退、未授权或无效的审计状态，以及写出或回滚错误（包括 stdout 写入失败）。
 
 `--analyze` 的输出是一个稳定、可序列化的 JSON 报告，主要字段：
 

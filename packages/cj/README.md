@@ -1,30 +1,34 @@
 # cj
 
-**结论：`cj` 默认只交付通过静态契约、封闭运行时重放和输出 lint 的候选；任一门禁失败都返回原始源码。**
+A JavaScript bundle cleaner and deobfuscator. The default `--clean` mode checks rewritten code against the original in a closed runtime. Use `--analyze` or `--rebuild` when you cannot execute the input.
 
-```text
-交付目标：默认只交付经证据验证、门禁失败即回退原始源码的清理候选
-│
-├── 1. 入口       CLI 模式与公共库 API（`cleanBundle` / `deobfuscate` / `restoreProgram`）
-├── 2. 证据链     静态契约 → 隔离 QuickJS 行为重放 → 输出 lint
-└── 3. 失败语义   任一环节失败即返回原始源码，审计记录说明原因
-```
+**cj 重建 JavaScript，并检查改写是否保留了可观察行为。** 默认的 `--clean` 要求变更候选通过静态契约、封闭运行时重放和差分 lint 检查。无法执行输入时，请显式选择静态模式。
 
-使用顺序：先按 CLI 文档选择执行边界，再按审计状态判断输出是否可交付，最后用 V&V 文档核对仓库级证据。
-
-Fail-closed JavaScript bundle cleaner and deobfuscator.
+## 按执行权限选择命令
 
 ```bash
 npm install --global cj
+
+# 不执行输入：选择分析报告或静态重建源码
+cj input.js --analyze -o report.json
+cj input.js --rebuild -o rebuilt.js --audit rebuild.audit.json
+
+# 允许重放：保存候选与验收记录
 cj input.js --clean -o output.js --audit clean.audit.json
 ```
+
+## 作为库使用
 
 ```js
 import { cleanBundle, deobfuscate, restoreProgram } from "cj";
 ```
 
-The default path generates a no-side-effect rebuild, verifies behavior in an isolated QuickJS runtime, and applies an output lint gate. Any failure returns the original source.
+需要验证和 lint 检查时使用 `cleanBundle`，只需重建与重放时使用 `restoreProgram`。`deobfuscate` 只做快速变换，不验证整份输出。
 
-See the repository documentation for the CLI matrix, analysis contracts, runtime proof boundaries, and V&V evidence model:
+## 判断输出能否使用
 
-https://github.com/CalderKnox/cj
+- **CLI**：先检查退出码，再读取本次审计的 `status`。`--clean` 拒绝候选时退出码为 `1`，不写出候选。不要把已有的输出文件当成本次运行成功的依据。
+- **库**：`cleanBundle` 在候选未通过验收时返回原始源码。检查 `audit.status` 和 `audit.rejection`，区分验收回退与无需改写。
+- **验证范围**：`--rebuild` 的 `verified` 只表示通过静态检查。即使 `--clean` 通过，重放结论也仅适用于给定输入、环境和观测范围。
+
+[CLI 选项与退出码](https://github.com/CalderKnox/cj/blob/main/docs/cli.md) · [库调用示例](https://github.com/CalderKnox/cj/blob/main/docs/program-guide.md#作为库使用) · [运行时隔离与限制](https://github.com/CalderKnox/cj/blob/main/docs/engine-verification.md)
