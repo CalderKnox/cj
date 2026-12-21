@@ -11,14 +11,6 @@
         "CODEGRAPH_MCP_TOOLS": "explore,node,search,callers,callees,impact,files,status"
       }
     },
-    "context7": {
-      "type": "stdio",
-      "command": "pnx",
-      "args": [
-        "-y",
-        "@upstash/context7-mcp"
-      ]
-    },
     "deepwiki": {
       "type": "http",
       "url": "https://mcp.deepwiki.com/mcp"
