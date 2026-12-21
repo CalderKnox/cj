@@ -72,8 +72,8 @@
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "quickjs-wasi": "^3.8.0",
-    "rolldown": "^1.5.0",
-    "typescript": "^7.0.2",
+    "rolldown": "^1.5.1",
+    "typescript": "^7.1.2",
     "ultracite": "8.3.2",
     "vitest": "^5.1.1",
     "z3-solver": "^5.5.0"
