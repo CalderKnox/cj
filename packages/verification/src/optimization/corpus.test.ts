@@ -177,6 +177,7 @@ describe("frozen optimization corpus", () => {
     for (const entry of CASES) {
       expect(entry.id.length).toBeGreaterThan(0);
       expect(entry.code.length).toBeGreaterThan(0);
+
       for (const check of entry.behavior ?? []) {
         expect(check.expression.length).toBeGreaterThan(0);
         expect("value" in check).toBe(true);

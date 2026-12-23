@@ -251,8 +251,8 @@ export class CaseModuleError extends Error {
   readonly code: string;
 
   /**
-   * @param code 稳定的机器可读原因
-   * @param message 逐字稳定的错误信息
+   * @param code - 稳定的机器可读原因
+   * @param message - 逐字稳定的错误信息
    */
   constructor(code: string, message: string) {
     super(message);

@@ -25,7 +25,7 @@ interface EventStream extends CliOutput {
 /**
  * 把 catch 边界上的未知错误值归一化为可读消息。
  *
- * @param {unknown} error 捕获到的错误值
+ * @param {unknown} error - 捕获到的错误值
  * @returns {string} 错误消息
  */
 // SAFETY: catch clauses expose unknown by design; this normalizer narrows it.
@@ -274,8 +274,8 @@ function writeWithExplicitCompletion(
 /**
  * 写入一个输出块，并按 Node Writable、显式完成协议或旧启发式分派等待完成。
  *
- * @param {object} output 注入或进程输出
- * @param {string} text 待写入文本
+ * @param {object} output - 注入或进程输出
+ * @param {string} text - 待写入文本
  * @returns {Promise<void>} 写入完成或失败
  */
 export async function writeChunk(output: CliOutput, text: string) {

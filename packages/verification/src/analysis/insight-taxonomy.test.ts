@@ -35,7 +35,9 @@ describe(String(INSIGHT_CAPABILITIES), () => {
     for (const capability of INSIGHT_CAPABILITIES) {
       expect(verbs.has(capability.verb), capability.id).toBe(true);
       expect(ids.has(capability.id), capability.id).toBe(false);
+
       ids.add(capability.id);
+
       expect(capability.modules.length).toBeGreaterThan(0);
     }
   });

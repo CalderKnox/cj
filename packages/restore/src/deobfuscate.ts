@@ -464,13 +464,13 @@ function collectSandboxSources(
  * @param {string} code
  * @param {object} [options]
  * @param {"script"|"module"|"unambiguous"} [options.sourceType="unambiguous"]
- * @param {string[]} [options.parserPlugins=[]] 例如 ["jsx"] / ["typescript"]
+ * @param {string[]} [options.parserPlugins=[]] - 例如 ["jsx"] / ["typescript"]
  * @param {boolean} [options.compact=false]
  * @param {boolean} [options.comments=true]
- * @param {number} [options.maxPasses=10] 声明合并 pass 的迭代上限
- * @param {number} [options.maxRounds=4] 整组 pass 的迭代上限
- * @param {boolean} [options.decodeStrings=false] 启用启发式 Base64/URL/HTML 解码
- * @param {boolean} [options.hybridFold=true] 启用程序分析证明的常量折叠 / 解码
+ * @param {number} [options.maxPasses=10] - 声明合并 pass 的迭代上限
+ * @param {number} [options.maxRounds=4] - 整组 pass 的迭代上限
+ * @param {boolean} [options.decodeStrings=false] - 启用启发式 Base64/URL/HTML 解码
+ * @param {boolean} [options.hybridFold=true] - 启用程序分析证明的常量折叠 / 解码
  * @param {string} [options.filename]
  * @returns {string}
  */
@@ -488,14 +488,14 @@ export function deobfuscate(code: string, options: DeobfuscateOptions = {}) {
  * 异步去混淆（支持 QuickJS 沙箱执行）。
  *
  * @param {string} code
- * @param {object} [options] 与 `deobfuscate` 相同，额外支持：
- * @param {boolean} [options.sandbox=false] 启用 QuickJS 沙箱执行解码调用
- * @param {boolean} [options.dynamicEval=true] 沙箱路径中额外求值封闭纯表达式
+ * @param {object} [options] - 与 `deobfuscate` 相同，额外支持：
+ * @param {boolean} [options.sandbox=false] - 启用 QuickJS 沙箱执行解码调用
+ * @param {boolean} [options.dynamicEval=true] - 沙箱路径中额外求值封闭纯表达式
  *   （字符串解码链、确定性内建调用）；`false` 只保留解码函数 / 原生源码读取
- * @param {boolean} [options.dynamicConstants=true] 动态常量求值：封闭表达式里
+ * @param {boolean} [options.dynamicConstants=true] - 动态常量求值：封闭表达式里
  *   的自由标识符若被混合分析证明为可字面量化常量，则打包进沙箱一起求值；
  *   `false` 只保留不含自由标识符的封闭表达式。仅在 `sandbox` 路径生效
- * @param {object} [options.sandboxOptions] 沙箱资源限制
+ * @param {object} [options.sandboxOptions] - 沙箱资源限制
  *   （timeoutMs / memoryLimitBytes / maxStackSizeBytes / maxStringLength）
  * @returns {Promise<string>}
  */

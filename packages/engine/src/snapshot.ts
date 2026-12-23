@@ -12,7 +12,7 @@
  * 计算：宿主序列化回来的 `Object.keys` 受 `limits.maxResultEntries`
  * 约束，可能被截断，进而把内建误判为用户新增。
  *
- * @param {string[]} [_baselineNames] 兼容旧调用；当前实现在 guest 侧计算
+ * @param {string[]} [_baselineNames] - 兼容旧调用；当前实现在 guest 侧计算
  *   基线，参数保留以维持公开 API 形状。
  * @returns {string}
  */

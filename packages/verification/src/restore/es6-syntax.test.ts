@@ -584,11 +584,13 @@ describe("es6Syntax · accept", () => {
           code: testCase.code,
         })
       ).toHaveLength(1);
+
       testCase.expect(code, entries);
 
       // 输出必须仍是可解析的 script，且与输入行为等价。
       expect(parseProgram(code).programPath).not.toBeNull();
       expect(code).not.toContain("String.raw");
+
       expectSameBehavior(testCase.input, code, testCase.name);
     });
   }
@@ -608,6 +610,7 @@ describe("es6Syntax · accept", () => {
     ).toHaveLength(2);
     expect(code).toContain("a(v)");
     expect(code).toContain("b(v)");
+
     expectSameBehavior(input, code, "multiple local methods");
   });
 
@@ -650,6 +653,7 @@ describe("es6Syntax · accept", () => {
     }
 
     const rejected = transform("var x = 1; console.log(x);");
+
     expect(topLevelBindingNames(rejected.code)).toEqual(["x"]);
   });
 });
@@ -1568,6 +1572,7 @@ describe("es6Syntax · refuse", () => {
 
       // 被拒绝的构造必须保持原样。
       expect(code).toContain(testCase.retain);
+
       expectSameBehavior(testCase.input, code, testCase.name);
     });
   }
@@ -1820,6 +1825,7 @@ describe("es6Syntax · production pipeline", () => {
     }
 
     expect(template.quasis[0]?.value.cooked).toBe("ab");
+
     expectSameBehavior(input, result.code, "production template pipeline");
   });
 
@@ -1837,6 +1843,7 @@ describe("es6Syntax · production pipeline", () => {
 
     expect(template.quasis[0]?.value.cooked).toBe("cd");
     expect(result.audit.status).toBe("verified");
+
     expectSameBehavior(input, result.code, "existing template preservation");
   });
 });
@@ -1938,6 +1945,7 @@ describe("es6Syntax · shorthand pre-pass", () => {
       });
       expect(output).toContain("a: function");
       expect(output).not.toContain("a() {");
+
       expectSameBehavior(
         fixture.input,
         output,
@@ -2062,6 +2070,7 @@ describe("es6Syntax · shorthand identity regression", () => {
       }
 
       expect(code).not.toContain("m()");
+
       await expectF01True(testCase.input, code);
     });
 
@@ -2075,6 +2084,7 @@ describe("es6Syntax · shorthand identity regression", () => {
       }
 
       expect(restored.code).not.toContain("m()");
+
       await expectF01True(testCase.input, restored.code);
     });
 
@@ -2087,6 +2097,7 @@ describe("es6Syntax · shorthand identity regression", () => {
       );
 
       expect(report.status).toBe("equivalent");
+
       await expectF01True(testCase.input, code);
     });
   }

@@ -248,6 +248,7 @@ describe("class reconstruction pass: refuse (static guards)", () => {
         accept: 0,
         reject: 1,
       });
+
       const [start, end] = spanOf(firstOf(entries));
 
       expect(start).toBeGreaterThanOrEqual(0);
@@ -621,6 +622,7 @@ describe("class reconstruction pass: determinism and pure decisions", () => {
       for (const entry of decisions(stats)) {
         expect(() => JSON.stringify(entry)).not.toThrow();
         expect(JSON.parse(JSON.stringify(entry))).toEqual(entry);
+
         assertPureDecision(entry, ["targetPath", "targetNode", "fnPath"]);
       }
     }

@@ -467,6 +467,7 @@ describe("write position predicate", () => {
     expect(isWritePosition(firstPath(identifiers, "a"))).toBe(false);
 
     const destructuredMember = firstPath(members, "member");
+
     expect(isWritePosition(destructuredMember)).toBe(true);
     expect(isWritePosition(destructuredMember.get("object"))).toBe(false);
 

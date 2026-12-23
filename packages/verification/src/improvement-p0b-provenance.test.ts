@@ -639,6 +639,7 @@ function writeManifestForFixture(
   );
 
   expect(written.status, written.stderr).toBe(0);
+
   return fixture;
 }
 
@@ -953,6 +954,7 @@ describe("npm publishing from a signed release", () => {
       );
 
     const result = run({});
+
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("/release/artifact-manifest.json");
     expect(result.stdout).toContain("/release/cj-2.1.0.tgz");
@@ -984,10 +986,13 @@ describe("npm publishing from a signed release", () => {
     };
 
     const tampered = run("changed", "2.2.0");
+
     expect(tampered.status).toBe(1);
     expect(tampered.stdout).not.toContain("published");
     expect(run("tested", "2.1.0").status).toBe(1);
+
     const success = run("tested", "2.2.0");
+
     expect(success.status).toBe(0);
     expect(success.stdout).toContain("published");
   });
@@ -1044,6 +1049,7 @@ describe("CD provenance enforcement", () => {
     expect(body).toContain("write-artifact-manifest.mjs");
     expect(body).toContain("assert-artifact-manifest.mjs");
     expect(body).toContain("--artifact-mode cd-release-candidate");
+
     for (const flag of [
       "--expected-repository",
       "--expected-node-version",
@@ -1053,6 +1059,7 @@ describe("CD provenance enforcement", () => {
     ]) {
       expect(body, `cd manifest ${flag}`).toContain(flag);
     }
+
     expect(body).not.toContain("contents: write");
     expect(body).not.toContain("id-token");
     expect(body).not.toContain("gh release create");
@@ -1084,6 +1091,7 @@ describe("CD provenance enforcement", () => {
       const index = job.indexOf(`- name: ${name}`);
 
       expect(index, `missing CD step: ${name}`).toBeGreaterThan(-1);
+
       return index;
     });
 
@@ -1230,9 +1238,11 @@ describe("CD provenance enforcement", () => {
     expect(run).toContain("assert-stage.mjs");
     expect(run).toContain("--reports-dir");
     expect(run).toContain("ci-evidence");
+
     for (const stage of STAGE_ORDER) {
       expect(run, `missing CD stage assertion: ${stage}`).toContain(stage);
     }
+
     expect(job.indexOf("- name: Verify CI evidence run")).toBeLessThan(
       job.indexOf("- name: Assert V&V stage verdicts")
     );
@@ -2405,12 +2415,15 @@ describe("artifact manifest binding", () => {
 
     expect(rewritten.status, rewritten.stderr).toBe(0);
     expect(fs.readFileSync(releaseManifestPath, "utf-8")).toBe(firstManifest);
+
     writeChecksums(releaseDirectory);
+
     expect(verifyManifest(releaseDirectory, "release-rebuild").status).toBe(0);
 
     const cdDirectory = temporaryDirectory("cj-manifest-cd-");
     writeManifestForFixture(cdDirectory, "cd-release-candidate");
     writeChecksums(cdDirectory);
+
     expect(verifyManifest(cdDirectory, "cd-release-candidate").status).toBe(0);
 
     const cdManifest = readManifestObject(cdDirectory);
@@ -2983,6 +2996,7 @@ describe("setup-environment tool platform boundary", () => {
     expect(action).not.toContain(
       "bash .github/scripts/install-open-ontologies.sh"
     );
+
     for (const checkout of [".", ".trusted", ".trusted-candidate-setup"]) {
       const actionPath = path.resolve(
         root,
@@ -3005,6 +3019,7 @@ describe("setup-environment tool platform boundary", () => {
         )
       );
     }
+
     expect(action).toContain("OPEN_ONTOLOGIES_VERSION: v2.1.0");
     expect(action).toContain(
       "OPEN_ONTOLOGIES_ASSET: open-ontologies-x86_64-unknown-linux-gnu"
@@ -3087,6 +3102,7 @@ describe("reusable CI trust boundary and release policy contract", () => {
     expect(
       stepRun(verify, "Verify candidate evidence run freshness")
     ).toContain("--mode clean");
+
     for (const [job, step] of [
       [trusted, "Verify single V&V evidence run"],
       [candidate, "Verify single V&V evidence run"],
@@ -3104,6 +3120,7 @@ describe("reusable CI trust boundary and release policy contract", () => {
         "EXPECTED_COMMIT: ${{ github.sha }}"
       );
     }
+
     expect(stepBlock(trusted, "Checkout")).toContain(
       "ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}"
     );
@@ -3121,9 +3138,11 @@ describe("reusable CI trust boundary and release policy contract", () => {
 
     expect(compatibility).toContain("strategy:");
     expect(compatibility).toContain("fail-fast: false");
+
     for (const version of ['"22.18.0"', '"24.11.0"', '"24"', '"26"']) {
       expect(compatibility).toContain(`node-version: ${version}`);
     }
+
     expect(compatibility).toContain("node-version: ${{ matrix.node-version }}");
     expect(compatibility).toContain("run: pnpm build");
     expect(compatibility).toContain("run: pnpm test");
@@ -3146,6 +3165,7 @@ describe("reusable CI trust boundary and release policy contract", () => {
       );
 
     expect(check().status).toBe(1);
+
     const assets = ["dist/a.tgz", "dist/b manifest.json", "dist/c.json"];
 
     for (const asset of assets) {
@@ -3155,6 +3175,7 @@ describe("reusable CI trust boundary and release policy contract", () => {
 
     expect(success.status).toBe(0);
     expect(success.stdout.trim().split("\n")).toEqual(assets);
+
     const failure = check("dist/b manifest.json");
 
     expect(failure.status).toBe(7);
@@ -3199,6 +3220,7 @@ describe("reusable CI trust boundary and release policy contract", () => {
       const index = verifyJob.indexOf(`- name: ${name}`);
 
       expect(index, `missing release verify step: ${name}`).toBeGreaterThan(-1);
+
       return index;
     });
 
@@ -3229,6 +3251,7 @@ describe("reusable CI trust boundary and release policy contract", () => {
       expect(index, `missing release publish step: ${name}`).toBeGreaterThan(
         -1
       );
+
       return index;
     });
 
@@ -3250,6 +3273,7 @@ describe("reusable CI trust boundary and release policy contract", () => {
     expect(stepBlock(verifyJob, "Upload V&V evidence")).toContain(
       "path: .vv/reports"
     );
+
     for (const job of [verifyJob, publishJob]) {
       const manifestVerification = stepRun(
         job,

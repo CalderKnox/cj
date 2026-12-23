@@ -67,6 +67,7 @@ describe(buildCallGraph, () => {
     expect(call.reason).toBeNull();
 
     const edge = graph.edges.find((candidate) => candidate.callId === call.id);
+
     expect(edge).toEqual({
       caller: caller.id,
       callee: target.id,
@@ -335,6 +336,7 @@ describe(buildCallGraph, () => {
     const programSummary = defined(
       graph.summaries.get(defined(graph.functions[0]).id)
     );
+
     expect(programSummary.calls).toEqual([]);
     expect(programSummary.mayThrow).toBe(false);
   });
@@ -353,6 +355,7 @@ describe(buildCallGraph, () => {
     const reboundCall = defined(
       rebound.calls.find((call) => call.name === "h")
     );
+
     expect(reboundCall).toBeTruthy();
     expect(reboundCall.resolution).not.toBe("direct");
 
@@ -367,6 +370,7 @@ describe(buildCallGraph, () => {
     );
 
     const methodCall = defined(mutated.calls.find((call) => call.name === "m"));
+
     expect(methodCall).toBeTruthy();
     expect(methodCall.resolution).not.toBe("method");
   });

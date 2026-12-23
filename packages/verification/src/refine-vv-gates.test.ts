@@ -340,6 +340,7 @@ describe("test manifest validation", () => {
     const cwd = makeTempDir();
 
     writeBaseline(cwd, { [A]: 1 });
+
     expect(loadCorpusFloor(cwd)).toEqual({
       available: true,
       files: { [A]: 1 },
@@ -351,6 +352,7 @@ describe("test manifest validation", () => {
       { [A]: 1, [A.replaceAll("/", "\\")]: 1 },
     ]) {
       writeBaseline(cwd, files);
+
       expect(loadCorpusFloor(cwd), JSON.stringify(files)).toEqual({
         available: false,
         files: {},
@@ -498,6 +500,7 @@ describe("engine proof-obligation metadata", () => {
     const metadata = obligationMetadata();
 
     expect(proofObligationMetadataMatches(metadata)).toBe(true);
+
     const result = runCheck(reportFor(metadata));
 
     expect(result.ok).toBe(true);
@@ -562,6 +565,7 @@ describe("engine proof-obligation metadata", () => {
       mutate(metadata);
 
       expect(proofObligationMetadataMatches(metadata), label).toBe(false);
+
       const result = runCheck(reportFor(metadata));
 
       expect(result.ok, label).toBe(false);

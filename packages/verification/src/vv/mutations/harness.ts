@@ -136,8 +136,8 @@ export class InvalidMutationError extends Error {
   readonly code: "invalid-run" | "application";
 
   /**
-   * @param message 人类可读的失败原因
-   * @param code 机器可读的失败类别
+   * @param message - 人类可读的失败原因
+   * @param code - 机器可读的失败类别
    */
   constructor(
     message: string,

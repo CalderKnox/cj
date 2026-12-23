@@ -1002,6 +1002,7 @@ sink.visible = 1;
 "done";
 `;
     await expectStaticRefusal(code, "const value = sink?.trap;");
+
     expect(stubCandidate(code, "wrapper")).toBeUndefined();
   });
 
@@ -1024,6 +1025,7 @@ sink.visible = 1;
 "done";
 `;
     await expectStaticRefusal(code, "const value = sink.trap;");
+
     expect(stubCandidate(code, "wrapper")).toBeUndefined();
   });
 
@@ -1054,6 +1056,7 @@ sink.visible = 1;
 "done";
 `;
       await expectStaticRefusal(code, write);
+
       expect(stubCandidate(code, "wrapper")).toBeUndefined();
     }
   );
@@ -1074,6 +1077,7 @@ sink.visible = 1;
 "done";
 `;
     await expectStaticRefusal(code, "const value = sink.trap;");
+
     expect(stubCandidate(code, "wrapper")).toBeUndefined();
   });
 });
@@ -1226,6 +1230,7 @@ var alias = install;`,
       `  const value = alias();
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
 
     const result = await reduceVerified(code, { original: code });
@@ -1251,6 +1256,7 @@ var install = helpers.install;`,
       `  const value = install();
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1268,6 +1274,7 @@ ${readResult}`
       `  sink.trap++;
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1287,6 +1294,7 @@ ${writeResult}`
   }
   return 0;`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1303,6 +1311,7 @@ Object.defineProperty(sink, "trap", {
       `  const value = sink.trap;
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1318,6 +1327,7 @@ ${readResult}`
       `  const value = sink.trap;
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1327,6 +1337,7 @@ ${readResult}`
       `  sink.__proto__ = { inherited: 1 };
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1338,6 +1349,7 @@ ${writeResult}`
       `  new Hidden();
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1352,6 +1364,7 @@ ${writeResult}`
       `  Object.assign(sink, { trap: 1 });
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1366,6 +1379,7 @@ ${writeResult}`
       `  Reflect.set(sink, "trap", 1);
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1384,6 +1398,7 @@ ${writeResult}`
   const c = b + 3;
   return c;`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1402,6 +1417,7 @@ ${writeResult}`
   const c = 3;
   return a + b + c;`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1421,6 +1437,7 @@ ${writeResult}`
   }
   return 0;`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1439,6 +1456,7 @@ ${writeResult}`
   const c = b + 3;
   return c;`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1454,6 +1472,7 @@ var holder = {
       `  const value = holder.key;
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeDefined();
   });
 
@@ -1481,6 +1500,7 @@ ${readResult}`
       `  const value = sink.trap;
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1498,6 +1518,7 @@ ${readResult}`
       `  const value = sink.trap;
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1512,6 +1533,7 @@ ${readResult}`
       `  const value = holder.trap;
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1521,6 +1543,7 @@ ${readResult}`
       `  Object.defineProperty(sink, key, { value: 1 });
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1538,6 +1561,7 @@ Object.defineProperty(sink, "trap", {
       `  const value = second.trap;
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1555,6 +1579,7 @@ alias = {};`,
       `  const value = alias.trap;
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeDefined();
   });
 
@@ -1576,6 +1601,7 @@ wrapper();
 var keep = 1;
 keep;
 `;
+
     expect(wrapperCandidate(code)).toBeDefined();
   });
 
@@ -1586,6 +1612,7 @@ keep;
   Object.defineProperty(sink, "shown", descriptor);
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeDefined();
   });
 
@@ -1600,6 +1627,7 @@ var holder = new Holder();`,
       `  holder.trap = 1;
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1614,6 +1642,7 @@ ${writeResult}`
       `  const value = Holder.trap;
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1628,6 +1657,7 @@ var holder = new Holder();`,
       `  holder.install();
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1642,6 +1672,7 @@ var holder = new Holder();`,
       `  holder.install();
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1656,6 +1687,7 @@ class Holder {
       `  var holder = new Holder();
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1672,6 +1704,7 @@ ${writeResult}`
       `  var holder = new Holder();
 ${writeResult}`
     );
+
     expect(wrapperCandidate(code)).toBeUndefined();
   });
 
@@ -1705,6 +1738,7 @@ var holder = new Holder();`,
       `  const value = holder.key;
 ${readResult}`
     );
+
     expect(wrapperCandidate(code)).toBeDefined();
   });
 });

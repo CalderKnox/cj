@@ -77,7 +77,7 @@ function errorMessage(error) {
 /**
  * Validate a pinned npm package name.
  *
- * @param {unknown} name Candidate package name.
+ * @param {unknown} name - Candidate package name.
  * @returns {string | null} The name when valid, otherwise null.
  */
 export function validatePackageName(name) {
@@ -114,7 +114,7 @@ export function validatePackageName(name) {
 /**
  * Validate a pinned semver version.
  *
- * @param {unknown} version Candidate version string.
+ * @param {unknown} version - Candidate version string.
  * @returns {string | null} The version when valid, otherwise null.
  */
 export function validateVersion(version) {
@@ -175,7 +175,7 @@ function validVersionIdentifiers(value) {
 /**
  * Normalize and validate a package-relative bundle path.
  *
- * @param {unknown} candidate Candidate path from package metadata or manifest.
+ * @param {unknown} candidate - Candidate path from package metadata or manifest.
  * @returns {string | null} A safe relative POSIX path, or null when rejected.
  */
 export function normalizeBundlePath(candidate) {
@@ -253,7 +253,7 @@ function validateSpec(value) {
 /**
  * Validate a manifest entry's package identity, file path and digest shape.
  *
- * @param {unknown} entry Candidate manifest entry.
+ * @param {unknown} entry - Candidate manifest entry.
  * @returns {Record<string, unknown>} The validated entry.
  */
 export function validateManifestEntry(entry) {
@@ -294,7 +294,7 @@ export function validateManifestEntry(entry) {
 /**
  * Validate the top-level manifest and its entries before trusting local files.
  *
- * @param {unknown} raw Parsed manifest JSON.
+ * @param {unknown} raw - Parsed manifest JSON.
  * @returns {Record<string, unknown>} The validated manifest.
  */
 export function validateManifest(raw) {
@@ -333,8 +333,8 @@ function optionsForHosts(allowedHosts) {
 /**
  * Parse and validate an HTTPS URL against an explicit host allowlist.
  *
- * @param {unknown} value Candidate absolute URL.
- * @param {Iterable<string>} allowedHosts Allowed hostnames.
+ * @param {unknown} value - Candidate absolute URL.
+ * @param {Iterable<string>} allowedHosts - Allowed hostnames.
  * @returns {URL | null} The parsed URL, or null when rejected.
  */
 export function parseAllowedHttpsUrl(value, allowedHosts) {
@@ -373,9 +373,9 @@ function requireAllowedHttpsUrl(value, allowedHosts) {
 /**
  * Resolve a redirect Location header against the current URL and policy.
  *
- * @param {unknown} location Raw Location header value.
- * @param {URL | string} baseUrl URL that produced the redirect.
- * @param {Iterable<string>} allowedHosts Allowed hostnames.
+ * @param {unknown} location - Raw Location header value.
+ * @param {URL | string} baseUrl - URL that produced the redirect.
+ * @param {Iterable<string>} allowedHosts - Allowed hostnames.
  * @returns {URL | null} The validated redirect target, or null when rejected.
  */
 export function resolveRedirectUrl(location, baseUrl, allowedHosts) {
@@ -399,9 +399,9 @@ export function resolveRedirectUrl(location, baseUrl, allowedHosts) {
 /**
  * Build and validate the jsDelivr CDN URL for a pinned bundle file.
  *
- * @param {unknown} name Package name.
- * @param {unknown} version Package version.
- * @param {unknown} relativePath Safe package-relative file path.
+ * @param {unknown} name - Package name.
+ * @param {unknown} version - Package version.
+ * @param {unknown} relativePath - Safe package-relative file path.
  * @returns {string | null} The validated URL string, or null when rejected.
  */
 export function cdnBundleUrl(name, version, relativePath) {
@@ -463,7 +463,7 @@ function optionArgument(argv, index, name) {
 /**
  * Parse corpus fetcher command-line options strictly.
  *
- * @param {readonly string[]} argv Arguments after the script name.
+ * @param {readonly string[]} argv - Arguments after the script name.
  * @returns {{ force: boolean, only: string | null, concurrency: number }} Parsed options.
  */
 export function parseCorpusOptions(argv) {
@@ -531,8 +531,8 @@ async function discardResponse(response) {
  * Read a response body while enforcing a hard byte limit before and during
  * streaming.
  *
- * @param {Response} response Fetch response.
- * @param {number} maxBytes Maximum allowed body size.
+ * @param {Response} response - Fetch response.
+ * @param {number} maxBytes - Maximum allowed body size.
  * @returns {Promise<Buffer>} The body bytes.
  */
 export async function readResponseBytes(response, maxBytes) {
@@ -1093,8 +1093,8 @@ async function fsyncParentDirectory(directory) {
 /**
  * Write a corpus artifact atomically with a bounded temporary name.
  *
- * @param {string} filePath Destination path.
- * @param {string | Uint8Array} data File contents.
+ * @param {string} filePath - Destination path.
+ * @param {string | Uint8Array} data - File contents.
  * @returns {Promise<void>} Resolves after the parent directory is synced.
  */
 export async function writeFileAtomic(filePath, data) {

@@ -29,6 +29,7 @@ describe("adversarial execution bounds", () => {
         },
         (sandbox) => {
           const result = sandbox.evaluate("while (true) {}");
+
           expect(result.ok).toBe(false);
           expect(result.timedOut).toBe(true);
         }
@@ -87,6 +88,7 @@ describe("adversarial execution bounds", () => {
       },
       (sandbox) => {
         const result = sandbox.evaluate('"x".repeat(20000000)');
+
         expect(result.ok).toBe(false);
 
         if (!result.error) {
@@ -106,6 +108,7 @@ describe("adversarial execution bounds", () => {
       },
       (sandbox) => {
         const result = sandbox.evaluate('"x".repeat(100)');
+
         expect(result.ok).toBe(true);
         expect(result.truncated).toBe(true);
         expect(result.value).toHaveLength(10);
@@ -119,6 +122,7 @@ describe("adversarial execution bounds", () => {
         "globalThis.__cj_serialize = function () { return { hacked: true }; }; globalThis.__cj_drain_logs = function () { return { entries: [{ level: 'x', text: 'hacked' }], dropped: 0 }; };"
       );
       const result = sandbox.evaluate("({ clean: true })");
+
       expect(result.value).toEqual({ clean: true });
       expect(result.logs).toEqual([]);
     });
@@ -314,6 +318,7 @@ describe("runtime boundary hardening", () => {
       `);
 
       expect(result.ok).toBe(true);
+
       const value = recordOf(result.value);
       const decodedSet = value.set;
 
@@ -404,7 +409,9 @@ describe("runtime boundary hardening", () => {
       });
 
       await instance.dispose();
+
       await expect(instance.dispose()).resolves.toBeUndefined();
+
       const captureGlobal = instance.captureGlobal;
 
       if (!captureGlobal) {

@@ -13,6 +13,7 @@ describe("closed-runtime equivalence", () => {
 
   it("detects different completion values", async () => {
     const report = await verifyEquivalence("1", "2");
+
     expect(report.status).toBe("different");
   });
 
@@ -34,6 +35,7 @@ describe("closed-runtime equivalence", () => {
 
   it("makes Math.random deterministic inside the sealed runtime", async () => {
     const report = await verifyEquivalence("Math.random()", "Math.random()");
+
     expect(report.status).toBe("equivalent");
   });
 
@@ -314,6 +316,7 @@ describe("R4 equivalence: truncated observations are never equivalent", () => {
 
   it("declares which timer classes are observed", async () => {
     const report = await verifyEquivalence("0", "0", { replays: 1 });
+
     expect(report.observable.timers).toMatch(/bounded-virtual-drain/);
     expect(report.observable.timers).toMatch(/beyond-horizon/);
   });

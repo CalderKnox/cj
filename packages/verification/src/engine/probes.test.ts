@@ -35,6 +35,7 @@ for (const runtime of RUNTIMES) {
       try {
         const a = runProbes(first);
         const b = runProbes(second);
+
         expect(b.digest).toBe(a.digest);
         expect(b.environmentHash).toBe(a.environmentHash);
         expect(b.configHash).toBe(a.configHash);

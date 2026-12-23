@@ -342,6 +342,7 @@ describe("wave 8: quickjs promise rejection attribution (F03)", () => {
 
         if (message === null) {
           expect(result.asyncError ?? null, source).toBeNull();
+
           return;
         }
 
@@ -826,7 +827,9 @@ describe("wave 8: quickjs async promise lease lifecycle", () => {
 
     expect(unusableReleases).toEqual([0]);
     expect(unusable.pendingErrors[0]?.promise).toBeNull();
+
     clearHandledQuickJSAsyncError(unusable, 0);
+
     expect(unusable.asyncError).toEqual(description);
 
     const truncated = createState();

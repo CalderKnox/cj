@@ -73,6 +73,7 @@ describe("property: rebuild invariants over generated programs", () => {
 
           expect(first.audit.status).toBe("verified");
           expect(parseable(first.code)).toBe(true);
+
           expectSameBehavior(
             input,
             first.code,
@@ -80,10 +81,12 @@ describe("property: rebuild invariants over generated programs", () => {
           );
 
           const second = rebuildBundle(first.code);
+
           expect(second.code).toBe(first.code);
           expect(second.audit.idempotent).toBe(true);
 
           const third = rebuildBundle(input);
+
           expect(third.code).toBe(first.code);
         }
       ),
@@ -117,6 +120,7 @@ describe("property: rebuild invariants over generated programs", () => {
 
     for (const [index, code] of programs.entries()) {
       const result = rebuildBundle(code);
+
       expect(result.audit.status, `index ${index}\n${code}`).toBe("verified");
 
       const original = execute(code);

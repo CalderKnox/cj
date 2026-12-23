@@ -92,7 +92,9 @@ describe("P0-C proof obligation mapping", () => {
         const full = path.join(root, file);
 
         expect(fs.existsSync(full), `${obligation.id} test ${file}`).toBe(true);
+
         const source = fs.readFileSync(full, "utf-8");
+
         expect(source, `${obligation.id} test ${file}`).toMatch(/\bit\s*\(/);
       }
 
@@ -205,6 +207,7 @@ describe("P0-C proof obligation mapping", () => {
     const deleted = validateProofObligationMapping(
       base.filter((entry) => entry.id !== "isolation.bootstrap-traces")
     );
+
     expect(deleted).toContainEqual(
       expect.objectContaining({
         code: "probe-missing",
@@ -220,6 +223,7 @@ describe("P0-C proof obligation mapping", () => {
           : entry
       )
     );
+
     expect(renamed).toContainEqual(
       expect.objectContaining({
         code: "probe-missing",
@@ -235,6 +239,7 @@ describe("P0-C proof obligation mapping", () => {
           : entry
       )
     );
+
     expect(recategorized).toContainEqual(
       expect.objectContaining({
         code: "probe-category-mismatch",
@@ -248,6 +253,7 @@ describe("P0-C proof obligation mapping", () => {
         entry.id === "identity.intl" ? { ...entry, category: "dom" } : entry
       )
     );
+
     expect(prefixChanged).toContainEqual(
       expect.objectContaining({
         code: "prefix-category-mismatch",
@@ -260,6 +266,7 @@ describe("P0-C proof obligation mapping", () => {
       ...base,
       { id: "isolation.host-globals", category: "isolation" },
     ]);
+
     expect(duplicated).toContainEqual(
       expect.objectContaining({ code: "probe-duplicate" })
     );
@@ -268,6 +275,7 @@ describe("P0-C proof obligation mapping", () => {
       ...base,
       { id: "isolation.extra-probe", category: "isolation" },
     ]);
+
     expect(unmapped).toContainEqual(
       expect.objectContaining({
         code: "probe-unmapped",
@@ -389,6 +397,7 @@ describe("P0-C proof obligation mapping", () => {
         (probe) => ({ id: probe.id, category: probe.category })
       )
     );
+
     expect(missingExecution).toContainEqual(
       expect.objectContaining({
         code: "probe-not-executed",
@@ -404,6 +413,7 @@ describe("P0-C proof obligation mapping", () => {
         category: probe.id === "native.tostring" ? "dom" : probe.category,
       }))
     );
+
     expect(wrongResultCategory).toContainEqual(
       expect.objectContaining({
         code: "result-category-mismatch",
@@ -416,6 +426,7 @@ describe("P0-C proof obligation mapping", () => {
       ...PROBES.map((probe) => ({ id: probe.id, category: probe.category })),
       { id: "isolation.host-globals", category: "isolation" },
     ]);
+
     expect(duplicateResult).toContainEqual(
       expect.objectContaining({
         code: "result-duplicate",
@@ -427,6 +438,7 @@ describe("P0-C proof obligation mapping", () => {
       ...PROBES.map((probe) => ({ id: probe.id, category: probe.category })),
       { id: "isolation.extra-probe", category: "isolation" },
     ]);
+
     expect(unexpectedResult).toContainEqual(
       expect.objectContaining({
         code: "result-unexpected",

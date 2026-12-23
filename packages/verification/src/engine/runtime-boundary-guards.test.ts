@@ -143,6 +143,7 @@ describe("shared runtime boundary: normalized result payload", () => {
         return false;
       },
     });
+
     expect(normalizeResultPayload(payload)).toEqual({
       value: undefined,
       truncated: true,
@@ -161,6 +162,7 @@ describe("shared runtime boundary: normalized result payload", () => {
     node.type = "error";
     node.name = "Error";
     node.message = "x";
+
     expect(normalizeResultPayload({ node, truncated: false })).toEqual({
       value: { $type: "error", name: "Error", message: "x" },
       truncated: false,
@@ -176,6 +178,7 @@ describe("shared runtime boundary: normalized result payload", () => {
         },
       }
     );
+
     expect(normalizeResultPayload(proxy)).toEqual({
       value: undefined,
       truncated: true,
@@ -201,6 +204,7 @@ describe("shared runtime boundary: normalized result payload", () => {
     });
 
     expect(result.truncated).toBe(false);
+
     const value = result.value;
 
     expect(value).not.toBeNull();
@@ -378,6 +382,7 @@ describe("shared runtime boundary: drain and log payloads", () => {
         return false;
       },
     });
+
     expect(normalizeDrainPayload(payload)).toEqual({
       fired: 0,
       truncated: true,
@@ -393,6 +398,7 @@ describe("shared runtime boundary: drain and log payloads", () => {
         },
       }
     );
+
     expect(normalizeDrainPayload(proxy)).toEqual({
       fired: 0,
       truncated: true,
@@ -597,6 +603,7 @@ describe("shared runtime boundary: error normalization", () => {
         return "Y";
       },
     });
+
     expect(describeThrown(hostile)).toEqual({
       name: "Throw:object",
       message: "",
@@ -612,6 +619,7 @@ describe("shared runtime boundary: error normalization", () => {
         },
       }
     );
+
     expect(describeThrown(proxy)).toEqual({
       name: "Throw:object",
       message: "",
@@ -627,6 +635,7 @@ describe("shared runtime boundary: error normalization", () => {
         return "hostile";
       },
     });
+
     expect(sanitizeMessage(text)).toBe("");
     expect(touched).toBe(false);
   });
@@ -653,6 +662,7 @@ describe("shared runtime boundary: error normalization", () => {
       value: 42,
       enumerable: true,
     });
+
     expect(describeThrown(coded)).toEqual({
       name: "Error",
       message: "coded",
@@ -776,6 +786,7 @@ describe("quickjs result dump safety", () => {
 
         expect(result.ok).toBe(true);
         expect(result.truncated).toBe(false);
+
         const value = result.value;
 
         if (!Array.isArray(value)) {
@@ -923,6 +934,7 @@ describe("vm timeout and async guard provenance", () => {
         })()`);
 
         expect(first.ok).toBe(true);
+
         await yieldImmediate();
 
         const observed = sandbox.evaluate("stackGetterTouched");
@@ -946,6 +958,7 @@ describe("vm timeout and async guard provenance", () => {
         );
 
         expect(first.ok).toBe(true);
+
         await yieldImmediate();
 
         const observed = sandbox.evaluate("0");
@@ -1019,6 +1032,7 @@ describe("vm timeout and async guard provenance", () => {
       })()`);
 
       expect(result.ok).toBe(true);
+
       await sandbox.dispose();
       await yieldImmediate();
       await yieldImmediate();
@@ -1198,6 +1212,7 @@ describe("quickjs dump traversal budget", () => {
 
     // SAFETY: the fake handle exposes only the descriptor-safe surface read by safeDump.
     const handle = tree as never;
+
     expect(safeDump(handle, relaxed)).not.toBeNull();
   });
 
@@ -1206,6 +1221,7 @@ describe("quickjs dump traversal budget", () => {
 
     // SAFETY: the fake handle exposes only the descriptor-safe surface read by safeDump.
     const handle = tree as never;
+
     expect(safeDump(handle, DEFAULT_LIMITS)).toBeNull();
   });
 });
@@ -1321,6 +1337,7 @@ describe("cross-runtime serialized protocol string bounds", () => {
         })()`,
         check: (value: DecodedValue) => {
           const record = recordOf(value);
+
           expect(record.name).toBe("N".repeat(16));
           expect(record.message).toBe("m".repeat(16));
         },
@@ -1337,9 +1354,11 @@ describe("cross-runtime serialized protocol string bounds", () => {
         source: 'new RegExp("a".repeat(64), "gi")',
         check: (value: DecodedValue) => {
           expect(value).toBeInstanceOf(RegExp);
+
           if (!(value instanceof RegExp)) {
             throw new TypeError("expected RegExp");
           }
+
           expect(value.source).toBe("a".repeat(16));
           expect(value.flags).toBe("gi");
         },
@@ -1378,9 +1397,11 @@ describe("cross-runtime serialized protocol string bounds", () => {
         source: 'Symbol("s".repeat(64))',
         check: (value: DecodedValue) => {
           expect(value).toBeTypeOf("symbol");
+
           if (typeof value !== "symbol") {
             throw new TypeError("expected symbol");
           }
+
           expect(value.description).toBe("s".repeat(16));
         },
       },
@@ -1459,6 +1480,7 @@ describe("cross-runtime serialized protocol string bounds", () => {
       expect(quickjs.truncated, testCase.label).toBe(true);
       expect(vm.truncated, testCase.label).toBe(true);
       expect(observation(quickjs), testCase.label).toEqual(observation(vm));
+
       testCase.check(quickjs.value);
     }
   });
@@ -1506,9 +1528,11 @@ describe("cross-runtime serialized protocol string bounds", () => {
     expect(values[3]).toBeNull();
     expect(values[4]).toEqual({ a: "short" });
     expect(values[5]).toBeInstanceOf(RegExp);
+
     if (!(values[5] instanceof RegExp)) {
       throw new TypeError("expected RegExp");
     }
+
     expect(values[5].source).toBe("ab");
     expect(values[6]).toBe(5n);
     expect(values[7]).toEqual({ $type: "function", name: "named", length: 2 });
@@ -1525,6 +1549,7 @@ describe("cross-runtime serialized protocol string bounds", () => {
     expect(quickjs.truncated).toBe(true);
     expect(vm.truncated).toBe(true);
     expect(observation(quickjs)).toEqual(observation(vm));
+
     const record = recordOf(quickjs.value);
 
     expect(record.sym).toBeTypeOf("symbol");
@@ -1585,21 +1610,28 @@ describe("bigint typed-array serialization fidelity", () => {
     for (const result of [quickjs, vm]) {
       expect(result.ok).toBe(true);
       expect(result.truncated).toBe(false);
+
       const record = recordOf(result.value);
 
       expect(record.signed).toBeInstanceOf(BigInt64Array);
       expect(record.unsigned).toBeInstanceOf(BigUint64Array);
+
       if (!(record.signed instanceof BigInt64Array)) {
         throw new TypeError("expected BigInt64Array");
       }
       if (!(record.unsigned instanceof BigUint64Array)) {
         throw new TypeError("expected BigUint64Array");
       }
+
       expect(Array.from(record.signed)).toEqual([...signedValues]);
       expect(Array.from(record.unsigned)).toEqual([...unsignedValues]);
+
       const signed = Array.from(record.signed);
+
       expect(signed[1]).not.toBe(signed[2]);
+
       const unsigned = Array.from(record.unsigned);
+
       expect(unsigned[1]).not.toBe(unsigned[2]);
     }
 
@@ -1627,9 +1659,11 @@ describe("bigint typed-array serialization fidelity", () => {
 
     expect(accepted.truncated).toBe(false);
     expect(accepted.value).toBeInstanceOf(BigInt64Array);
+
     if (!(accepted.value instanceof BigInt64Array)) {
       throw new TypeError("expected BigInt64Array");
     }
+
     expect(Array.from(accepted.value)).toEqual([
       9007199254740993n,
       -9223372036854775808n,
@@ -1650,9 +1684,11 @@ describe("bigint typed-array serialization fidelity", () => {
 
     expect(acceptedUnsigned.truncated).toBe(false);
     expect(acceptedUnsigned.value).toBeInstanceOf(BigUint64Array);
+
     if (!(acceptedUnsigned.value instanceof BigUint64Array)) {
       throw new TypeError("expected BigUint64Array");
     }
+
     expect(Array.from(acceptedUnsigned.value)).toEqual([
       9223372036854775808n,
       18446744073709551615n,

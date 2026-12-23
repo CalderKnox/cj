@@ -123,6 +123,7 @@ describe(runCli, () => {
     fs.writeFileSync(inputPath, "var a; a = 1;", "utf-8");
 
     const io = makeIo();
+
     await expect(runCli([inputPath], io)).resolves.toBe(0);
     expect(io.stdoutText().replaceAll(/\s+/g, " ").trim()).toBe(
       "var a; a = 1;"
@@ -168,10 +169,13 @@ describe(runCli, () => {
     const auditPath = path.join(directory, "default.audit.json");
 
     const io = makeIo();
+
     await expect(runCli([inputPath, "--audit", auditPath], io)).resolves.toBe(
       0
     );
+
     const audit = JSON.parse(fs.readFileSync(auditPath, "utf-8"));
+
     expect(audit.mode).toBe("clean");
     expect(audit.status).toBe("verified");
   }, 30_000);
@@ -180,6 +184,7 @@ describe(runCli, () => {
     fs.writeFileSync(inputPath, "var a; a = 0x10;", "utf-8");
 
     const io = makeIo();
+
     await expect(runCli([inputPath, "--deobfuscate"], io)).resolves.toBe(0);
     expect(io.stdoutText().replaceAll(/\s+/g, " ").trim()).toBe(
       "var a; a = 16;"
@@ -190,6 +195,7 @@ describe(runCli, () => {
     fs.writeFileSync(inputPath, "let b; b = 2;", "utf-8");
 
     const io = makeIo();
+
     await expect(runCli([inputPath, "-o", outputPath], io)).resolves.toBe(0);
     expect(io.stdoutText()).toBe("");
     expect(
@@ -208,11 +214,13 @@ describe(runCli, () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli([longInput, "-o", longOutput, "--audit", longAudit], io)
     ).resolves.toBe(0);
 
     const audit = JSON.parse(fs.readFileSync(longAudit, "utf-8"));
+
     expect(audit.status).toBe("verified");
     expect(audit.equivalence.status).toBe("equivalent");
     expect(audit.equivalence.original.truncated).toBe(false);
@@ -233,6 +241,7 @@ describe(runCli, () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli(
         [
@@ -249,6 +258,7 @@ describe(runCli, () => {
     ).resolves.toBe(1);
 
     const audit = JSON.parse(fs.readFileSync(longAudit, "utf-8"));
+
     expect(audit.status).toBe("reverted");
     expect(audit.rejection.code).toBe("behavior-mismatch");
     expect(audit.equivalence.status).toBe("inconclusive");
@@ -257,6 +267,7 @@ describe(runCli, () => {
 
   it("returns exit code 1 when the input cannot be read", async () => {
     const io = makeIo();
+
     await expect(
       runCli([path.join(directory, "missing.js")], io)
     ).resolves.toBe(1);
@@ -265,6 +276,7 @@ describe(runCli, () => {
 
   it("returns exit code 1 on invalid options", async () => {
     const io = makeIo();
+
     await expect(runCli([inputPath, "--nope"], io)).resolves.toBe(1);
     expect(io.stderrText()).toContain("Unknown option");
   });
@@ -287,6 +299,7 @@ describe(runCli, () => {
     fs.writeFileSync(inputPath, "var d; d = 4;", "utf-8");
 
     const emptyOutput = makeIo();
+
     await expect(
       runCli([inputPath, "--deobfuscate", "--output="], emptyOutput)
     ).resolves.toBe(1);
@@ -294,12 +307,14 @@ describe(runCli, () => {
     expect(emptyOutput.stderrText()).toContain("--output requires a file path");
 
     const emptyAudit = makeIo();
+
     await expect(runCli([inputPath, "--audit="], emptyAudit)).resolves.toBe(1);
     expect(emptyAudit.stderrText()).toContain("--audit requires a file path");
   });
 
   it("rejects coerced numeric values with exit code 1", async () => {
     const io = makeIo();
+
     await expect(runCli(["in.js", "--max-passes", "0x10"], io)).resolves.toBe(
       1
     );
@@ -310,6 +325,7 @@ describe(runCli, () => {
     fs.writeFileSync(inputPath, "var e; e = 5;", "utf-8");
 
     const io = makeIo();
+
     await expect(runCli(["--deobfuscate", "--", inputPath], io)).resolves.toBe(
       0
     );
@@ -319,6 +335,7 @@ describe(runCli, () => {
     expect(io.stderrText()).toBe("");
 
     const refusal = makeIo();
+
     await expect(
       runCli(["--", inputPath, "--deobfuscate"], refusal)
     ).resolves.toBe(1);
@@ -334,6 +351,7 @@ describe(runCli, () => {
     fs.writeFileSync(duplicateOutput, "sentinel", "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli(
         [
@@ -357,6 +375,7 @@ describe(runCli, () => {
     fs.writeFileSync(inputPath, "var g; g = 7;", "utf-8");
 
     const io = makeIo();
+
     await expect(runCli(["", inputPath], io)).resolves.toBe(1);
     expect(io.stdoutText()).toBe("");
     expect(io.stderrText()).toContain("Missing input file");
@@ -454,6 +473,7 @@ describe("runCli output-path safety", () => {
     const before = fs.readFileSync(inputPath, "utf-8");
 
     const io = makeIo();
+
     await expect(runCli([inputPath, "--audit", inputPath], io)).resolves.toBe(
       1
     );
@@ -468,6 +488,7 @@ describe("runCli output-path safety", () => {
     const before = fs.readFileSync(inputPath, "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "-o", inputPath], io)
     ).resolves.toBe(1);
@@ -480,6 +501,7 @@ describe("runCli output-path safety", () => {
     fs.writeFileSync(inputPath, Buffer.from([0x76, 0x61, 0x72, 0xff, 0xfe]));
 
     const io = makeIo();
+
     await expect(runCli([inputPath], io)).resolves.toBe(1);
 
     expect(io.stderrText()).toMatch(/not valid UTF-8/);
@@ -498,6 +520,7 @@ describe("runCli output-path safety", () => {
     }
 
     const symlinkIo = makeIo();
+
     await expect(
       runCli([inputPath, "--deobfuscate", "-o", symlinkOutput], symlinkIo)
     ).resolves.toBe(1);
@@ -511,6 +534,7 @@ describe("runCli output-path safety", () => {
     }
 
     const hardlinkIo = makeIo();
+
     await expect(
       runCli([inputPath, "--rebuild", "-o", hardlinkOutput], hardlinkIo)
     ).resolves.toBe(1);
@@ -540,6 +564,7 @@ describe("runCli output-path safety", () => {
     }
 
     const inputIo = makeIo();
+
     await expect(
       runCli([inputPath, "--deobfuscate", "-o", variantInput], inputIo)
     ).resolves.toBe(1);
@@ -549,6 +574,7 @@ describe("runCli output-path safety", () => {
     const output = path.join(directory, "missing-case-out.js");
     const audit = path.join(directory, "MISSING-CASE-OUT.JS");
     const pairIo = makeIo();
+
     await expect(
       runCli([inputPath, "--rebuild", "-o", output, "--audit", audit], pairIo)
     ).resolves.toBe(1);
@@ -632,6 +658,7 @@ describe("runCli verified output/audit transaction", () => {
     const auditPath = path.join(directory, "staging-failure.audit.json");
 
     const io = makeIo();
+
     await expect(
       runCli(
         [inputPath, "--rebuild", "-o", missingOutput, "--audit", auditPath],
@@ -656,6 +683,7 @@ describe("runCli verified output/audit transaction", () => {
     fs.writeFileSync(auditPath, "previous-audit", "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli(
         [inputPath, "--rebuild", "-o", blockedOutput, "--audit", auditPath],
@@ -679,6 +707,7 @@ describe("runCli verified output/audit transaction", () => {
     const auditPath = path.join(directory, "rollback-absent.audit.json");
 
     const io = makeIo();
+
     await expect(
       runCli(
         [inputPath, "--rebuild", "-o", blockedOutput, "--audit", auditPath],
@@ -710,6 +739,7 @@ describe("runCli verified output/audit transaction", () => {
     }
 
     const io = makeIo();
+
     await expect(
       runCli(
         [permInput, "--rebuild", "-o", permOutput, "--audit", permAudit],

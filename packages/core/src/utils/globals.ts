@@ -863,7 +863,7 @@ export const dynamicScopeReason: DynamicScopeReason = (programPath) => {
  * 模块作用域的绑定不是全局对象属性。命中后所有消费方都必须放弃折叠 / 执行。
  *
  * @param {import("@babel/traverse").NodePath} readPath
- * @param {Set<string>} memberWrites {@link collectGlobalMemberWrites} 的结果
+ * @param {Set<string>} memberWrites - {@link collectGlobalMemberWrites} 的结果
  * @returns {boolean}
  */
 export function isGlobalObjectAliasRisk(

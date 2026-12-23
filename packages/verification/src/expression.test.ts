@@ -361,6 +361,7 @@ describe("member access resolution", () => {
 
   it("does not resolve write targets", () => {
     const output = transform('({a: 1})["a"] = 2;');
+
     expect(output).not.toContain("1 = 2");
   });
 

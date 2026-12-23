@@ -944,6 +944,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     ]) {
       expect(runBlock).toContain(`${name}: /dev/null`);
     }
+
     expect(runBlock).toContain(
       "/usr/bin/env -u GITHUB_ENV -u GITHUB_OUTPUT -u GITHUB_PATH -u GITHUB_STEP_SUMMARY"
     );
@@ -1020,6 +1021,7 @@ describe("CI dual-validator V&V workflow contract", () => {
 
     expect(dirty.status).toBe(1);
     expect(dirty.stderr).toContain("not clean");
+
     fs.rmSync(path.join(cleanFixture.setupRoot, "untracked.txt"));
 
     const target = ".github/actions/setup-environment/action.yml";
@@ -1105,6 +1107,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(
       stepBlock(candidate, "Run candidate build and six-stage V&V")
     ).toContain("GITHUB_PATH: /dev/null");
+
     const candidateSetup = stepBlock(
       candidate,
       "Setup environment (trusted base action)"
@@ -1610,6 +1613,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(fs.existsSync(path.join(directory, ".vv"))).toBe(false);
 
     writeFile(configFile, "{ not json");
+
     expect(() => loadConfig({ file: configFile, cwd: directory })).toThrow(
       "Cannot parse config"
     );

@@ -116,6 +116,7 @@ describe("engine config and environment", () => {
       resolveConfig({ seed: 2 }),
       normalizeLimits(LIMITS)
     );
+
     expect(a.sourceHash).not.toBe(b.sourceHash);
   });
 });
@@ -128,6 +129,7 @@ describe("engine evaluation contract", () => {
       expect(sandbox.evaluate("null").value).toBeNull();
 
       const { value } = sandbox.evaluate("({ a: 1, b: [2, 3], c: undefined })");
+
       expect(value).toEqual({ a: 1, b: [2, 3], c: undefined });
     });
   });
@@ -135,6 +137,7 @@ describe("engine evaluation contract", () => {
   it("reports guest errors without host paths", async () => {
     await withSandbox({ runtime: "quickjs", limits: LIMITS }, (sandbox) => {
       const result = sandbox.evaluate("throw new TypeError('boom')");
+
       expect(result.ok).toBe(false);
       expect(errorOf(result).name).toBe("TypeError");
       expect(errorOf(result).message).toContain("boom");
@@ -176,9 +179,11 @@ describe("engine evaluation contract", () => {
       },
       (sandbox) => {
         const deep = sandbox.evaluate("({ a: { b: { c: { d: 1 } } } })");
+
         expect(deep.truncated).toBe(true);
 
         const wide = sandbox.evaluate("[1, 2, 3, 4, 5, 6]");
+
         expect(wide.truncated).toBe(true);
         expect(wide.value).toHaveLength(4);
       }
@@ -193,6 +198,7 @@ describe("engine evaluation contract", () => {
       },
       (sandbox) => {
         const result = sandbox.evaluate("var a = 1; a");
+
         expect(result.ok).toBe(false);
         expect(errorOf(result).message).toMatch(/too large/);
       }
@@ -214,6 +220,7 @@ describe("engine evaluation contract", () => {
     const sandbox = await createSandbox({ runtime: "quickjs", limits: LIMITS });
     await sandbox.dispose();
     const result = sandbox.evaluate("1");
+
     expect(result.ok).toBe(false);
     expect(errorOf(result).message).toMatch(/disposed/);
   });

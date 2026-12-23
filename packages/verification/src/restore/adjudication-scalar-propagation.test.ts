@@ -231,6 +231,7 @@ describe("scalarPropagation adjudication · reject", () => {
     });
 
     const again = run("function f(){let x=1;eval('');return x}");
+
     expect(decisionWith(again.stats, "scalar-dynamic-scope").anchorId).toBe(
       entry.anchorId
     );

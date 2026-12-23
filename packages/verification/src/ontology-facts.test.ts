@@ -1177,6 +1177,7 @@ describe("ontology facts cite existing source", () => {
     const defaultMode = defaultModeFromSource();
 
     expect(defaultMode).not.toBeNull();
+
     const source = readSource(factsFile);
     const defaults = commandRecords(source).filter((command) =>
       command.defaultModes.some((mode) => mode.validType && mode.value)
@@ -1345,8 +1346,10 @@ describe("ontology facts cite existing source", () => {
         )
     );
     const reasonErrors = codeLiteralErrors(renamedReason);
+
     expect(reasonErrors).toHaveLength(1);
     expect(reasonErrors[0]).toContain('cj:reasonCode "renamed-call-path"');
+
     const renamedTest = editFact(source, "cj:testStage", (block) =>
       block.replace(
         "packages/verification/src/source-layout.test.ts",

@@ -315,6 +315,7 @@ describe("stream write failure handling", () => {
         },
       })
     ).resolves.toBe(1);
+
     // oxlint-disable-next-line promise/avoid-new -- wait one turn for async Node error events
     await new Promise((resolve) => {
       setImmediate(resolve);

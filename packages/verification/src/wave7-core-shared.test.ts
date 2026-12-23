@@ -93,6 +93,7 @@ describe("fixpoint hardening", () => {
     expect(() =>
       iterateToFixpoint("x", (state) => state, { key: "bad" as never })
     ).toThrow(/key must be a function/);
+
     // SAFETY: deliberately exercises runtime options validation with an array.
     const arrayOptions = [] as never;
 
@@ -232,11 +233,13 @@ describe("Babel wrapper option validation", () => {
     const topLevel: InputOptions = {};
 
     Reflect.set(topLevel, "sourceType", "bogus");
+
     expect(() => transformSync("var a = 1;", topLevel)).toThrow(/sourceType/);
 
     const parserLevel: InputOptions = {};
 
     Reflect.set(parserLevel, "parserOpts", { sourceType: "bogus" });
+
     expect(() => transformSync("var a = 1;", parserLevel)).toThrow(
       /parserOpts\.sourceType/
     );
@@ -271,6 +274,7 @@ describe("Babel wrapper option validation", () => {
     const malformed: InputOptions = {};
 
     Reflect.set(malformed, "parserOpts", []);
+
     expect(() => transformSync("var a = 1;", malformed)).toThrow(
       /parserOpts must be an object/
     );
@@ -279,6 +283,7 @@ describe("Babel wrapper option validation", () => {
     const badPlugins: InputOptions = { parserOpts: badParserOpts };
 
     Reflect.set(badParserOpts, "plugins", "jsx");
+
     expect(() => transformSync("var a = 1;", badPlugins)).toThrow(
       /parserOpts\.plugins must be an array/
     );
@@ -288,6 +293,7 @@ describe("Babel wrapper option validation", () => {
       const candidate: InputOptions = { parserOpts };
 
       Reflect.set(parserOpts, "plugins", [plugin]);
+
       expect(() => transformSync("var a = 1;", candidate)).toThrow(
         /parserOpts\.plugins\[0\]/
       );
@@ -304,6 +310,7 @@ describe("Babel wrapper option validation", () => {
     const nonArray: InputOptions = {};
 
     Reflect.set(nonArray, "plugins", "invalid");
+
     expect(() => transformSync("var a = 1;", nonArray)).toThrow(
       /plugins must be an array/
     );
@@ -325,6 +332,7 @@ describe("Babel wrapper option validation", () => {
       const options: InputOptions = {};
 
       Reflect.set(options, "plugins", [plugin]);
+
       expect(() => transformSync("var a = 1;", options)).toThrow(/plugin/);
     }
   });
@@ -349,14 +357,17 @@ describe("test hook gate hardening", () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("VITEST", "true");
     vi.stubEnv("CJ_ALLOW_TEST_HOOKS", "");
+
     expect(isTestProcess()).toBe(true);
     expect(() => assertTestHookAllowed("__forceEquivalence")).not.toThrow();
 
     vi.stubEnv("VITEST", "1");
+
     expect(isTestProcess()).toBe(true);
 
     vi.stubEnv("VITEST", "");
     vi.stubEnv("CJ_ALLOW_TEST_HOOKS", "1");
+
     expect(isTestProcess()).toBe(true);
     expect(() => assertTestHookAllowed("__forceContractFailure")).not.toThrow();
   });
@@ -365,12 +376,14 @@ describe("test hook gate hardening", () => {
     vi.stubEnv("NODE_ENV", "test");
     vi.stubEnv("VITEST", "");
     vi.stubEnv("CJ_ALLOW_TEST_HOOKS", "");
+
     expect(isTestProcess()).toBe(false);
     expect(() => assertTestHookAllowed("__forceEquivalence")).toThrow(
       /test-only hook/
     );
 
     vi.stubEnv("CJ_ALLOW_TEST_HOOKS", "true");
+
     expect(isTestProcess()).toBe(false);
     expect(() => assertTestHookAllowed("__forceEquivalence")).toThrow(
       /test-only hook/
@@ -381,6 +394,7 @@ describe("test hook gate hardening", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("VITEST", "true");
     vi.stubEnv("CJ_ALLOW_TEST_HOOKS", "1");
+
     expect(isTestProcess()).toBe(false);
     expect(() => assertTestHookAllowed("__forceEquivalence")).toThrow(
       /test-only hook/
@@ -388,6 +402,7 @@ describe("test hook gate hardening", () => {
 
     vi.stubEnv("NODE_ENV", " Production ");
     vi.stubEnv("VITEST", "1");
+
     expect(isTestProcess()).toBe(false);
     expect(() => assertTestHookAllowed("__forceContractFailure")).toThrow(
       /test-only hook/

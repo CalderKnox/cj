@@ -114,7 +114,7 @@ export function evaluateAbstract(
 /**
  * 在单张函数 CFG 上运行前向抽象解释。
  *
- * @param {object} cfg FunctionCFG
+ * @param {object} cfg - FunctionCFG
  * @param {{
  *   table?: ReturnType<typeof createBindingTable>,
  *   references?: object | null,

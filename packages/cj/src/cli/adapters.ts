@@ -88,7 +88,7 @@ function adjudicationOptions(options: CliModel) {
 /**
  * 快速去混淆入口的扁平选项。
  *
- * @param {object} options 归一化 CLI 模型
+ * @param {object} options - 归一化 CLI 模型
  * @returns {object} `deobfuscateAsync()` 的选项
  */
 export function toDeobfuscateOptions(options: CliModel) {
@@ -105,7 +105,7 @@ export function toDeobfuscateOptions(options: CliModel) {
 /**
  * 重建入口的扁平选项。
  *
- * @param {object} options 归一化 CLI 模型
+ * @param {object} options - 归一化 CLI 模型
  * @returns {object} `rebuildBundle()` 的选项
  */
 export function toRebuildOptions(options: CliModel) {
@@ -119,7 +119,7 @@ export function toRebuildOptions(options: CliModel) {
 /**
  * 封闭运行时还原入口的扁平选项。
  *
- * @param {object} options 归一化 CLI 模型
+ * @param {object} options - 归一化 CLI 模型
  * @returns {object} `restoreProgram()` 的选项
  */
 export function toRestoreOptions(options: CliModel) {
@@ -132,7 +132,7 @@ export function toRestoreOptions(options: CliModel) {
 /**
  * 一站式 clean 入口的扁平选项。
  *
- * @param {object} options 归一化 CLI 模型
+ * @param {object} options - 归一化 CLI 模型
  * @returns {object} `cleanBundle()` 的选项
  */
 export function toCleanOptions(options: CliModel) {
@@ -149,7 +149,7 @@ export function toCleanOptions(options: CliModel) {
 /**
  * 只读分析入口的扁平选项。
  *
- * @param {object} options 归一化 CLI 模型
+ * @param {object} options - 归一化 CLI 模型
  * @returns {object} `analyzeProgram()` 的选项
  */
 export function toAnalyzeProgramOptions(options: CliModel) {
@@ -164,7 +164,7 @@ export function toAnalyzeProgramOptions(options: CliModel) {
 /**
  * 洞察引擎入口的扁平选项。
  *
- * @param {object} options 归一化 CLI 模型
+ * @param {object} options - 归一化 CLI 模型
  * @returns {object} `investigate()` 的选项
  */
 export function toInvestigateOptions(options: CliModel) {

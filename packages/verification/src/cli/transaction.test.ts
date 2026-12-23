@@ -114,6 +114,7 @@ describe("verified artifact rollback", () => {
     fsState.failRollbackRename = true;
 
     const io = makeIo();
+
     await expect(
       runCli(
         [inputPath, "--rebuild", "-o", blockedOutput, "--audit", auditPath],
@@ -136,6 +137,7 @@ describe("verified artifact rollback", () => {
     fsState.failRollbackCopy = true;
 
     const io = makeIo();
+
     await expect(
       runCli(
         [inputPath, "--rebuild", "-o", blockedOutput, "--audit", auditPath],

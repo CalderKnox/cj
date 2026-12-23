@@ -329,6 +329,7 @@ describe("normalizeSingleBindings: pipeline", () => {
 
     for (const sample of samples) {
       const output = deobfuscate(sample, { maxRounds: 6 });
+
       expect(execute(output)).toEqual(execute(sample));
     }
   });
@@ -381,6 +382,7 @@ describe("normalizeSingleBindings: return sequences", () => {
 
   it("keeps sequences whose first element would be an unused expression", () => {
     const code = "function f(){ return a ? 1 : 2, 3; }";
+
     expect(normalize(transform(code))).toBe(
       "function f() { return a ? 1 : 2, 3; }"
     );

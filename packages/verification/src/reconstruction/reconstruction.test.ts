@@ -325,11 +325,13 @@ describe("indirect case modules", { timeout: 60_000 }, () => {
         expect(testCase.original.length).toBeGreaterThan(0);
         expect(testCase.obfuscated).toBeTypeOf("string");
         expect(testCase.obfuscated.length).toBeGreaterThan(0);
+
         // refuse 语料经常用 original === obfuscated 表达“必须保持原样”；
         // 只有 accept 变体必须证明输入确实被改写。
         if (testCase.verdict === "accept") {
           expect(testCase.obfuscated).not.toBe(testCase.original);
         }
+
         expect(testCase.config.kind).toBe(module.kind);
         expect(testCase.config.seed).toBe(7);
         expect(testCase.config.index).toBe(index);
@@ -548,6 +550,7 @@ describe("proof-carrying reconstruction", () => {
       });
 
       expect(reconstructed.code).toBe(canonical.code);
+
       exact += 1;
     }
 
@@ -584,6 +587,7 @@ describe("proof-carrying reconstruction", () => {
     });
 
     expect(result.code).toBe("-819,953,-58");
+
     await expectValidCertificates(result.certificates);
   });
 
@@ -595,6 +599,7 @@ describe("proof-carrying reconstruction", () => {
     });
 
     expect(result.code).toBeTypeOf("string");
+
     await expectValidCertificates(result.certificates);
   });
 
@@ -696,6 +701,7 @@ describe("proof-carrying reconstruction", () => {
     expect(result.code).toBe("a");
     expect(result.rejections).toEqual([]);
     expect(result.certificates).toHaveLength(1);
+
     await expectValidCertificates(result.certificates);
   });
 });

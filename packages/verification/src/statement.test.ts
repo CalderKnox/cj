@@ -70,6 +70,7 @@ describe("expression statements to if", () => {
   it("preserves a parenthesized prologue string when splitting", () => {
     const code = '"use strict"; ("use strict", a());';
     const output = transform(code);
+
     expect(output).toBe('"use strict"; "use strict", a();');
     expect(execute(output)).toEqual(execute(code));
   });
@@ -146,6 +147,7 @@ describe("drop unused catch bindings", () => {
 
     const code =
       "(function () { var e = 1; try { throw 2; } catch (e) { var e = 5; } return e; })()";
+
     expect(execute(transform(code))).toEqual(execute(code));
   });
 
@@ -153,12 +155,14 @@ describe("drop unused catch bindings", () => {
     const output = transform(
       "try { a(); } catch (e) { function f() { var e; } b(); }"
     );
+
     expect(output).not.toContain("catch (e)");
   });
 
   it("keeps the parameter when a closure captures it", () => {
     const code =
       "try { a(); } catch (error) { var f = function () { return error; }; }";
+
     expect(transform(code)).toContain("catch (error)");
   });
 

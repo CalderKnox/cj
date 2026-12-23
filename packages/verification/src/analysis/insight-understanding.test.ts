@@ -9,13 +9,16 @@ describe("bounded understanding", () => {
   it("links definitions, successors and predicted counterexamples without executing them", () => {
     const result = investigate(code, { insight });
     const model = result.understanding;
+
     expect(investigate(code)).not.toHaveProperty("understanding");
     expect(model?.origins).toMatchObject([
       { kind: "declaration" },
       { kind: "param" },
     ]);
     expect(model?.origins[1]?.to).toBe(model?.origins[0]?.from);
+
     const question = model?.questions[0];
+
     expect(question?.nodeId).toBe(model?.origins[0]?.to);
     expect(question?.probeId).toBe(result.branches?.[0]?.probeId);
     expect(question?.outcomes.map((edge) => edge.direction)).toEqual([
@@ -39,6 +42,7 @@ describe("bounded understanding", () => {
       "function f(x){if(x){} if(x){}} function g(x){if(x){}}",
       { insight }
     );
+
     expect(result.understanding?.sharedOrigins).toHaveLength(1);
     expect(result.understanding?.sharedOrigins[0]?.probeIds).toHaveLength(2);
   });
@@ -58,6 +62,7 @@ describe("bounded understanding", () => {
         },
       }).understanding?.questions[0];
     }
+
     expect(check(sourceHash(source))?.revision).toBe("both-observed");
     expect(
       check("stale")?.hypotheses.some((h) => h.verdict === "refuted")
@@ -67,8 +72,11 @@ describe("bounded understanding", () => {
   it("only signals truncation for omitted edges and rejects invalid budgets", () => {
     const run = (maxOrigins: number) =>
       investigate(code, { insight: { ...insight, maxOrigins } });
+
     expect(run(2).understanding?.complete).toBe(true);
+
     const partial = run(1);
+
     expect(partial.understanding?.origins).toHaveLength(1);
     expect(partial.limitations).toContain("origin-budget");
     expect(partial.complete).toBe(false);

@@ -111,6 +111,7 @@ describe("formal: pure elimination preserves the effect trace", () => {
     }
 
     const results = await Promise.all(laws);
+
     expect(results.filter((law) => law.status !== "pass")).toEqual([]);
   });
 
@@ -220,6 +221,7 @@ describe("formal: spot checks align proofs with implementation", () => {
     const input = "(function () { var dead = 1; 0; return 2; })();";
     const output = rebuildBundle(input).code;
     expectSameBehavior(input, output, "spot/pure");
+
     expect(output).not.toContain("dead");
   });
 
@@ -229,6 +231,7 @@ describe("formal: spot checks align proofs with implementation", () => {
 
     const output = rebuildBundle(input).code;
     expectSameBehavior(input, output, "spot/branch");
+
     expect(output).not.toContain("log.push");
   });
 
@@ -236,6 +239,7 @@ describe("formal: spot checks align proofs with implementation", () => {
     const input = "(function () { var a = 1; var dead = 2; return a; })();";
     const output = rebuildBundle(input).code;
     expectSameBehavior(input, output, "spot/binding");
+
     expect(output).not.toMatch(/\bdead\b/);
   });
 });

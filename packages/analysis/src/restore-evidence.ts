@@ -106,7 +106,7 @@ interface SeedView {
 /**
  * 生成 restore 可消费的洞察证据。
  *
- * @param {string | object} input 源码、Babel File / Program AST 或 Program NodePath
+ * @param {string | object} input - 源码、Babel File / Program AST 或 Program NodePath
  * @param {{
  *   analyses?: string[] | Record<string, boolean>,
  *   budgets?: object,
