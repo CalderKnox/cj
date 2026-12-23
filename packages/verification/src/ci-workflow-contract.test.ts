@@ -861,6 +861,45 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(fs.readFileSync(sentinel, "utf-8")).toBe("keep\n");
   });
 
+  it.each([
+    ["vv-trusted", "Remove trusted checkout", ".trusted"],
+    [
+      "vv-candidate",
+      "Remove trusted candidate setup checkout",
+      ".trusted-candidate-setup",
+    ],
+  ] as const)(
+    "keeps only the base setup manifest for %s post-job cleanup",
+    (job, step, checkout) => {
+      const cwd = temporaryDirectory("cj-setup-post-");
+      const action = ".github/actions/setup-environment/action.yml";
+      const manifest = path.join(cwd, checkout, action);
+      writeFile(manifest, BASE_FILES[action]);
+      writeFile(path.join(cwd, action), "name: candidate\n");
+      writeFile(path.join(cwd, checkout, ".git/HEAD"), "base");
+      writeFile(
+        path.join(cwd, checkout, ".github/scripts/install-open-ontologies.sh"),
+        "base"
+      );
+
+      const cleanup = () =>
+        runBash(stepRun(jobBlock(job), step), {
+          cwd,
+          env: { RUNNER_TEMP: cwd },
+        });
+      const result = cleanup();
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readFileSync(manifest, "utf8")).toBe(BASE_FILES[action]);
+      expect(fs.existsSync(path.join(cwd, checkout, ".git"))).toBe(false);
+      expect(fs.existsSync(path.join(cwd, checkout, ".github/scripts"))).toBe(
+        false
+      );
+
+      fs.unlinkSync(manifest);
+      expect(cleanup().status).not.toBe(0);
+    }
+  );
+
   it("provisions candidate setup from a verified trusted base checkout and removes it before candidate code", () => {
     const candidate = jobBlock("vv-candidate");
     const indexes = stepOrder(candidate, [
