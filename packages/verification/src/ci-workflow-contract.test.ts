@@ -847,6 +847,9 @@ describe("CI dual-validator V&V workflow contract", () => {
       ],
     ] as const) {
       const directory = temporaryDirectory("cj-setup-post-");
+      writeFile(path.join(directory, "tracked.txt"), "candidate\n");
+      commitAll(directory);
+      const output = path.join(temporaryDirectory("cj-output-"), "output");
       const rootPath = path.join(directory, checkout);
       const manifest = path.join(
         rootPath,
@@ -856,15 +859,42 @@ describe("CI dual-validator V&V workflow contract", () => {
       writeFile(path.join(rootPath, ".git/HEAD"), "base\n");
       writeFile(path.join(rootPath, "package.json"), "{}\n");
       const script = stepRun(jobBlock(job), step);
-      const result = runBash(script, { cwd: directory });
+      const options = { cwd: directory, env: { GITHUB_OUTPUT: output } };
+      const result = runBash(script, options);
 
       expect(result.status, result.stderr).toBe(0);
+
+      if (job === "vv-candidate") {
+        expect(git(directory, ["status", "--porcelain"])).toBe("");
+        expect(fs.existsSync(rootPath)).toBe(false);
+
+        const restore = "Restore candidate setup manifest";
+        const block = stepBlock(jobBlock(job), restore);
+
+        expect(block).toContain("always()");
+        expect(block).toContain("steps.save_setup.outputs.manifest");
+
+        const encoded = fs
+          .readFileSync(output, "utf8")
+          .trim()
+          .slice("manifest=".length);
+        const outside = temporaryDirectory("cj-outside-");
+        fs.symlinkSync(outside, rootPath, "dir");
+        const restored = runBash(stepRun(jobBlock(job), restore), {
+          cwd: directory,
+          env: { SETUP_MANIFEST: encoded },
+        });
+
+        expect(restored.status, restored.stderr).toBe(0);
+        expect(fs.readdirSync(outside)).toEqual([]);
+      }
+
       expect(fs.readFileSync(manifest, "utf8")).toBe("name: setup\n");
       expect(fs.readdirSync(rootPath)).toEqual([".github"]);
 
       fs.unlinkSync(manifest);
 
-      expect(runBash(script, { cwd: directory }).status).not.toBe(0);
+      expect(runBash(script, options).status).not.toBe(0);
     }
   });
 
@@ -906,6 +936,7 @@ describe("CI dual-validator V&V workflow contract", () => {
       "Run candidate build and six-stage V&V",
       "Verify single V&V evidence run",
       "Upload candidate V&V evidence",
+      "Restore candidate setup manifest",
     ]);
 
     expect(indexes).toEqual([...indexes].sort((left, right) => left - right));
