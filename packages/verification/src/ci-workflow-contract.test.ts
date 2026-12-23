@@ -874,21 +874,47 @@ describe("CI dual-validator V&V workflow contract", () => {
       const cwd = temporaryDirectory("cj-setup-post-");
       const action = ".github/actions/setup-environment/action.yml";
       const manifest = path.join(cwd, checkout, action);
-      writeFile(manifest, BASE_FILES[action]);
+      const output = path.join(temporaryDirectory("cj-runner-"), "output");
       writeFile(path.join(cwd, action), "name: candidate\n");
+      commitAll(cwd);
+      writeFile(manifest, BASE_FILES[action]);
       writeFile(path.join(cwd, checkout, ".git/HEAD"), "base");
       writeFile(
         path.join(cwd, checkout, ".github/scripts/install-open-ontologies.sh"),
         "base"
       );
 
+      const block = jobBlock(job);
+      const restore = "Restore setup manifest for post-job cleanup";
+      expect(stepBlock(block, step)).toContain("id: save_setup");
+      expect(stepBlock(block, restore)).toContain(
+        "always() && steps.save_setup.outputs.manifest != ''"
+      );
+      expect(stepBlock(block, restore)).toContain(
+        "SETUP_MANIFEST: ${{ steps.save_setup.outputs.manifest }}"
+      );
+      expect(block.indexOf(restore)).toBeGreaterThan(
+        block.indexOf("uses: actions/upload-artifact@")
+      );
       const cleanup = () =>
-        runBash(stepRun(jobBlock(job), step), {
+        runBash(stepRun(block, step), {
           cwd,
-          env: { RUNNER_TEMP: cwd },
+          env: { GITHUB_OUTPUT: output },
         });
       const result = cleanup();
       expect(result.status, result.stderr).toBe(0);
+      expect(git(cwd, ["status", "--porcelain"])).toBe("");
+      expect(fs.existsSync(path.join(cwd, checkout))).toBe(false);
+      const saved = fs.readFileSync(output, "utf8").trim();
+      expect(saved).toMatch(/^manifest=[A-Za-z0-9+/]+=*$/u);
+      const outside = temporaryDirectory("cj-outside-");
+      fs.symlinkSync(outside, path.join(cwd, checkout), "dir");
+      const restored = runBash(stepRun(block, restore), {
+        cwd,
+        env: { SETUP_MANIFEST: saved.slice("manifest=".length) },
+      });
+      expect(restored.status, restored.stderr).toBe(0);
+      expect(fs.readdirSync(outside)).toEqual([]);
       expect(fs.readFileSync(manifest, "utf8")).toBe(BASE_FILES[action]);
       expect(fs.existsSync(path.join(cwd, checkout, ".git"))).toBe(false);
       expect(fs.existsSync(path.join(cwd, checkout, ".github/scripts"))).toBe(

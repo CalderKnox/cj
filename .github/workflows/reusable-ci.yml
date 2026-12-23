@@ -17,7 +17,7 @@ name: Reusable CI
 #   repository code: the base commit's setup-environment action is checked out
 #   at `.trusted-candidate-setup`, verified (HEAD matches base, clean, all
 #   tracked entries regular, no repo exclude), invoked without `GITHUB_*`
-#   overrides, then reduced to action.yml for runner post-job cleanup. It invokes
+#   overrides, then removed until post-job manifest restoration. It invokes
 #   the candidate build + `packages/verification/dist/vv/cli.js all` directly
 #   (not the candidate `vv` / `build` npm scripts), exercising the candidate
 #   validator, config and real CLI entry point. Its evidence is verified on a
@@ -248,16 +248,15 @@ jobs:
       # Base checkout is no longer needed once the overlay and trusted setup
       # action have completed; remove it before any candidate code can run.
       - name: Remove trusted checkout
+        id: save_setup
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         run: |
           set -euo pipefail
-          # The runner reloads the composite manifest for nested post actions.
-          action_dir=.trusted/.github/actions/setup-environment
-          manifest="$(mktemp "$RUNNER_TEMP/setup-action.XXXXXXXX")"
-          cp "$action_dir/action.yml" "$manifest"
+          # Keep runner metadata outside the worktree during evidence collection.
+          manifest="$(base64 < .trusted/.github/actions/setup-environment/action.yml | tr -d '\n')"
+          test -n "$manifest"
+          echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
           rm -rf -- .trusted .trusted-verifier
-          mkdir -p "$action_dir"
-          mv "$manifest" "$action_dir/action.yml"
 
       - name: Verify action pins
         run: |
@@ -315,6 +314,18 @@ jobs:
           path: .vv/reports
           if-no-files-found: error
           retention-days: ${{ inputs.evidence-retention-days }}
+
+      # The runner reloads the composite manifest for nested post actions.
+      - name: Restore setup manifest for post-job cleanup
+        if: ${{ always() && steps.save_setup.outputs.manifest != '' }}
+        env:
+          SETUP_MANIFEST: ${{ steps.save_setup.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          rm -rf -- .trusted
+          action_dir=.trusted/.github/actions/setup-environment
+          mkdir -p "$action_dir"
+          printf '%s' "$SETUP_MANIFEST" | base64 --decode > "$action_dir/action.yml"
 
   # PR / merge_group 的第二条路径：原样检出候选提交，不覆盖任何验证器、配置
   # 或脚本，直接调用候选构建与真实 CLI 入口，验证候选验证器、config 与 CLI。
@@ -395,15 +406,14 @@ jobs:
       # The base setup checkout is no longer needed once setup has completed;
       # remove it before any candidate build or V&V code can run.
       - name: Remove trusted candidate setup checkout
+        id: save_setup
         run: |
           set -euo pipefail
-          # The runner reloads the composite manifest for nested post actions.
-          action_dir=.trusted-candidate-setup/.github/actions/setup-environment
-          manifest="$(mktemp "$RUNNER_TEMP/setup-action.XXXXXXXX")"
-          cp "$action_dir/action.yml" "$manifest"
+          # Keep runner metadata outside the worktree during evidence collection.
+          manifest="$(base64 < .trusted-candidate-setup/.github/actions/setup-environment/action.yml | tr -d '\n')"
+          test -n "$manifest"
+          echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
           rm -rf -- .trusted-candidate-setup
-          mkdir -p "$action_dir"
-          mv "$manifest" "$action_dir/action.yml"
 
       - name: Record V&V invocation
         id: vv_invocation
@@ -459,6 +469,18 @@ jobs:
           path: .vv/reports
           if-no-files-found: error
           retention-days: ${{ inputs.evidence-retention-days }}
+
+      # The runner reloads the composite manifest for nested post actions.
+      - name: Restore setup manifest for post-job cleanup
+        if: ${{ always() && steps.save_setup.outputs.manifest != '' }}
+        env:
+          SETUP_MANIFEST: ${{ steps.save_setup.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          rm -rf -- .trusted-candidate-setup
+          action_dir=.trusted-candidate-setup/.github/actions/setup-environment
+          mkdir -p "$action_dir"
+          printf '%s' "$SETUP_MANIFEST" | base64 --decode > "$action_dir/action.yml"
 
   # Independent clean runner: downloads candidate evidence and independently
   # enforces exactly-one-run freshness, manifest.runId/startedAt binding and
