@@ -17,7 +17,7 @@ name: Reusable CI
 #   repository code: the base commit's setup-environment action is checked out
 #   at `.trusted-candidate-setup`, verified (HEAD matches base, clean, all
 #   tracked entries regular, no repo exclude), invoked without `GITHUB_*`
-#   overrides, and deleted before any candidate build or V&V. Then it invokes
+#   overrides, and reduced to its manifest for post-job cleanup. Then it invokes
 #   the candidate build + `packages/verification/dist/vv/cli.js all` directly
 #   (not the candidate `vv` / `build` npm scripts), exercising the candidate
 #   validator, config and real CLI entry point. Its evidence is verified on a
@@ -251,7 +251,13 @@ jobs:
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         run: |
           set -euo pipefail
+          # The runner reloads the composite manifest to run nested post actions.
+          action_dir=.trusted/.github/actions/setup-environment
+          manifest="$(mktemp)"
+          mv -- "$action_dir/action.yml" "$manifest"
           rm -rf -- .trusted .trusted-verifier
+          mkdir -p -- "$action_dir"
+          mv -- "$manifest" "$action_dir/action.yml"
 
       - name: Verify action pins
         run: |
@@ -391,7 +397,13 @@ jobs:
       - name: Remove trusted candidate setup checkout
         run: |
           set -euo pipefail
+          # The runner reloads the composite manifest to run nested post actions.
+          action_dir=.trusted-candidate-setup/.github/actions/setup-environment
+          manifest="$(mktemp)"
+          mv -- "$action_dir/action.yml" "$manifest"
           rm -rf -- .trusted-candidate-setup
+          mkdir -p -- "$action_dir"
+          mv -- "$manifest" "$action_dir/action.yml"
 
       - name: Record V&V invocation
         id: vv_invocation

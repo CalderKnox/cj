@@ -837,6 +837,37 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(missingScripts.stderr).toContain("Trusted CI scripts are missing");
   });
 
+  it("keeps only the setup manifest for runner post-job cleanup", () => {
+    for (const [job, checkout, step] of [
+      ["vv-trusted", ".trusted", "Remove trusted checkout"],
+      [
+        "vv-candidate",
+        ".trusted-candidate-setup",
+        "Remove trusted candidate setup checkout",
+      ],
+    ] as const) {
+      const directory = temporaryDirectory("cj-setup-post-");
+      const rootPath = path.join(directory, checkout);
+      const manifest = path.join(
+        rootPath,
+        ".github/actions/setup-environment/action.yml"
+      );
+      writeFile(manifest, "name: setup\n");
+      writeFile(path.join(rootPath, ".git/HEAD"), "base\n");
+      writeFile(path.join(rootPath, "package.json"), "{}\n");
+      const script = stepRun(jobBlock(job), step);
+      const result = runBash(script, { cwd: directory });
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readFileSync(manifest, "utf8")).toBe("name: setup\n");
+      expect(fs.readdirSync(rootPath)).toEqual([".github"]);
+
+      fs.unlinkSync(manifest);
+
+      expect(runBash(script, { cwd: directory }).status).not.toBe(0);
+    }
+  });
+
   it("clears candidate-controlled trusted paths before base checkout", () => {
     const trusted = jobBlock("vv-trusted");
     const script = stepRun(
