@@ -7,7 +7,8 @@ A JavaScript bundle cleaner and deobfuscator. The default `--clean` mode checks 
 ## 按执行权限选择命令
 
 ```bash
-npm install --global cj
+npm install --global https://github.com/CalderKnox/cj/releases/download/v2.1.0/cj-2.1.0.tgz
+cj --version
 
 # 不执行输入：选择分析报告或静态重建源码
 cj input.js --analyze -o report.json
