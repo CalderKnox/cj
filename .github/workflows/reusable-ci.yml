@@ -17,7 +17,7 @@ name: Reusable CI
 #   repository code: the base commit's setup-environment action is checked out
 #   at `.trusted-candidate-setup`, verified (HEAD matches base, clean, all
 #   tracked entries regular, no repo exclude), invoked without `GITHUB_*`
-#   overrides, and deleted before any candidate build or V&V. Then it invokes
+#   overrides, and removed before build until post-action restoration. It invokes
 #   the candidate build + `packages/verification/dist/vv/cli.js all` directly
 #   (not the candidate `vv` / `build` npm scripts), exercising the candidate
 #   validator, config and real CLI entry point. Its evidence is verified on a
@@ -246,12 +246,18 @@ jobs:
           install-open-ontologies: ${{ inputs.install-open-ontologies }}
 
       # Base checkout is no longer needed once the overlay and trusted setup
-      # action have completed; remove it before any candidate code can run.
+      # action have completed; keep only the manifest before candidate code runs.
       - name: Remove trusted checkout
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         run: |
           set -euo pipefail
+          # The runner reloads the composite manifest for nested post actions.
+          manifest=.trusted/.github/actions/setup-environment/action.yml
+          saved="$(mktemp)"
+          cp -- "$manifest" "$saved"
           rm -rf -- .trusted .trusted-verifier
+          mkdir -p -- "${manifest%/*}"
+          mv -- "$saved" "$manifest"
 
       - name: Verify action pins
         run: |
@@ -386,11 +392,15 @@ jobs:
           pnpm-version: ${{ inputs.pnpm-version }}
           install-open-ontologies: ${{ inputs.install-open-ontologies }}
 
-      # The base setup checkout is no longer needed once setup has completed;
-      # remove it before any candidate build or V&V code can run.
+      # Even the post-action manifest would make the candidate tree dirty.
       - name: Remove trusted candidate setup checkout
+        id: candidate_setup
         run: |
           set -euo pipefail
+          manifest=.trusted-candidate-setup/.github/actions/setup-environment/action.yml
+          encoded="$(base64 < "$manifest" | tr -d '\n')"
+          test -n "$encoded"
+          echo "manifest=$encoded" >> "$GITHUB_OUTPUT"
           rm -rf -- .trusted-candidate-setup
 
       - name: Record V&V invocation
@@ -447,6 +457,19 @@ jobs:
           path: .vv/reports
           if-no-files-found: error
           retention-days: ${{ inputs.evidence-retention-days }}
+
+      # The runner reloads the composite manifest for nested post actions.
+      - name: Restore candidate setup manifest for post actions
+        if: ${{ always() && steps.candidate_setup.outcome == 'success' }}
+        env:
+          SETUP_MANIFEST: ${{ steps.candidate_setup.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          test -n "$SETUP_MANIFEST"
+          manifest=.trusted-candidate-setup/.github/actions/setup-environment/action.yml
+          rm -rf -- .trusted-candidate-setup
+          mkdir -p -- "${manifest%/*}"
+          printf '%s' "$SETUP_MANIFEST" | base64 -d > "$manifest"
 
   # Independent clean runner: downloads candidate evidence and independently
   # enforces exactly-one-run freshness, manifest.runId/startedAt binding and
