@@ -797,7 +797,13 @@ function createFakeOpenOntologiesEnv(
   );
   writeFile(
     path.join(fakeBin, "sha256sum"),
-    ["#!/bin/sh", `exit ${options.checksumOk === false ? 1 : 0}`, ""].join("\n")
+    // Consume the pipeline like sha256sum -c - so printf cannot race into SIGPIPE.
+    [
+      "#!/bin/sh",
+      "cat >/dev/null",
+      `exit ${options.checksumOk === false ? 1 : 0}`,
+      "",
+    ].join("\n")
   );
 
   for (const entry of fs.readdirSync(fakeBin)) {
