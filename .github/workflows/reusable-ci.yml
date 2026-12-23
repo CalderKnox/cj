@@ -17,7 +17,7 @@ name: Reusable CI
 #   repository code: the base commit's setup-environment action is checked out
 #   at `.trusted-candidate-setup`, verified (HEAD matches base, clean, all
 #   tracked entries regular, no repo exclude), invoked without `GITHUB_*`
-#   overrides, and deleted before any candidate build or V&V. Then it invokes
+#   overrides, and pruned to the post-action manifest before build. It invokes
 #   the candidate build + `packages/verification/dist/vv/cli.js all` directly
 #   (not the candidate `vv` / `build` npm scripts), exercising the candidate
 #   validator, config and real CLI entry point. Its evidence is verified on a
@@ -246,12 +246,18 @@ jobs:
           install-open-ontologies: ${{ inputs.install-open-ontologies }}
 
       # Base checkout is no longer needed once the overlay and trusted setup
-      # action have completed; remove it before any candidate code can run.
+      # action have completed; keep only the manifest before candidate code runs.
       - name: Remove trusted checkout
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         run: |
           set -euo pipefail
+          # The runner reloads the composite manifest for nested post actions.
+          manifest=.trusted/.github/actions/setup-environment/action.yml
+          saved="$(mktemp)"
+          cp -- "$manifest" "$saved"
           rm -rf -- .trusted .trusted-verifier
+          mkdir -p -- "${manifest%/*}"
+          mv -- "$saved" "$manifest"
 
       - name: Verify action pins
         run: |
@@ -387,11 +393,17 @@ jobs:
           install-open-ontologies: ${{ inputs.install-open-ontologies }}
 
       # The base setup checkout is no longer needed once setup has completed;
-      # remove it before any candidate build or V&V code can run.
+      # keep only the manifest before candidate build or V&V.
       - name: Remove trusted candidate setup checkout
         run: |
           set -euo pipefail
+          # The runner reloads the composite manifest for nested post actions.
+          manifest=.trusted-candidate-setup/.github/actions/setup-environment/action.yml
+          saved="$(mktemp)"
+          cp -- "$manifest" "$saved"
           rm -rf -- .trusted-candidate-setup
+          mkdir -p -- "${manifest%/*}"
+          mv -- "$saved" "$manifest"
 
       - name: Record V&V invocation
         id: vv_invocation
