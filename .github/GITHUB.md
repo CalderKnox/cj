@@ -108,6 +108,20 @@
 3. 推送与版本一致的标签：`git tag vX.Y.Z && git push origin vX.Y.Z`（例如 `v2.1.0`）。
 4. Release 工作流会复跑 V&V，重新构建 tarball / SBOM / checksums，写出并校验 artifact manifest，上传 `vv-evidence-release`，生成来源证明并独立执行 `gh attestation verify` 后才创建 Release（不提升 CD 候选）。
 
+### npm 分发
+
+`publish.yml` 监听 `Release` 工作流成功完成，不依赖 `GITHUB_TOKEN` 创建发布页后再次触发 `release` 事件。只处理最新的正式 Release。安装命令是 `npm install --global @calderknox/cj`；不要安装无作用域的同名包。
+
+**首次启用**：把工作流合并到 `main`，在 GitHub 配置 `npm` environment，仅允许 `main` 部署。在 npm 的 `@calderknox/cj` 设置中配置 GitHub Actions Trusted Publisher：仓库 `CalderKnox/cj`、文件名 `publish.yml`、环境 `npm`，允许直接 `npm publish`。也可先运行 `npm trust list @calderknox/cj`，确认没有现存配置后再执行：
+
+```bash
+npm trust github @calderknox/cj --repository CalderKnox/cj --file publish.yml --environment npm --allow-publish
+```
+
+**预演和重试**：在 Actions → Publish npm → Run workflow 选择 `main`，输入最新稳定标签，默认勾选 `dry_run`。预演会校验来源、生成作用域包、检查 registry 并在隔离目录安装测试，但不申请发布身份。新版本才执行 `npm publish --dry-run`；同版本同 SHA-512 跳过发布，不同内容或降级则失败。正式补发时取消勾选。若发布后校验失败，先核对 npm 的 `latest` 与 `dist.integrity`，不要删除或移动 Git 标签。
+
+只有独立发布 job 拥有 `id-token: write`，使用 npm OIDC，不需要 `NPM_TOKEN`。它重新校验待上传包的 SHA-512，发布后复核 `latest` 的版本和完整性。GitHub 附件的校验和不能用来校验 npm 重新打包后的归档。
+
 ### 本地预检
 
 本地命令见 [README → 开发命令](../README.md#开发命令)。`pnpm vv` 需要 `open-ontologies` 在 `PATH` 上，固定版本见 `.github/actions/setup-environment/action.yml`；修改 workflows 后用 `actionlint` 检查语法。

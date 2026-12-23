@@ -339,7 +339,9 @@ jobs:
             echo "::error::No release artifacts found to verify." >&2
             exit 1
           fi
-          gh attestation verify "${subjects[@]}" --repo "${GITHUB_REPOSITORY}"
+          for subject in "${subjects[@]}"; do
+            gh attestation verify "${subject}" --repo "${GITHUB_REPOSITORY}"
+          done
 
       - name: Create GitHub Release
         env:

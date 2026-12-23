@@ -1,0 +1,172 @@
+name: Publish npm
+
+# Releases created with GITHUB_TOKEN do not trigger release: published.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Latest stable GitHub Release tag (vX.Y.Z)
+        required: true
+        type: string
+      dry_run:
+        description: Verify and smoke-test without publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-npm-latest
+  cancel-in-progress: false
+
+env:
+  NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+
+jobs:
+  prepare:
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/release.yml' && github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      node: ${{ steps.setup.outputs.node-version }}
+      integrity: ${{ steps.pack.outputs.integrity }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify stable release and its assets
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+          RUN_COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo '::error::Invalid stable tag'; exit 1; }
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$latest" == "$TAG" ]] || { echo '::error::Not the latest release'; exit 1; }
+          commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$commit" HEAD
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            [[ "$commit" == "$RUN_COMMIT" ]] || { echo '::error::Release commit mismatch'; exit 1; }
+          fi
+          version=${TAG#v}
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" \
+            --pattern artifact-manifest.json --pattern "cj-$version.tgz"
+          for file in artifact-manifest.json "cj-$version.tgz"; do
+            gh attestation verify "$RUNNER_TEMP/release/$file" --repo "$GITHUB_REPOSITORY" \
+              --source-ref "refs/tags/$TAG" --source-digest "$commit" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --deny-self-hosted-runners
+          done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-environment
+        with:
+          install-open-ontologies: false
+          install-dependencies: false
+
+      - name: Pack scoped CLI from verified release
+        id: pack
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: bash .github/scripts/pack-npm.sh
+
+      - name: Check registry before publishing
+        id: check
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          INTEGRITY: ${{ steps.pack.outputs.integrity }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/npm/calderknox-cj-$VERSION.tgz"
+          metadata=$(curl --fail --silent --show-error --retry 3 'https://registry.npmjs.org/@calderknox%2fcj')
+          jq -e '.name == "@calderknox/cj" and (.versions | type == "object")' <<< "$metadata" >/dev/null
+          if jq -e --arg v "$VERSION" '.versions | has($v)' <<< "$metadata" >/dev/null; then
+            jq -e --arg v "$VERSION" --arg hash "$INTEGRITY" '.versions[$v].dist.integrity == $hash' <<< "$metadata"
+            echo "Already published with matching integrity: $VERSION"
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+          else
+            latest=$(jq -er '.["dist-tags"].latest' <<< "$metadata")
+            [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Invalid npm latest'; exit 1; }
+            if [[ "$(printf '%s\n' "$latest" "$VERSION" | sort -V | tail -1)" != "$VERSION" || "$latest" == "$VERSION" ]]; then
+              echo '::error::Refusing to move npm latest backwards'
+              exit 1
+            fi
+            npm publish "$archive" --access public --ignore-scripts --dry-run
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Smoke-test the scoped CLI and API
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/npm/calderknox-cj-$VERSION.tgz"
+          work=$(mktemp -d "$RUNNER_TEMP/smoke.XXXXXXXX")
+          cd "$work"
+          npm init -y >/dev/null
+          npm install --ignore-scripts --no-audit --no-fund "$archive"
+          [[ "$(./node_modules/.bin/cj --version)" == "$VERSION" ]] || { echo '::error::CLI version mismatch'; exit 1; }
+          node --input-type=module -e 'import { deobfuscate } from "@calderknox/cj"; if (typeof deobfuscate !== "function") process.exit(1)'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.check.outputs.publish == 'true' && !inputs.dry_run
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/npm/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # No checkout, dependency install or execution of package code with OIDC.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.prepare.outputs.node }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+      - name: Publish and verify npm latest
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          INTEGRITY: ${{ needs.prepare.outputs.integrity }}
+        run: |
+          set -euo pipefail
+          archive="./calderknox-cj-$VERSION.tgz"
+          actual=$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)
+          [[ "sha512-$actual" == "$INTEGRITY" ]] || { echo '::error::npm archive integrity mismatch'; exit 1; }
+          npm publish "$archive" --access public --ignore-scripts --provenance
+          for delay in 0 5 10 20 40; do
+            sleep "$delay"
+            if npm view @calderknox/cj@latest version dist.integrity --prefer-online --json --fetch-retries=0 |
+              jq -e --arg v "$VERSION" --arg hash "$INTEGRITY" '.version == $v and .["dist.integrity"] == $hash'; then
+              exit 0
+            fi
+          done
+          echo '::error::npm latest version or integrity does not match the verified archive'
+          exit 1

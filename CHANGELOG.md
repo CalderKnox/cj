@@ -10,7 +10,7 @@
 
 ## [Unreleased]
 
-暂无未发布变更。
+- 修复 GitHub Release 一次传入多个文件导致的来源验证失败，改为逐件验证。新增 [npm 分发流程](.github/GITHUB.md#npm-分发)：从正式 Release 生成 `@calderknox/cj`，安装后的命令仍为 `cj`。
 
 ## [2.1.0] - 2026-12-23
 

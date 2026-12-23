@@ -820,6 +820,7 @@ describe("workflow YAML structure", () => {
     "cd.yml",
     "reusable-ci.yml",
     "release.yml",
+    "publish.yml",
     "codeql.yml",
     "dependency-review.yml",
   ]) {
@@ -891,6 +892,130 @@ describe("action pin enforcement", () => {
 
       expect(result.status, label).toBe(1);
     }
+  });
+});
+
+describe("npm publishing from a signed release", () => {
+  const workflow = read(".github/workflows/publish.yml");
+  const prepare = jobBlock(workflow, "prepare");
+  const publish = jobBlock(workflow, "publish");
+
+  it("isolates OIDC from package execution and excludes failed or dry runs", () => {
+    expect(workflow).toContain("workflows: [Release]");
+    expect(prepare).toContain(
+      "github.event.workflow_run.conclusion == 'success'"
+    );
+    expect(prepare).toContain(
+      "github.event.workflow_run.head_repository.full_name == github.repository"
+    );
+    expect(prepare).toContain("github.ref == 'refs/heads/main'");
+    expect(prepare).not.toContain("id-token: write");
+    expect(publish).toContain(
+      "needs.prepare.outputs.publish == 'true' && !inputs.dry_run"
+    );
+    expect(publish).toContain("id-token: write");
+    expect(publish).toContain("environment: npm");
+    expect(publish).not.toContain("actions/checkout");
+    expect(publish).not.toContain("npm install");
+    expect(publish).toContain(
+      'npm publish "$archive" --access public --ignore-scripts --provenance'
+    );
+  });
+
+  it("requires the latest tag, upstream commit and both valid attestations", () => {
+    const cwd = temporaryDirectory("cj-npm-source-");
+    const script = stepRun(prepare, "Verify stable release and its assets");
+    const run = (changes: Record<string, string>) =>
+      runBash(
+        `git() { if [[ $1 == rev-parse ]]; then echo '${COMMIT}'; else [[ $1 == merge-base ]]; fi; }
+       gh() {
+         case $1 in
+           api) echo v2.1.0 ;;
+           release) [[ $2 == download ]] ;;
+           attestation) echo "$3"; [[ "$3" != */"$REJECT" ]] ;;
+           *) return 2 ;;
+         esac
+       }
+       ${script}`,
+        {
+          cwd,
+          env: {
+            GITHUB_EVENT_NAME: "workflow_run",
+            GITHUB_REPOSITORY: "owner/repo",
+            GITHUB_OUTPUT: path.join(cwd, "output"),
+            RUNNER_TEMP: cwd,
+            TAG: "v2.1.0",
+            RUN_COMMIT: COMMIT,
+            REJECT: "none",
+            ...changes,
+          },
+        }
+      );
+
+    const result = run({});
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("/release/artifact-manifest.json");
+    expect(result.stdout).toContain("/release/cj-2.1.0.tgz");
+    expect(run({ TAG: "v2.0.0" }).status).toBe(1);
+    expect(run({ RUN_COMMIT: OTHER_COMMIT }).status).toBe(1);
+    expect(run({ REJECT: "artifact-manifest.json" }).status).toBe(1);
+    expect(run({ REJECT: "cj-2.1.0.tgz" }).status).toBe(1);
+  });
+
+  it("checks the downloaded npm archive before publishing and verifies latest afterwards", () => {
+    const cwd = temporaryDirectory("cj-npm-oidc-");
+    const script = stepRun(publish, "Publish and verify npm latest");
+    const archive = "./calderknox-cj-2.2.0.tgz";
+    const integrity = `sha512-${crypto.createHash("sha512").update("tested").digest("base64")}`;
+    const run = (content: string, latest: string) => {
+      writeFile(path.join(cwd, archive), content);
+      return runBash(
+        `sleep() { :; }
+         npm() {
+           case $1 in
+             publish) [[ $2 == '${archive}' ]] || return 2; echo published ;;
+             view) printf '{"version":"%s","dist.integrity":"%s"}' "$LATEST" "$INTEGRITY" ;;
+             *) return 2 ;;
+           esac
+         }
+         ${script}`,
+        { cwd, env: { INTEGRITY: integrity, LATEST: latest, VERSION: "2.2.0" } }
+      );
+    };
+
+    const tampered = run("changed", "2.2.0");
+    expect(tampered.status).toBe(1);
+    expect(tampered.stdout).not.toContain("published");
+    expect(run("tested", "2.1.0").status).toBe(1);
+    const success = run("tested", "2.2.0");
+    expect(success.status).toBe(0);
+    expect(success.stdout).toContain("published");
+  });
+
+  it("previews only a new version, skips exact retries and rejects conflicts or downgrades", () => {
+    const cwd = temporaryDirectory("cj-npm-registry-");
+    const script = stepRun(prepare, "Check registry before publishing");
+    const run = (version: string, integrity = "sha512-ok") =>
+      runBash(
+        `curl() { echo '{"name":"@calderknox/cj","versions":{"2.1.0":{"dist":{"integrity":"sha512-ok"}}},"dist-tags":{"latest":"2.1.0"}}'; }
+       npm() { [[ $1 == publish && $2 == */calderknox-cj-2.2.0.tgz && $* == *--dry-run* ]]; }
+       ${script}
+       printf '%s' "$(<"$GITHUB_OUTPUT")"`,
+        {
+          cwd,
+          env: {
+            GITHUB_OUTPUT: path.join(cwd, `output-${version}`),
+            RUNNER_TEMP: cwd,
+            VERSION: version,
+            INTEGRITY: integrity,
+          },
+        }
+      );
+
+    expect(run("2.2.0").stdout).toContain("publish=true");
+    expect(run("2.1.0").stdout).toContain("publish=false");
+    expect(run("2.1.0", "sha512-mismatch").status).toBe(1);
+    expect(run("2.0.0").status).toBe(1);
   });
 });
 
@@ -3003,6 +3128,37 @@ describe("reusable CI trust boundary and release policy contract", () => {
     expect(compatibility).toContain("run: pnpm build");
     expect(compatibility).toContain("run: pnpm test");
     expect(compatibility).toContain("install-open-ontologies: false");
+  });
+
+  it("verifies one release asset per gh call and stops on failure", () => {
+    const cwd = temporaryDirectory("cj-release-attest-");
+    const publish = jobBlock(read(".github/workflows/release.yml"), "publish");
+    const script = stepRun(publish, "Verify build provenance attestation");
+    const check = (reject = "") =>
+      runBash(
+        `gh() {
+          [[ $# == 5 && $1 == attestation && $2 == verify && $4 == --repo && $5 == owner/repo ]] || return 2
+          printf '%s\\n' "$3"
+          [[ $3 != "$REJECT" ]] || return 7
+        }
+        ${script}`,
+        { cwd, env: { GITHUB_REPOSITORY: "owner/repo", REJECT: reject } }
+      );
+
+    expect(check().status).toBe(1);
+    const assets = ["dist/a.tgz", "dist/b manifest.json", "dist/c.json"];
+
+    for (const asset of assets) {
+      writeFile(path.join(cwd, asset), "fixture");
+    }
+    const success = check();
+
+    expect(success.status).toBe(0);
+    expect(success.stdout.trim().split("\n")).toEqual(assets);
+    const failure = check("dist/b manifest.json");
+
+    expect(failure.status).toBe(7);
+    expect(failure.stdout.trim().split("\n")).toEqual(assets.slice(0, 2));
   });
 
   it("codifies the release-rebuild policy and verifies attestations before publishing", () => {

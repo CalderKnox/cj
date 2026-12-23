@@ -11,6 +11,10 @@ inputs:
     description: pnpm version to install.
     required: false
     default: "12.26.0"
+  install-dependencies:
+    description: Install workspace dependencies (not needed for repacking signed assets).
+    required: false
+    default: "true"
   frozen-lockfile:
     description: Fail when pnpm-lock.yaml would change ("true" or "false").
     required: false
@@ -43,6 +47,7 @@ runs:
         cache-dependency-path: pnpm-lock.yaml
 
     - name: Install dependencies
+      if: ${{ inputs.install-dependencies == 'true' }}
       shell: bash
       env:
         FROZEN_LOCKFILE: ${{ inputs.frozen-lockfile }}
