@@ -78,7 +78,7 @@ describe("public facade and internal package boundary", () => {
     const exportsMap = manifest.exports ?? {};
 
     expect(manifest.name).toBe("cj");
-    expect(manifest.version).toBe("2.1.0");
+    expect(manifest.version).toBe("2.1.1");
     expect(Object.keys(exportsMap).sort()).toEqual([
       ".",
       "./cli.js",
@@ -111,7 +111,7 @@ describe("public facade and internal package boundary", () => {
 
     const docs = fs.readFileSync(path.join(root, "docs/cli.md"), "utf-8");
 
-    expect(docs).toContain("2.1.0");
+    expect(docs).toContain("2.1.1");
     expect(docs).toContain("0.0.0");
     expect(docs).toContain("internal/experimental");
   });

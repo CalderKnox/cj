@@ -105,7 +105,7 @@
 
 1. 更新 `packages/cj/package.json` 版本与 `CHANGELOG.md`。
 2. 合并到 `main`，等待 CI 与 CD 绿灯。
-3. 推送与版本一致的标签：`git tag vX.Y.Z && git push origin vX.Y.Z`（例如 `v2.1.0`）。
+3. 推送与版本一致的标签：`git tag vX.Y.Z && git push origin vX.Y.Z`（例如 `v2.1.1`）。
 4. Release 工作流会复跑 V&V，重新构建 tarball / SBOM / checksums，写出并校验 artifact manifest，上传 `vv-evidence-release`，生成来源证明并独立执行 `gh attestation verify` 后才创建 Release（不提升 CD 候选）。
 
 ### npm 分发
