@@ -13,7 +13,7 @@
 
 ### 本轮变更摘要
 
-**当前工作树只收敛文档导航和维护者工具入口，不改变公开 API、CLI 默认模式、变换默认开关或 V&V 语义。** 文档阅读路径统一为“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”，并新增专门的 `pnpm docs:check` 入口。
+**本轮收敛文档导航、维护者检查入口和证据登记，不改变公开 API、CLI 默认模式、变换默认开关或 V&V 语义。** 文档阅读路径统一为“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”，并将文档一致性检查固定为 `pnpm docs:check`。
 
 ### 交付影响
 
@@ -21,24 +21,23 @@
 | --- | --- | --- |
 | 文档导航 | 新增 [`docs/README.md`](docs/README.md) 作为跨主题目录，并在 README、贡献指南与 GitHub 自动化契约中引用同一入口 | 先读文档总览，再按目标进入 CLI、架构或 V&V 文档 |
 | 文档一致性 | `docs:check` 集中运行文档链接、脚本、CLI 示例与状态登记检查 | 修改 Markdown 后运行 `pnpm docs:check` |
-| 计划状态 | 状态登记表明确指向文档总览，并继续区分当前事实与历史快照 | 计划复核先读 [`docs/status-registry.md`](docs/status-registry.md) |
+| 计划状态 | 状态登记表明确区分当前 HEAD、历史快照和残余限制，并记录当前 hosted 验证 | 计划复核先读 [`docs/status-registry.md`](docs/status-registry.md) |
 | 运行时依赖 | 远端 `main` 已将 `quickjs-wasi` 统一到 `3.10.0` | 使用锁文件安装依赖，并运行完整构建与 V&V |
-| 远端基线 | `main` 的 `4aba853` 已通过 CI、CodeQL 与 CD | 这些运行只覆盖该提交，不替代后续变更的验证 |
+| 最近验证 | 最近一次已完成验证的基线提交为 `6de35ad`，其 hosted CI 和 CodeQL 均成功 | 新的文档提交仍需在目标 SHA 上重新运行 hosted CI；不要复用旧提交的运行结论 |
 
 ### 契约与验证边界
 
 - 责任归属是文档与维护工具层，未修改运行时、分析、恢复、引擎或公共 API。
 - 代码证据是根 `package.json` 的 `docs:check` 脚本和现有 `docs-sync.test.ts`、`improvement-p2h-docs.test.ts`。
 - 本轮没有改变本体事实，因为没有新增或修改架构、pass、分析层、引擎或 V&V 事实。
-- 本地预检已通过：文档检查、格式检查、lint、TypeScript project-reference 检查，以及完整 Vitest 套件（270 个文件、5,461 个测试）。本轮不在本地重复声称六阶段 V&V；推送后的 hosted CI 已独立完成六阶段 V&V 与 Node 兼容矩阵，CodeQL 也已通过。
+- 本地预检已通过：文档检查、格式检查、lint、TypeScript project-reference 检查，以及完整 Vitest 套件（270 个文件、5,461 个测试）。当前提交的 hosted CI 已完成六阶段 V&V 与 Node 兼容矩阵，CodeQL 也已通过。
 
-### 建议的原子提交地图
+### 变更边界
 
-| 提交单元 | 文件范围 | 回滚边界 |
-| --- | --- | --- |
-| 文档检查入口 | `package.json` | 移除 `docs:check` 脚本 |
-| 文档金字塔与导航 | `docs/README.md`、`README.md`、`.github/GITHUB.md`、`.github/CONTRIBUTING.md`、`AGENTS.md`、`.github/PULL_REQUEST_TEMPLATE.md`、`docs/vv-runbook.md` | 恢复导航和文档入口 |
-| 变更记录与状态说明 | `CHANGELOG.md`、`docs/status-registry.md` | 恢复未发布说明和登记表引导 |
+- `docs:check` 是独立的维护者入口，负责文档链接、脚本、CLI 示例和状态登记的一致性。
+- 文档总览是跨主题导航的唯一入口；README、贡献指南、GitHub 契约和 V&V 手册只引用它，不复制第二份目录。
+- 状态登记和历史残余分别承担当前计划索引与未闭合边界说明；hosted run 只证明绑定的提交，不回填后续 HEAD。
+- 本轮没有改变本体事实、运行时语义或公共 API；文档变更仍按检查入口、导航契约和证据登记三个责任单元审查。
 
 ## [2.1.1] - 2026-12-24
 
