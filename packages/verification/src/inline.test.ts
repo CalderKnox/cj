@@ -66,16 +66,19 @@ describe("simple function inlining", () => {
 
   it("does not inline non-constant arguments", () => {
     const code = "function f(x) { return x; } var y = f(z);";
+
     expect(transform(code)).toBe(code);
   });
 
   it("does not inline side-effecting arguments", () => {
     const code = "function f(x) { return x; } var y = f(g());";
+
     expect(transform(code)).toBe(code);
   });
 
   it("does not inline multi-statement function bodies", () => {
     const code = "function f(x) { var y = x; return y; } var z = f(1);";
+
     expect(transform(code)).toBe(code);
   });
 
@@ -111,6 +114,7 @@ describe("simple function inlining", () => {
 
   it("does not inline reassigned function bindings", () => {
     const code = "function f(x) { return x; } f = other; var y = f(1);";
+
     expect(transform(code)).toBe(code);
   });
 
@@ -126,6 +130,7 @@ describe("simple function inlining", () => {
 
   it("does not inline inside with statements", () => {
     const code = "with (o) { f(1); } function f(x) { return x; } var y = 1;";
+
     expect(transform(code)).toBe(code);
   });
 
@@ -163,6 +168,7 @@ describe("function inlining runtime equivalence", () => {
     })()`;
 
     const output = deobfuscate(code);
+
     expect(execute(output)).toEqual(execute(code));
     expect(normalize(output)).toContain('return "abc";');
   });
@@ -198,6 +204,7 @@ describe("function inlining runtime equivalence", () => {
     })()`;
 
     const output = deobfuscate(code);
+
     expect(execute(output)).toEqual(execute(code));
     expect(normalize(output)).toContain("f(arg())");
   });
@@ -349,6 +356,7 @@ describe("inline resolution: constant pool methods", () => {
   it("does not inline delete expressions from arithmetic bodies", () => {
     const code =
       "const pool = { f: function (a) { return delete a; } }; var out = pool.f(1);";
+
     expect(transform(code)).toContain("pool.f(1)");
   });
 
@@ -437,6 +445,7 @@ describe("inline resolution: pool methods with identifier arguments", () => {
 
     const varCase =
       "(function () { var out; for (var U = T[0], T = ['a'];;) { out = typeof U; break; } return out; })()";
+
     expect(execute(deobfuscate(varCase))).toEqual(execute(varCase));
   });
 });

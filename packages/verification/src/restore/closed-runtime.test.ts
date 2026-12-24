@@ -112,6 +112,7 @@ describe("closed runtime: fixed randomness, time and clock", () => {
 
   it("rejects the weak vm runtime in restoreProgram", async () => {
     const { restoreProgram } = await import("@cj/restore");
+
     await expect(restoreProgram("1", { runtime: "vm" })).rejects.toThrow(
       /quickjs/
     );
@@ -203,7 +204,9 @@ describe("R1 closed runtime: virtual clock", () => {
       const before = clockPair(
         runtime.evaluate("[Date.now(), performance.now()]").value
       );
+
       expect(runtime.advance(250)).toBe(0);
+
       const after = clockPair(
         runtime.evaluate("[Date.now(), performance.now()]").value
       );
@@ -227,6 +230,7 @@ describe("R1 closed runtime: virtual clock", () => {
 
     try {
       const code = "[Date.now(), performance.now(), new Date().getTime()]";
+
       expect(first.evaluate(code).value).toEqual(second.evaluate(code).value);
     } finally {
       await first.dispose();
@@ -335,6 +339,7 @@ describe("closed runtime: method binding", () => {
 
     try {
       const { fingerprint, measure } = runtime;
+
       expect(fingerprint("1")).toMatch(/^[0-9a-f]{64}$/);
       expect(measure("1").truncated).toBe(false);
     } finally {

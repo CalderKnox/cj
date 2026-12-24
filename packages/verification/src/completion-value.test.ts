@@ -188,9 +188,11 @@ describe("script completion value", () => {
     }
 
     const output = deobfuscate(code);
+
     expect(observe(output), `--- output ---\n${output}`).toEqual(input);
 
     const rebuilt = rebuildBundle(code);
+
     expect(rebuilt.audit.status).toBe("verified");
     expect(observe(rebuilt.code), `--- rebuilt ---\n${rebuilt.code}`).toEqual(
       input
@@ -199,6 +201,7 @@ describe("script completion value", () => {
 
   it("folds the create/assign pair when a later expression overwrites the value", () => {
     const output = deobfuscate("var a; a = 1; 0;");
+
     expect(output).toContain("var a = 1;");
     expect(observe(output)).toEqual(observe("var a; a = 1; 0;"));
   });
@@ -212,6 +215,7 @@ describe("script completion value", () => {
 
     for (const code of codes) {
       const output = deobfuscate(code);
+
       expect(output, code).toContain("var a = 1;");
       expect(observe(output)).toEqual(observe(code));
     }
@@ -220,6 +224,7 @@ describe("script completion value", () => {
   it("still moves a declaration when the sequence has trailing expressions", () => {
     const code = "var x; (x = 1, (function () {})()); var y;";
     const output = deobfuscate(code);
+
     expect(output).toContain("var x = 1;");
     expect(observe(output)).toEqual(observe(code));
   });
@@ -227,6 +232,7 @@ describe("script completion value", () => {
   it("still merges inside a function body", () => {
     const code = "function f() { var a; a = 1; var b; } f();";
     const output = deobfuscate(code);
+
     expect(output).toContain("var a = 1;");
     expect(observe(output)).toEqual(observe(code));
   });
@@ -241,6 +247,7 @@ describe("script completion value", () => {
 
     for (const code of codes) {
       const output = deobfuscate(code);
+
       expect(output, code).toContain("var a = 1;");
       expect(observe(output)).toEqual(observe(code));
     }
@@ -249,6 +256,7 @@ describe("script completion value", () => {
   it("still merges inside a class static block", () => {
     const code = "class C { static { var a; a = 1; var b; } }";
     const output = deobfuscate(code);
+
     expect(output).toContain("var a = 1;");
     expect(observe(output)).toEqual(observe(code));
   });
@@ -256,9 +264,11 @@ describe("script completion value", () => {
   it("allows merges in module source (no script completion value)", () => {
     const code = "var a; a = 1; var b;";
     const output = deobfuscate(code, { sourceType: "module" });
+
     expect(output).toContain("var a = 1;");
 
     const rebuilt = rebuildBundle(code, { sourceType: "module" });
+
     expect(rebuilt.audit.status).toBe("verified");
     expect(rebuilt.code).toContain("var a = 1;");
   });
@@ -267,6 +277,7 @@ describe("script completion value", () => {
     const result = await cleanBundle("var a; a = 1;");
 
     expect(result.audit.status).toBe("verified");
+
     // SAFETY: this clean input never reverts, so the merged audit keeps the
     // restore equivalence evidence.
     const audit = result.audit as Extract<

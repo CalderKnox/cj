@@ -63,11 +63,11 @@ export interface ReplayCandidate {
 }
 
 /**
- * @param callPath 候选解码调用路径
- * @param taint 全局污染证据
- * @param memberWrites 全局成员写集合
- * @param getAnalysis 惰性混合分析获取器
- * @param maxSourceLength 重放源长度上限
+ * @param callPath - 候选解码调用路径
+ * @param taint - 全局污染证据
+ * @param memberWrites - 全局成员写集合
+ * @param getAnalysis - 惰性混合分析获取器
+ * @param maxSourceLength - 重放源长度上限
  */
 export function analyzeReplayCall(
   callPath: NodePath<t.CallExpression>,

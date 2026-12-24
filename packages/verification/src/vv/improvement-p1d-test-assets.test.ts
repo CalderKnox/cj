@@ -533,6 +533,7 @@ describe("coverage evidence gate", () => {
     );
 
     fs.writeFileSync(path.join(reportDir, "coverage-summary.json"), "{bad");
+
     expect(checkCoverageEvidence(cwd).findings).toEqual([
       expect.objectContaining({ code: "coverage-evidence-invalid" }),
     ]);
@@ -573,6 +574,7 @@ describe("coverage evidence gate", () => {
     );
 
     expect(lowered).not.toBe(source);
+
     const loweredFindings = evaluateVitestCoverageConfig(lowered);
 
     expect(loweredFindings).toEqual(
@@ -1311,27 +1313,33 @@ describe("seed matrix, shrink evidence and failure artifacts", () => {
     };
 
     fs.symlinkSync(outside, path.join(cwd, ".vv"));
+
     expect(() => saveFailureArtifact({ cwd, artifact })).toThrow(
       /symbolic link|escapes/u
     );
     expect(fs.readdirSync(outside)).toEqual([]);
+
     fs.unlinkSync(path.join(cwd, ".vv"));
 
     fs.mkdirSync(path.join(cwd, ".vv"));
     fs.symlinkSync(outside, path.join(cwd, ".vv", "diagnostics"));
+
     expect(() => saveFailureArtifact({ cwd, artifact })).toThrow(
       /symbolic link|escapes/u
     );
     expect(fs.readdirSync(outside)).toEqual([]);
+
     fs.unlinkSync(path.join(cwd, ".vv", "diagnostics"));
 
     const diagnostics = path.join(cwd, ".vv", "diagnostics");
     fs.mkdirSync(diagnostics);
     fs.symlinkSync(outside, path.join(diagnostics, "property-failures"));
+
     expect(() => saveFailureArtifact({ cwd, artifact })).toThrow(
       /symbolic link|escapes/u
     );
     expect(fs.readdirSync(outside)).toEqual([]);
+
     fs.unlinkSync(path.join(diagnostics, "property-failures"));
 
     const first = saveFailureArtifact({ cwd, artifact });

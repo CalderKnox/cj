@@ -331,9 +331,9 @@ function identitiesCollide(left: PathIdentity, right: PathIdentity) {
  * `cj in.js --audit in.js` 曾在输出被回退时把审计 JSON 写进源文件；路径
  * 冲突必须在任何写入之前失败，而不是依赖 fail-closed 的回退语义。
  *
- * @param {string} input 输入文件
- * @param {Array<string | undefined | null>} writes 将要写入的文件
- * @param {Array<string | undefined | null>} [reads] 会话读取的文件（trace / dynamic）
+ * @param {string} input - 输入文件
+ * @param {Array<string | undefined | null>} writes - 将要写入的文件
+ * @param {Array<string | undefined | null>} [reads] - 会话读取的文件（trace / dynamic）
  * @returns {void}
  */
 export function assertNoPathCollision(

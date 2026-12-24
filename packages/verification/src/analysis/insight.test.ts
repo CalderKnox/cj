@@ -12,6 +12,7 @@ describe(investigate, () => {
     const code = "if(true){} if(false){}";
     const baseline = investigate(code);
     const result = investigate(code, { insight: { branches: true } });
+
     expect(baseline).not.toHaveProperty("branches");
     expect(result.judgement).toEqual(baseline.judgement);
     expect(result.branches?.map((b) => b.probeId)).toEqual(
@@ -30,9 +31,11 @@ describe(investigate, () => {
         status: "supported",
       },
     ]);
+
     const partial = investigate(code, {
       insight: { branches: true, maxProbes: 1 },
     });
+
     expect(partial.branches).toHaveLength(1);
     expect(partial.complete).toBe(false);
     expect(partial.limitations).toContain("probe-budget");
@@ -42,6 +45,7 @@ describe(investigate, () => {
     const result = investigate("function f(a){if(a){if(!a)return 1}}", {
       insight: { branches: true },
     });
+
     expect(result.branches).toContainEqual(
       expect.objectContaining({
         static: { abstract: "false", constantPruned: [], pathPruned: ["true"] },
@@ -62,6 +66,7 @@ describe(investigate, () => {
         },
       }).branches?.[0];
     }
+
     expect(observe("true")).toMatchObject({
       status: "supported",
       confidence: "high",
@@ -88,6 +93,7 @@ describe(investigate, () => {
         branches: [{ line: 1, taken: "true" }],
       },
     });
+
     expect(result.branches?.map((b) => b.dynamic.observed)).toEqual([[], []]);
     expect(result.limitations).toContain("dynamic-branch-ambiguous");
   });

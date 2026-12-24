@@ -230,6 +230,7 @@ describe("wave 6: guest serializer safety", () => {
       `);
 
       expect(result.ok).toBe(true);
+
       const value = result.value;
 
       if (!Array.isArray(value)) {
@@ -257,6 +258,7 @@ describe("wave 6: guest serializer safety", () => {
       `);
 
       expect(accessorResult.ok).toBe(true);
+
       const accessorValue = accessorResult.value;
 
       if (!Array.isArray(accessorValue)) {
@@ -285,6 +287,7 @@ describe("wave 6: guest serializer safety", () => {
       `);
 
       expect(result.ok).toBe(true);
+
       const value = recordOf(result.value);
       const map = value.map;
       const set = value.set;

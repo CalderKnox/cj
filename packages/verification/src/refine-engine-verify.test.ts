@@ -596,6 +596,7 @@ describe("probe runner malformed outcome validation", () => {
         throw new Error("logs getter must not run");
       },
     });
+
     expect(
       runProbes(stubSandbox(accessorLogs), { probes: [runnerProbe] }).results[0]
     ).toMatchObject({
@@ -612,6 +613,7 @@ describe("probe runner malformed outcome validation", () => {
         throw new Error("log getter must not run");
       },
     });
+
     expect(
       runProbes(stubSandbox(baseOutcome({ logs: [logEntry] })), {
         probes: [runnerProbe],
@@ -630,6 +632,7 @@ describe("probe runner malformed outcome validation", () => {
         throw new Error("error getter must not run");
       },
     });
+
     expect(
       runProbes(stubSandbox(baseOutcome({ ok: false, error: errorValue })), {
         probes: [runnerProbe],
@@ -643,6 +646,7 @@ describe("probe runner malformed outcome validation", () => {
 
     const missingTimedOut = baseOutcome();
     Reflect.deleteProperty(missingTimedOut, "timedOut");
+
     expect(
       runProbes(stubSandbox(missingTimedOut), { probes: [runnerProbe] })
         .results[0]
@@ -653,6 +657,7 @@ describe("probe runner malformed outcome validation", () => {
 
     const missingDroppedLogs = baseOutcome();
     Reflect.deleteProperty(missingDroppedLogs, "droppedLogs");
+
     expect(
       runProbes(stubSandbox(missingDroppedLogs), { probes: [runnerProbe] })
         .results[0]
@@ -808,6 +813,7 @@ describe("probe runner grouping, truncation and value validation", () => {
       Object.getOwnPropertyDescriptor(Object.prototype, "total")
     ).toBeUndefined();
     expect(Object.getPrototypeOf(report.groups)).toBe(Object.prototype);
+
     const protoGroup = Object.getOwnPropertyDescriptor(
       report.groups,
       "__proto__"

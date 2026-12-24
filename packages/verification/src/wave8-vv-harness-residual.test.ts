@@ -178,6 +178,7 @@ describe("environment worktree symlink containment", () => {
     });
 
     fs.writeFileSync(path.join(outside, "secret.js"), "second\n");
+
     expect(collectWorktree(repo).hash).toBe(first.hash);
   });
 
@@ -195,7 +196,9 @@ describe("environment worktree symlink containment", () => {
     const first = collectWorktree(repo);
 
     expect(first.issues).toBeUndefined();
+
     fs.writeFileSync(outside, "changed\n");
+
     expect(collectWorktree(repo).hash).toBe(first.hash);
   });
 });
@@ -246,6 +249,7 @@ describe("worktree digest v2 file type binding", () => {
     const first = collectWorktree(repo);
 
     expect(first.digestVersion).toBe(WORKTREE_DIGEST_VERSION);
+
     fs.rmSync(path.join(repo, "link.js"));
     fs.symlinkSync(targetB, path.join(repo, "link.js"));
 
@@ -265,6 +269,7 @@ describe("worktree digest v2 file type binding", () => {
       const before = collectWorktree(repo);
 
       expect(before.issues).toBeUndefined();
+
       fs.chmodSync(target, 0o000);
 
       try {

@@ -16,6 +16,7 @@ function runPython(script: string) {
   });
 
   expect(result.status, result.stderr || result.stdout).toBe(0);
+
   return result.stdout;
 }
 

@@ -108,6 +108,7 @@ describe("known counterexamples · static rebuild entry", () => {
       expect(result.audit.status).toBe("verified");
       expect(result.audit.transforms.scalarReplacement).toBe(0);
       expect(refusalCodes(result.audit)).toContain(entry.refusal);
+
       expectBehavior(entry.code, entry);
       expectBehavior(result.code, entry);
     });
@@ -120,6 +121,7 @@ describe("known counterexamples · restore and clean", () => {
       const result = await restoreProgram(entry.code, TRIAL);
 
       expect(result.audit.status).toBe("verified");
+
       expectBehavior(entry.code, entry);
       expectBehavior(result.code, entry);
     });
@@ -131,6 +133,7 @@ describe("known counterexamples · restore and clean", () => {
       });
 
       expect(result.audit.status).toBe("verified");
+
       const fuzz = "fuzz" in result.audit ? result.audit.fuzz : undefined;
 
       if (!fuzz || !("differential" in fuzz)) {
@@ -138,6 +141,7 @@ describe("known counterexamples · restore and clean", () => {
       }
 
       expect(fuzz.differential.counterexamples).toHaveLength(0);
+
       expectBehavior(entry.code, entry);
       expectBehavior(result.code, entry);
     });
@@ -149,6 +153,7 @@ describe("known counterexamples · restore and clean", () => {
       });
 
       expect(result.audit.status).toBe("verified");
+
       const fuzz = "fuzz" in result.audit ? result.audit.fuzz : undefined;
 
       if (!fuzz || !("differential" in fuzz)) {
@@ -156,6 +161,7 @@ describe("known counterexamples · restore and clean", () => {
       }
 
       expect(fuzz.differential.counterexamples).toHaveLength(0);
+
       expectBehavior(entry.code, entry);
       expectBehavior(result.code, entry);
     });

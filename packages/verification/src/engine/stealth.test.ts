@@ -128,6 +128,7 @@ describe("traceless browser surface", () => {
       `);
 
       expect(result.ok).toBe(true);
+
       const value = recordOf(result.value);
 
       expect(value.steps).toEqual([
@@ -282,7 +283,9 @@ describe("traceless browser surface", () => {
   it("passes the probe set including the new stealth probes", async () => {
     await withSandbox({ runtime: "quickjs" }, (sandbox) => {
       const report = runProbes(sandbox);
+
       expect(report.total).toBeGreaterThanOrEqual(64);
+
       // SAFETY: `failures` is a legacy field removed from the probe report; the
       // expectation documents that no failure list is produced.
       const failures = (report as { failures?: unknown[] }).failures;

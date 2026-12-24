@@ -163,10 +163,13 @@ describe("analyze CLI output", () => {
     fs.writeFileSync(inputPath, FIXTURE, "utf-8");
 
     const io = makeIo();
+
     await expect(runCli([inputPath, "--analyze"], io)).resolves.toBe(0);
 
     expect(io.stderrText()).toBe("");
+
     const report = JSON.parse(io.stdoutText());
+
     expect(report.engine).toBe("cj-analysis");
     expect(report.complete).toBe(false);
     expect(
@@ -180,10 +183,12 @@ describe("analyze CLI output", () => {
     fs.writeFileSync(inputPath, FIXTURE, "utf-8");
 
     const plain = makeIo();
+
     await expect(runCli([inputPath, "--analyze"], plain)).resolves.toBe(0);
     expect(Object.hasOwn(JSON.parse(plain.stdoutText()), "cpg")).toBe(false);
 
     const withCpg = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "--cpg"], withCpg)
     ).resolves.toBe(0);
@@ -199,6 +204,7 @@ describe("analyze CLI output", () => {
     fs.writeFileSync(inputPath, FIXTURE, "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "--insight"], io)
     ).resolves.toBe(0);
@@ -219,6 +225,7 @@ describe("analyze CLI output", () => {
     fs.writeFileSync(inputPath, FIXTURE, "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "--insight", "--cpg"], io)
     ).resolves.toBe(0);
@@ -246,6 +253,7 @@ describe("analyze CLI output", () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli(
         [
@@ -273,6 +281,7 @@ describe("analyze CLI output", () => {
 
     const first = makeIo();
     const second = makeIo();
+
     await expect(runCli([inputPath, "--analyze"], first)).resolves.toBe(0);
     await expect(runCli([inputPath, "--analyze"], second)).resolves.toBe(0);
 
@@ -284,11 +293,13 @@ describe("analyze CLI output", () => {
     fs.writeFileSync(inputPath, FIXTURE, "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "--analyses", "dataflow"], io)
     ).resolves.toBe(0);
 
     const report = JSON.parse(io.stdoutText());
+
     expect(report.analyses).toEqual(["dataflow"]);
     expect(report.dataflow).not.toBeNull();
     expect(report.abstract).toBeNull();
@@ -302,11 +313,13 @@ describe("analyze CLI output", () => {
     fs.writeFileSync(inputPath, FIXTURE, "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "--analyses", "abstract,symbolic"], io)
     ).resolves.toBe(0);
 
     const report = JSON.parse(io.stdoutText());
+
     expect(report.hybrid).not.toBeNull();
     expect(report.hybrid.compared).toBeGreaterThan(0);
     expect(report.hybrid.disagreements).toEqual([]);
@@ -327,11 +340,13 @@ describe("analyze CLI output", () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "--dynamic", dynamicPath], io)
     ).resolves.toBe(0);
 
     const report = JSON.parse(io.stdoutText());
+
     expect(report.dynamic).not.toBeNull();
     expect(report.dynamic.confirmed).toBe(1);
     expect(report.dynamic.contradicted).toBe(0);
@@ -356,11 +371,13 @@ describe("analyze CLI output", () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "--dynamic", dynamicPath], io)
     ).resolves.toBe(0);
 
     const report = JSON.parse(io.stdoutText());
+
     expect(report.dynamic.complete).toBe(true);
     expect(report.dynamic.confirmed).toBe(1);
     expect(report.dynamic.observations.unbound).toBe(false);
@@ -384,11 +401,13 @@ describe("analyze CLI output", () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "--dynamic", dynamicPath], io)
     ).resolves.toBe(0);
 
     const report = JSON.parse(io.stdoutText());
+
     expect(report.dynamic).not.toBeNull();
     expect(report.dynamic.confirmed).toBe(1);
     expect(report.dynamic.contradicted).toBe(0);
@@ -417,11 +436,13 @@ describe("analyze CLI output", () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "--dynamic", dynamicPath], io)
     ).resolves.toBe(0);
 
     const report = JSON.parse(io.stdoutText());
+
     expect(report.dynamic.complete).toBe(false);
     expect(report.dynamic.observations.unbound).toBe(true);
     expect(report.dynamic.observations.errors).toContainEqual(
@@ -446,6 +467,7 @@ describe("analyze CLI output", () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli(
         [inputPath, "--analyze", "--insight", "--dynamic", dynamicPath],
@@ -476,6 +498,7 @@ describe("analyze CLI output", () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli(
         [inputPath, "--analyze", "--insight", "--dynamic", dynamicPath],
@@ -496,13 +519,16 @@ describe("analyze CLI output", () => {
     fs.writeFileSync(inputPath, FIXTURE, "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "-o", outputPath], io)
     ).resolves.toBe(0);
 
     expect(io.stdoutText()).toBe("");
     expect(io.stderrText()).toBe("");
+
     const report = JSON.parse(fs.readFileSync(outputPath, "utf-8"));
+
     expect(report.engine).toBe("cj-analysis");
   });
 
@@ -510,6 +536,7 @@ describe("analyze CLI output", () => {
     fs.writeFileSync(inputPath, FIXTURE, "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--analyze", "--compact"], io)
     ).resolves.toBe(0);
@@ -523,6 +550,7 @@ describe("analyze CLI output", () => {
     fs.writeFileSync(badInput, "var = ;", "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([badInput, "--analyze", "-o", badOutput], io)
     ).resolves.toBe(1);

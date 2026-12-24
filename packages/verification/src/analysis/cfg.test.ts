@@ -225,6 +225,7 @@ function expectNoDuplicateEdges(cfg: FunctionCFG) {
     const key = `${edge.from}|${edge.to}|${edge.kind}`;
 
     expect(seen.has(key), `duplicate CFG edge ${key}`).toBe(false);
+
     seen.add(key);
   }
 }
@@ -295,10 +296,12 @@ describe("cfg", () => {
   it("marks code after an unconditional return as unreachable", () => {
     const fixture = buildFixture(`function f() { return 1; } function g() {}`);
     const f = requireFunction(fixture.functions, "f");
+
     expect(f.unreachable).toEqual([]);
 
     const dead = buildFixture(`function h() { return 1; return 2; }`);
     const h = requireFunction(dead.functions, "h");
+
     expect(h.unreachable.length).toBeGreaterThan(0);
   });
 
@@ -355,9 +358,12 @@ describe("cfg", () => {
 
     // try 入口同时有正常后继边与进入 catch 的 throw 边。
     const nextEdges = outgoingOfKind(cfg, tryStart.id, "next");
+
     expect(nextEdges).toHaveLength(1);
     expect(defined(nextEdges[0]).to).not.toBe(catchEntry.id);
+
     const throwEdge = defined(outgoingOfKind(cfg, tryStart.id, "throw")[0]);
+
     expect(throwEdge.to).toBe(catchEntry.id);
 
     // 显式 throw 进入 catch 入口，而不是函数 exit。
@@ -403,6 +409,7 @@ describe("cfg", () => {
     expect(targetsOf(cfg, finallyReturn.id, "return")).toEqual([cfg.exit]);
     // finally 总是异常完成，待完成的 return 不沿 finally 正常出口恢复。
     expect(outgoingOfKind(cfg, finallyEntry.id, "return")).toEqual([]);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -434,6 +441,7 @@ describe("cfg", () => {
     // finally 总是异常完成，待完成目标不由 finally 入口恢复。
     expect(outgoingOfKind(cfg, finallyEntry.id, "throw")).toEqual([]);
     expect(outgoingOfKind(cfg, finallyEntry.id, "throw-out")).toEqual([]);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -461,9 +469,12 @@ describe("cfg", () => {
     // break 先进入 finally；正常完成的 finally 再把 break 恢复到循环出口。
     expect(targetsOf(cfg, breakNode.id, "break")).toEqual([finallyEntry.id]);
     expect(targetsOf(cfg, finallyCall.id, "break")).toEqual([loopExit]);
+
     const seen = reachableFrom(cfg, breakNode.id);
+
     expect(seen.has(finallyEntry.id)).toBe(true);
     expect(seen.has(loopExit)).toBe(true);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -490,6 +501,7 @@ describe("cfg", () => {
     expect(targetsOf(cfg, cleanup.id, "return")).toEqual([cfg.exit]);
     expect(reachableFrom(cfg, cleanup.id).has(normalReturn.id)).toBe(true);
     expect(cfg.unreachable).toEqual([]);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -513,6 +525,7 @@ describe("cfg", () => {
     expect(targetsOf(cfg, catchReturn.id, "return")).toEqual([finallyEntry.id]);
     expect(targetsOf(cfg, cleanup.id, "return")).toEqual([cfg.exit]);
     expect(cfg.unreachable).toEqual([]);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -532,6 +545,7 @@ describe("cfg", () => {
     expect(outgoingOfKind(cfg, throwNode.id, "throw-out")).toEqual([]);
     expect(targetsOf(cfg, cleanup.id, "throw-out")).toEqual([cfg.exit]);
     expect(cfg.unreachable).toEqual([]);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -557,6 +571,7 @@ describe("cfg", () => {
     expect(targetsOf(cfg, cleanup.id, "throw")).toEqual([outerCatch.id]);
     expect(targetsOf(cfg, catchReturn.id, "return")).toEqual([cfg.exit]);
     expect(cfg.unreachable).toEqual([]);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -583,11 +598,14 @@ describe("cfg", () => {
       outerFinally.id,
     ]);
     expect(targetsOf(cfg, outerCleanup.id, "return")).toEqual([cfg.exit]);
+
     const seen = reachableFrom(cfg, ret.id);
+
     expect(seen.has(innerFinally.id)).toBe(true);
     expect(seen.has(outerFinally.id)).toBe(true);
     expect(seen.has(cfg.exit)).toBe(true);
     expect(cfg.unreachable).toEqual([]);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -618,6 +636,7 @@ describe("cfg", () => {
     // 外层 finally 仍执行，覆盖后的 return 从 outerCleanup 恢复。
     expect(reachableFrom(cfg, ret1.id).has(outerFinally.id)).toBe(true);
     expect(reachableFrom(cfg, ret1.id).has(cfg.exit)).toBe(true);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -660,6 +679,7 @@ describe("cfg", () => {
     expect(reachableFrom(cfg, continueNode.id).has(iteration.id)).toBe(true);
     expect(reachableFrom(cfg, breakNode.id).has(labelJoin)).toBe(true);
     expect(cfg.unreachable).toEqual([]);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -701,6 +721,7 @@ describe("cfg", () => {
     expect(targetsOf(cfg, ret.id, "return")).toEqual([finallyEntry.id]);
     expect(targetsOf(cfg, cleanup.id, "return")).toEqual([cfg.exit]);
     expect(cfg.unreachable).toEqual([]);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -738,6 +759,7 @@ describe("cfg", () => {
       innerTest.id
     );
     expect(cfg.unreachable).toEqual([]);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -766,6 +788,7 @@ describe("cfg", () => {
       outerTest.id,
     ]);
     expect(cfg.unreachable).toEqual([]);
+
     expectNoDuplicateEdges(cfg);
   });
 
@@ -809,6 +832,7 @@ describe("cfg", () => {
     expect(target).toBeDefined();
     expect(defined(cfg.successors.get(target)).length).toBeGreaterThan(0);
     expect(cfg.unreachable).toEqual([]);
+
     // break 目标必须能到达 return：从 target 做一次可达性检查。
     const seen = new Set([target]);
     const queue = [target];
@@ -863,7 +887,9 @@ describe("cfg", () => {
     );
 
     expect(caseTest).toBeDefined();
+
     const edges = defined(cfg.successors.get(caseTest.id));
+
     expect(
       edges.every((edge) => edge.kind === "case" || edge.kind === "false")
     ).toBe(true);

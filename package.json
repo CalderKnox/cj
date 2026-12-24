@@ -65,7 +65,7 @@
     "ajv-formats": "^3.0.1",
     "cj": "workspace:*",
     "eslint-plugin-github": "6.1.2",
-    "eslint-plugin-jsdoc": "^65.8.2",
+    "eslint-plugin-jsdoc": "^65.9.0",
     "eslint-plugin-sonarjs": "^4.2.3",
     "fast-check": "^4.11.0",
     "lefthook": "^2.3.3",
@@ -74,7 +74,7 @@
     "quickjs-wasi": "^3.8.0",
     "rolldown": "^1.5.0",
     "typescript": "^7.0.2",
-    "ultracite": "8.3.2",
+    "ultracite": "8.4.0",
     "vitest": "^5.1.1",
     "z3-solver": "^5.5.0"
   },

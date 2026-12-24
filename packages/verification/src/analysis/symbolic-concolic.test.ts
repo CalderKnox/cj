@@ -68,12 +68,14 @@ describe(executeConcolically, () => {
     const test = requireValue(firstNodeOfKind(cfg, "test"), "test node");
 
     const truthy = executeConcolically(cfg, { inputs: { args: [true] } });
+
     expect(truthy.available).toBe(true);
     expect(truthy.feasiblePaths).toBe(1);
     expect(truthy.branches).toEqual([{ nodeId: test.id, taken: "true" }]);
     expect(truthy.complete).toBe(true);
 
     const falsy = executeConcolically(cfg, { inputs: { args: [false] } });
+
     expect(falsy.branches).toEqual([{ nodeId: test.id, taken: "false" }]);
   });
 
@@ -101,6 +103,7 @@ describe(executeConcolically, () => {
     const test = requireValue(firstNodeOfKind(cfg, "test"), "test node");
 
     const result = executeConcolically(cfg, { inputs: { args: [undefined] } });
+
     expect(result.available).toBe(true);
     expect(result.branches).toEqual([{ nodeId: test.id, taken: "true" }]);
   });

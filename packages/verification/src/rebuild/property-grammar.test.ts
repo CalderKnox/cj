@@ -369,6 +369,7 @@ function behavior(code: string) {
 function compare(label: string, code: string, output: string) {
   const before = behavior(code);
   const after = behavior(output);
+
   expect(
     after,
     `${label}\n--- input ---\n${code}\n--- output ---\n${output}`
@@ -382,8 +383,10 @@ describe("property: generated grammar preserves behavior through deobfuscate()",
     fc.assert(
       fc.property(program, (code) => {
         const output = deobfuscate(code);
+
         // The transform must always produce parseable, executable output.
         expect(output).toBeTypeOf("string");
+
         compare("deobfuscate", code, output);
       }),
       { numRuns: 200, seed: 0x5e_ed_aa_01 }
@@ -395,6 +398,7 @@ describe("property: generated grammar preserves behavior through deobfuscate()",
       fc.property(program, (code) => {
         const first = deobfuscate(code);
         const second = deobfuscate(first);
+
         expect(second).toBe(first);
       }),
       { numRuns: 100, seed: 0x5e_ed_aa_02 }
@@ -405,6 +409,7 @@ describe("property: generated grammar preserves behavior through deobfuscate()",
     fc.assert(
       fc.property(program, (code) => {
         const result = rebuildBundle(code);
+
         expect(["verified", "reverted"]).toContain(result.audit.status);
 
         if (result.audit.status === "reverted") {
@@ -422,9 +427,12 @@ describe("property: generated grammar preserves behavior through deobfuscate()",
       fc.property(program, (code) => {
         const first = rebuildBundle(code);
         const second = rebuildBundle(code);
+
         expect(second.code).toBe(first.code);
         expect(second.audit.status).toBe(first.audit.status);
+
         const again = rebuildBundle(first.code);
+
         expect(again.code).toBe(first.code);
       }),
       { numRuns: 100, seed: 0x5e_ed_aa_04 }
@@ -497,7 +505,9 @@ describe("regression: generated-category constructs preserve behavior", () => {
 
     it(`rebuildBundle keeps ${name}`, () => {
       const result = rebuildBundle(code);
+
       expect(result.audit.status).toBe("verified");
+
       compare("rebuildBundle", code, result.code);
     });
   }

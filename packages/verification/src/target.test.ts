@@ -39,6 +39,7 @@ describe("integration: sample/mssdk.min.js", () => {
     // 原文件顶部是 `var t,r,...;w=!0,g="A$!",...`
     // 常量折叠后 !0 → true，合并后再由 single-bindings pass 拆成单一声明
     const normalized = output.replaceAll(/\s+/g, " ");
+
     expect(normalized).toMatch(
       /\bvar w = true; var g = "A\$!"; var A = 77; var I = "7SK"/
     );

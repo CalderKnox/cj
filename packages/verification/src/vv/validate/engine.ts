@@ -428,7 +428,7 @@ type ProofObligationMetadata = NonNullable<
  * 校验证明义务元数据与引擎内置 `PROOF_OBLIGATIONS` 的精确映射一致，
  * 防止伪造数量相同但内容漂移的义务清单通过 V&V 门禁。
  *
- * @param obligations 待校验的义务元数据
+ * @param obligations - 待校验的义务元数据
  * @returns 是否与内置映射逐字段一致
  */
 export function proofObligationMetadataMatches(

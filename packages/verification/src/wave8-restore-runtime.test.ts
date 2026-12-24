@@ -227,6 +227,7 @@ describe("wave 8 clean dynamic eval and evidence binding", () => {
     });
 
     expect(result.audit.status).toBe("verified");
+
     const prepare = prepareOf(result);
     const trace = runtimeTraceOf(result);
     const fuzz = fuzzOf(result);

@@ -418,6 +418,7 @@ describe("TypeScript helper recovery: accept", () => {
       expect(entries[0]?.evidenceHash).toMatch(/^sha256:[0-9a-f]{64}$/);
       expect(output).not.toContain(`var ${name} =`);
       expect(output).toContain("console.log(7)");
+
       assertPureJson(entries);
 
       const equivalence = await verifyEquivalence(input, output, {
@@ -572,6 +573,7 @@ describe("TypeScript helper recovery: refuse", () => {
         code: codeName,
       });
       expect(output).toBe(baseline(code));
+
       assertPureJson(entries);
     }
   );

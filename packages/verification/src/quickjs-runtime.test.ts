@@ -34,6 +34,7 @@ describe("quickjs-wasi runtime", () => {
     try {
       a.evalCode("globalThis.shared = 'a'").dispose();
       const result = b.evalCode("typeof globalThis.shared").toString();
+
       expect(result).toBe("undefined");
     } finally {
       a.dispose();
@@ -103,10 +104,12 @@ describe("quickjs-wasi decoder sandbox", () => {
   it("enforces replay source-length and execution budgets", async () => {
     const short = await createQuickJSSandbox({ maxReplaySourceLength: 4 });
     await short.prepareReplays(["1 + 1 + 1"]);
+
     expect(short.evaluate("1 + 1 + 1").ok).toBe(false);
 
     const budget = await createQuickJSSandbox({ maxReplayExecutions: 1 });
     await budget.prepareReplays(["1 + 1"]);
+
     expect(budget.evaluate("1 + 1")).toMatchObject({
       ok: false,
       error: { message: "replay execution budget exceeded" },
@@ -190,6 +193,7 @@ describe("quickjs decoder sandbox double-run direct sources", () => {
       const offsetSource = "new Date(0).getTimezoneOffset()";
 
       await western.prepare([offsetSource]);
+
       expect(western.evaluate(offsetSource)).toEqual({ ok: true, value: 0 });
 
       process.env.TZ = "Asia/Tokyo";
@@ -197,6 +201,7 @@ describe("quickjs decoder sandbox double-run direct sources", () => {
       const localSource = "new Date(0).getHours()";
 
       await eastern.prepare([offsetSource, localSource]);
+
       expect(eastern.evaluate(offsetSource)).toEqual({ ok: true, value: 0 });
       expect(eastern.evaluate(localSource)).toEqual({ ok: true, value: 0 });
     } finally {

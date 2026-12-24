@@ -37,6 +37,7 @@ describe("sequence splitting: hoist leading elements into statements", () => {
     const output = deobfuscate(input);
 
     expect(squeeze(output)).toBe("function f() { g(); let x = 2; return 2; }");
+
     expectSameBehavior(input, output, "let-initializer");
   });
 
@@ -108,6 +109,7 @@ describe("sequence splitting: hoist leading elements into statements", () => {
       const executable = output
         .replaceAll(" as any", "")
         .replaceAll("(): any =>", "() =>");
+
       expect(vm.runInNewContext(`${executable}\nf();`)).toEqual([1, ""]);
     }
   });
@@ -118,6 +120,7 @@ describe("sequence splitting: hoist leading elements into statements", () => {
     const output = deobfuscate(input);
 
     expectSameBehavior(input, output, "const-order");
+
     expect(squeeze(output)).toContain("g();");
     expect(squeeze(output)).toContain("h();");
   });
@@ -148,6 +151,7 @@ describe("sequence splitting: hoist leading elements into statements", () => {
     expect(squeeze(onePass)).toContain("h(), 2");
     expect(squeeze(fixedPoint)).toContain("g(); h();");
     expect(squeeze(fixedPoint)).toContain("const x = 2;");
+
     expectSameBehavior(input, fixedPoint, "nested-scalar-fixpoint");
   });
 
@@ -171,6 +175,7 @@ describe("sequence splitting: hoist leading elements into statements", () => {
     const output = deobfuscate(input);
 
     expect(squeeze(output)).toContain("g(); throw 3;");
+
     expectSameBehavior(input, output, "throw");
   });
 
@@ -191,6 +196,7 @@ describe("sequence splitting: hoist leading elements into statements", () => {
     const output = deobfuscate(input);
 
     expect(squeeze(output)).toContain("use strict");
+
     expectSameBehavior(input, output, "directive-guard");
   });
 
@@ -215,6 +221,7 @@ describe("sequence splitting: hoist leading elements into statements", () => {
 
     expect(deobfuscate(input)).toBe(first);
     expect(deobfuscate(first)).toBe(first);
+
     expectSameBehavior(input, first, "nested-sequence");
   });
 

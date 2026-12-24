@@ -126,10 +126,12 @@ describe("wave6 inline hardening: parameter shapes", () => {
 
     executeWithGlobals(identity, originalGlobals.globals);
     executeWithGlobals(identityOutput, outputGlobals.globals);
+
     expect(outputGlobals.calls()).toBe(originalGlobals.calls());
 
     const arithmetic =
       "function f(a, a) { return a + 1; } var out = f(1, 2); out;";
+
     expect(normalize(deobfuscate(arithmetic))).toContain("f(1, 2)");
   });
 

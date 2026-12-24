@@ -662,8 +662,10 @@ describe("contract: inherited property names", () => {
       const input = buildContract(script(`const ${name} = 1;`), {
         internalBindings: { removed: [name] },
       });
+
       expect(input.internalBindingFacts?.kinds[name]).toEqual(["const"]);
       expect(checkContract(input, script("")).ok).toBe(true);
+
       expectRefusal(
         checkContract(input, script(`${name};`)),
         "internal-binding-removed-still-referenced"

@@ -112,6 +112,7 @@ describe("switch dispatcher restoration", () => {
       }`,
     ]) {
       const output = deobfuscate(code);
+
       expect(output).toContain("while (true)");
       expect(output).toContain("switch (state)");
     }
@@ -296,6 +297,7 @@ describe("switch dispatcher restoration", () => {
     })()`;
 
     const output = deobfuscate(code);
+
     expect(normalize(output)).toContain('if (x) { log.push("x"); if (y)');
     expect(execute(output)).toEqual(execute(code));
   });
@@ -352,6 +354,7 @@ describe("switch dispatcher restoration", () => {
       }`,
     ]) {
       const output = deobfuscate(code);
+
       expect(output).toContain("while (true)");
       expect(output).toContain("switch (state)");
     }
@@ -398,6 +401,7 @@ describe("switch dispatcher restoration", () => {
       }`,
     ]) {
       const output = deobfuscate(code);
+
       expect(output).toContain("switch (state)");
     }
   });
@@ -452,6 +456,7 @@ describe("switch dispatcher restoration", () => {
     })()`;
 
     const output = deobfuscate(code);
+
     expect(execute(output)).toEqual(execute(code));
     expect(normalize(output)).toContain(
       'log.push("a"); log.push("b"); log.push("c"); return'

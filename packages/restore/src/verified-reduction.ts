@@ -289,7 +289,7 @@ function reductionAnchor(candidate: ReductionCandidate, kind = candidate.kind) {
  * 能被 restore / clean 调用。预算全部是**计数**而不是墙钟时间，保证同样的
  * 输入 + 选项得到确定的输出与审计。
  *
- * @param {string} code 已验证的候选源码
+ * @param {string} code - 已验证的候选源码
  * @param {{
  *   original?: string,
  *   sourceType?: "script" | "module" | "unambiguous",

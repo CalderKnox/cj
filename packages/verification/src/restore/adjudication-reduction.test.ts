@@ -281,6 +281,7 @@ describe("verified reduction adjudication · compatibility", () => {
       expect(() => JSON.stringify(entry)).not.toThrow();
       expect(entry).not.toHaveProperty("node");
       expect(entry).not.toHaveProperty("ast");
+
       if ("path" in entry) {
         expect(entry.path).toBeTypeOf("string");
       }

@@ -53,9 +53,11 @@ describe("effect-model class extends boundary", () => {
     expect(classifyStatement(firstStatement("class C extends base {}"))).toBe(
       "call"
     );
+
     const expressionStatement = parse("(class extends base {})", {
       sourceType: "script",
     }).program.body[0];
+
     expect(
       classifyExpression(
         expressionStatement?.type === "ExpressionStatement"

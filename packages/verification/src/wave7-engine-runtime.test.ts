@@ -202,6 +202,7 @@ describe("wave 7: quickjs sandbox option and limit hardening", () => {
     await expect(
       createQuickJSSandbox(rawOptions({ unknownOption: 1 }))
     ).rejects.toThrow(/unknown sandbox option/);
+
     const clamped = await createQuickJSSandbox({
       timeoutMs: Number.MAX_VALUE,
     });
@@ -302,6 +303,7 @@ describe("wave 7: quickjs sandbox single-flight preparation", () => {
     });
 
     await replay;
+
     expect(sandbox.stats().direct.executions).toBe(0);
     expect(sandbox.stats().replay.executions).toBe(2);
   });
@@ -321,6 +323,7 @@ describe("wave 7: quickjs sandbox single-flight preparation", () => {
     });
 
     await replay;
+
     expect(sandbox.stats().direct.executions).toBe(1);
     expect(sandbox.stats().replay.executions).toBe(2);
   });
@@ -361,14 +364,18 @@ describe("wave 7: sandbox disposal concurrency and guards", () => {
       const second = sandbox.dispose();
 
       expect(second).toBe(first);
+
       void first.then(() => {
         settled = true;
       });
       await Promise.resolve();
+
       expect(settled).toBe(false);
       expect(testControl.releaseDispose).toBeTypeOf("function");
+
       testControl.releaseDispose?.();
       await Promise.all([first, second]);
+
       expect(settled).toBe(true);
     } finally {
       testControl.runtimeMode = "real";

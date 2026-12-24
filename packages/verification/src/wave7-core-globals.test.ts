@@ -436,8 +436,10 @@ describe("immutable pure string method name set", () => {
     expect(() =>
       Set.prototype.add.call(PURE_STRING_METHOD_NAME_SET, "evil")
     ).toThrow(/incompatible receiver/);
+
     // SAFETY: verifying at runtime that mutating through a Set-like cast is a no-op.
     (PURE_STRING_METHOD_NAME_SET as Set<string>).add("evil");
+
     expect(PURE_STRING_METHOD_NAME_SET.has("evil")).toBe(false);
     expect(PURE_STRING_METHOD_NAME_SET.size).toBe(
       PURE_STRING_METHOD_NAMES.length

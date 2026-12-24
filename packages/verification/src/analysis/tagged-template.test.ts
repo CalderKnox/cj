@@ -21,7 +21,9 @@ describe("js.tagged_template", () => {
     const tagged = ir.ops.filter((op) => op.opName === "js.tagged_template");
 
     expect(tagged).toHaveLength(1);
+
     const first = defined(tagged[0]);
+
     expect(first).toMatchObject({
       form: "tagged-template",
       calleeKind: "tagged",

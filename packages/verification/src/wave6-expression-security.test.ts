@@ -210,6 +210,7 @@ describe("wave6 expression security", () => {
   it("refuses inherited Object method names in object projections", () => {
     const code = 'var out = Object.constructor("x").length; console.log(out);';
     const output = deobfuscate(code);
+
     expect(output).toContain("Object.constructor");
   });
 

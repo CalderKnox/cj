@@ -42,6 +42,7 @@ describe("rebuildBundle analysis integration", () => {
 
     expect(analyzed.code).toBe(baseline.code);
     expect(analyzed.audit.status).toBe("verified");
+
     const analysis = required(analyzed.audit.analysis, "analysis");
 
     expect(analysis).toMatchObject({
@@ -66,8 +67,10 @@ describe("rebuildBundle analysis integration", () => {
     });
 
     const baseline = rebuildBundle(TAINTED);
+
     expect(result.code).toBe(baseline.code);
     expect(result.code).toContain("eval(raw)");
+
     const analysis = required(result.audit.analysis, "analysis");
 
     if (!("analyses" in analysis)) {
@@ -75,6 +78,7 @@ describe("rebuildBundle analysis integration", () => {
     }
 
     expect(analysis.analyses).toEqual(["taint"]);
+
     if (!analysis.taint) {
       throw new Error("analysis summary has no taint findings");
     }
@@ -105,6 +109,7 @@ describe("rebuildBundle analysis integration", () => {
 
     expect(analyzed.code).toBe(baseline.code);
     expect(analyzed.audit.status).toBe("verified");
+
     const insight = required(analyzed.audit.insight, "insight");
 
     expect(insight).toMatchObject({

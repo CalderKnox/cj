@@ -95,6 +95,7 @@ describe(buildCallOps, () => {
     }
 
     const first = requireValue(ops[0], "first op");
+
     expect(byNodeId.get(first.nodeId)).toHaveLength(2);
   });
 

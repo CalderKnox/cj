@@ -15,7 +15,9 @@ describe("differential: input and rebuilt program have identical behavior", () =
     "$id",
     (testCase) => {
       const result = rebuildBundle(testCase.code);
+
       expect(result.audit.status).toBe("verified");
+
       expectSameBehavior(testCase.code, result.code, testCase.id);
     }
   );
@@ -36,6 +38,7 @@ describe("differential: real bundle integration", () => {
 
     // 真实 bundle 的顶层是 `(function(){...})();`；重建不得把它拆开或提升。
     const squeeze = result.code.replaceAll(/\s+/g, " ").trim();
+
     expect(squeeze.startsWith("(function () {")).toBe(true);
     expect(squeeze.endsWith("})();")).toBe(true);
     expect(result.audit.contract.programBindings).toBe("pass");
@@ -72,12 +75,14 @@ describe("differential: failure modes stay fail-closed", () => {
     })();`;
 
     const result = rebuildBundle(input);
+
     expect(result.audit.status).toBe("verified");
     // 如果重建过程执行了源码（例如 new Function），这个全局会被写入。
     expect(Reflect.get(globalThis, "__cj_rebuild_probe")).toBeUndefined();
 
     // 该程序在隔离 vm 中确实会写全局，证明上面的断言不是空转。
     execute(input);
+
     expect(Reflect.get(globalThis, "__cj_rebuild_probe")).toBeUndefined();
   });
 
@@ -86,6 +91,7 @@ describe("differential: failure modes stay fail-closed", () => {
       "(function () { return (function () { return 1; }).toString(); })();";
 
     const result = rebuildBundle(input);
+
     expect(result.audit.limitations).toContain("source-text-introspection");
   });
 });

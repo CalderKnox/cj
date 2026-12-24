@@ -460,6 +460,7 @@ describe("evidence verification separation", () => {
       unknownField: true,
     } as never;
     writeJson(verifyFile, artifact);
+
     expect(() => loadUntrustedArtifacts(first.outDir)).toThrow(/unknown field/);
 
     const second = writeValidDir();
@@ -516,6 +517,7 @@ describe("forged, missing, duplicate, cross-worktree and corrupt evidence", () =
     expect(consistent.chain.chainHash).not.toBe(original.chain.chainHash);
     expect(consistent.integrity.consistencyOnly).toBe(true);
     expect(consistent.integrity.authenticity).toBe("none");
+
     expectVerificationFailure(
       () =>
         verifyEvidenceDir(forgedDir, {
@@ -542,6 +544,7 @@ describe("forged, missing, duplicate, cross-worktree and corrupt evidence", () =
     expect(() =>
       verifyEvidenceDir(manifestForgedDir, verifyOptions(root))
     ).not.toThrow();
+
     expectVerificationFailure(
       () =>
         verifyEvidenceDir(manifestForgedDir, {
@@ -618,6 +621,7 @@ describe("forged, missing, duplicate, cross-worktree and corrupt evidence", () =
 
     manifest.stages = ["detect", "detect"];
     writeJson(manifestFile, manifest);
+
     expect(() =>
       verifyEvidenceDir(duplicate.outDir, verifyOptions(duplicate.root))
     ).toThrow(/unique|STAGE_ORDER/);
@@ -743,6 +747,7 @@ describe("forged, missing, duplicate, cross-worktree and corrupt evidence", () =
 
     fs.renameSync(verifyFile, outside);
     fs.symlinkSync(outside, verifyFile);
+
     expect(() => verifyEvidenceDir(outDir, verifyOptions(root))).toThrow(
       /symbolic link/
     );
@@ -751,6 +756,7 @@ describe("forged, missing, duplicate, cross-worktree and corrupt evidence", () =
     const linkRoot = path.join(root, "linked-root");
 
     fs.symlinkSync(outDir, linkRoot, "dir");
+
     expect(() =>
       verifyEvidenceDir(linkRoot, {
         configHash: CONFIG_HASH,
@@ -768,6 +774,7 @@ describe("forged, missing, duplicate, cross-worktree and corrupt evidence", () =
       '{"truncated":',
       "utf-8"
     );
+
     expect(() =>
       verifyEvidenceDir(corrupt.outDir, verifyOptions(corrupt.root))
     ).toThrow(/Cannot read evidence/);
@@ -813,6 +820,7 @@ describe("forged, missing, duplicate, cross-worktree and corrupt evidence", () =
       "{not json",
       "utf-8"
     );
+
     expect(() => loadManifest(corrupt.outDir)).toThrow(/Cannot read evidence/);
     expect(() =>
       verifyEvidenceDir(corrupt.outDir, verifyOptions(corrupt.root))
@@ -821,6 +829,7 @@ describe("forged, missing, duplicate, cross-worktree and corrupt evidence", () =
     const missing = writeValidDir();
 
     fs.rmSync(path.join(missing.outDir, "run-manifest.json"));
+
     expect(() => loadArtifacts(missing.outDir)).toThrow(
       /run-manifest.json missing/
     );
@@ -1048,6 +1057,7 @@ describe("atomic evidence writes and rerun rollback", () => {
     ).toEqual([]);
 
     fs.mkdirSync(path.join(outDir, "directory.txt"));
+
     expect(() => writer.writeText("directory.txt", "x")).toThrow(/directory/);
     expect(
       fs.readdirSync(outDir).filter((name) => name.endsWith(".tmp"))
@@ -1057,6 +1067,7 @@ describe("atomic evidence writes and rerun rollback", () => {
 
     fs.writeFileSync(outside, "original", "utf-8");
     fs.symlinkSync(outside, path.join(outDir, "link.txt"));
+
     expect(() => writer.writeText("link.txt", "overwrite")).toThrow(
       "Invalid evidence file name"
     );

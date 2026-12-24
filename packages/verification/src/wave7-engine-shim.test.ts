@@ -86,6 +86,7 @@ describe("wave 7: config boundary validation", () => {
     const valid = resolveConfig({
       location: { href: "https://collector.example/path?q=1#h" },
     });
+
     expect(valid.location).toMatchObject({
       href: "https://collector.example/path?q=1#h",
       origin: "https://collector.example",
@@ -206,8 +207,10 @@ describe("wave 7: config boundary validation", () => {
     });
 
     expect(config.profile).toBe("firefox-121-windows");
+
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- resolveConfig returns a validated navigator record
     const navigatorConfig = config.navigator as JsonObject;
+
     expect(navigatorConfig.platform).toBe("Win32");
     expect(config.shims).toEqual([...DEFAULT_SHIMS]);
   });
@@ -491,6 +494,7 @@ describe("wave 7: probe runner outcome and state isolation", () => {
       stubSandbox([baseOutcome({ truncated: true })]),
       { probes: [probe] }
     );
+
     expect(truncated.results[0]).toMatchObject({
       status: "fail",
       truncated: true,
@@ -500,6 +504,7 @@ describe("wave 7: probe runner outcome and state isolation", () => {
     const timedOut = runProbes(stubSandbox([baseOutcome({ timedOut: true })]), {
       probes: [probe],
     });
+
     expect(timedOut.results[0]).toMatchObject({
       status: "fail",
       timedOut: true,
@@ -514,6 +519,7 @@ describe("wave 7: probe runner outcome and state isolation", () => {
       ]),
       { probes: [probe] }
     );
+
     expect(asyncError.results[0]).toMatchObject({
       status: "fail",
       asyncError: "Error: late",
@@ -523,6 +529,7 @@ describe("wave 7: probe runner outcome and state isolation", () => {
     const clean = runProbes(stubSandbox([baseOutcome()]), {
       probes: [probe],
     });
+
     expect(clean.results[0]).toMatchObject({
       status: "pass",
       truncated: false,
@@ -591,6 +598,7 @@ describe("wave 7: probe runner outcome and state isolation", () => {
     for (const runtime of ["quickjs", "vm"] as const) {
       await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
         const first = runProbes(sandbox);
+
         expect(first.status).toBe("pass");
         expect(first.digest).toMatch(/^[0-9a-f]{64}$/);
         expect(
@@ -608,9 +616,11 @@ describe("wave 7: probe runner outcome and state isolation", () => {
             probe.id === "timing.crypto.random" ||
             probe.id === "timing.clock.performance",
         });
+
         expect(filtered.status).toBe("pass");
 
         const second = runProbes(sandbox);
+
         expect(second.status).toBe("pass");
         expect(second.digest).toBe(first.digest);
         expect(second.total).toBe(PROBES.length);

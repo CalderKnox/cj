@@ -448,6 +448,7 @@ describe("manifest chain and schema integrity", () => {
 
     writer.writeManifest(manifest);
     writer.writeStage("detect", { status: "pass" });
+
     expect(() => writer.writeManifest(manifest)).toThrow(
       "Cannot rewrite run-manifest.json"
     );
@@ -483,18 +484,21 @@ describe("manifest chain and schema integrity", () => {
     writeVariant((document) => {
       document.schemaVersion = 2;
     });
+
     expect(() => loadManifest(outDir)).toThrow(/schemaVersion must be 1/);
 
     writer.writeManifest(buildTestManifest({ repo: dir, environment, config }));
     writeVariant((document) => {
       delete document.runId;
     });
+
     expect(() => loadManifest(outDir)).toThrow(/runId/);
 
     writer.writeManifest(buildTestManifest({ repo: dir, environment, config }));
     writeVariant((document) => {
       delete document.contentHash;
     });
+
     expect(() => loadManifest(outDir)).toThrow(/contentHash/);
 
     writer.writeManifest(buildTestManifest({ repo: dir, environment, config }));
@@ -505,6 +509,7 @@ describe("manifest chain and schema integrity", () => {
         worktree.available = false;
       }
     });
+
     expect(() => loadManifest(outDir)).toThrow(/worktree must be available/);
   });
 });
@@ -1353,6 +1358,7 @@ describe("evidence path containment", () => {
     });
 
     fs.symlinkSync(outside, path.join(outDir, "link"), "dir");
+
     expect(() => writer.writeText("link/escape.txt", "x")).toThrow(
       "Invalid evidence file name"
     );
@@ -1363,6 +1369,7 @@ describe("evidence path containment", () => {
       path.join(outside, "secret.txt"),
       path.join(outDir, "target.txt")
     );
+
     expect(() => writer.writeText("target.txt", "overwritten")).toThrow(
       "Invalid evidence file name"
     );

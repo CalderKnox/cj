@@ -430,6 +430,7 @@ describe("engine probe report strict validation", () => {
       codec: { total: 1, passed: 1, failed: 0 },
       dom: { total: 1, passed: 1, failed: 0 },
     });
+
     expect(summarizeRuntimeReport(extraGroups).status).toBe("fail");
 
     Reflect.set(report, "proofObligations", {
@@ -449,6 +450,7 @@ describe("engine probe report strict validation", () => {
       obligations: [],
       issues: ["unexpected issue"],
     });
+
     expect(summarizeRuntimeReport(report).status).toBe("fail");
   });
 
@@ -468,6 +470,7 @@ describe("engine probe report strict validation", () => {
       obligations: "nope",
       issues: [],
     });
+
     expect(summarizeRuntimeReport(report).status).toBe("fail");
   });
 });
@@ -573,6 +576,7 @@ describe("engine determinism, differential and missing runtimes", () => {
     const fakeReportWithSkip = rawReport();
 
     Reflect.set(fakeReportWithSkip, "skipped", true);
+
     expect(summarizeRuntimeReport(fakeReportWithSkip).status).toBe("fail");
   });
 });
@@ -761,6 +765,7 @@ describe("engine evidence generation and standalone verifier", () => {
     >;
 
     forgedDigest.digest = sha256("forged");
+
     expect(issueIds(forgedDigest)).toContain("digest");
 
     const forgedDeterminism = mutateDocument(base, (copy) => {

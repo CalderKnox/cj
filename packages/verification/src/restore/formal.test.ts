@@ -267,6 +267,7 @@ describe("formal: spot checks align the laws with the implementation", () => {
     expect(result.audit.equivalence.status).toBe("equivalent");
     expect(result.changed).toBe(true);
     expect(result.code).not.toContain("dead");
+
     // SAFETY: the test writes an ad-hoc global marker to prove the restore
     // path never observes it.
     const globalWithFlag = globalThis as typeof globalThis & {

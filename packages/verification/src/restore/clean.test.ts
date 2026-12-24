@@ -197,6 +197,7 @@ describe("R3 clean mode requires verification", () => {
     expect(second.audit.status).toBe(first.audit.status);
     expect(second.code).toBe(first.code);
     expect(second.audit.outputHash).toBe(first.audit.outputHash);
+
     const firstRuntime = requireRuntime(first);
     const secondRuntime = requireRuntime(second);
 
@@ -398,6 +399,7 @@ describe("clean with sandbox pre-pass", () => {
     expect(prepareEquivalenceOf(result).status).toBe("equivalent");
     expect(prepareOf(result).rounds).toBeGreaterThan(0);
     expect(prepareOf(result).converged).toBeTypeOf("boolean");
+
     const sandbox = prepareOf(result).sandbox;
 
     if (sandbox === null || sandbox === undefined) {
