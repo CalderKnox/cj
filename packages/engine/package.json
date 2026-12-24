@@ -21,6 +21,6 @@
     "./*": "./dist/*"
   },
   "dependencies": {
-    "quickjs-wasi": "^3.8.0"
+    "quickjs-wasi": "^3.10.0"
   }
 }
