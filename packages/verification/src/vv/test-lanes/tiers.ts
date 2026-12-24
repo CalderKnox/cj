@@ -505,9 +505,20 @@ export function validateTierRun(
   coverage?: TierCoverageEvidence | null
 ): TierReport {
   const findings: LaneFinding[] = [...plan.findings];
+  const expectedLaneIds = new Set(plan.lanes);
   const byId = new Map<string, LaneResult>();
 
   for (const lane of run.lanes) {
+    if (!expectedLaneIds.has(lane.id)) {
+      findings.push({
+        severity: "error",
+        code: "tier-unexpected-lane-result",
+        message: `tier ${plan.tier ?? "unknown"} emitted an unselected lane result: ${lane.id}`,
+        file: lane.id,
+        evidence: { expectedLanes: plan.lanes },
+      });
+    }
+
     if (byId.has(lane.id)) {
       findings.push({
         severity: "error",
@@ -524,6 +535,16 @@ export function validateTierRun(
   const telemetryById = new Map<string, LaneTelemetry>();
 
   for (const entry of run.telemetry) {
+    if (!expectedLaneIds.has(entry.laneId)) {
+      findings.push({
+        severity: "error",
+        code: "tier-unexpected-telemetry",
+        message: `tier ${plan.tier ?? "unknown"} emitted telemetry for an unselected lane: ${entry.laneId}`,
+        file: entry.laneId,
+        evidence: { expectedLanes: plan.lanes },
+      });
+    }
+
     if (telemetryById.has(entry.laneId)) {
       findings.push({
         severity: "error",

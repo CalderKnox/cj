@@ -1088,6 +1088,40 @@ describe("tier planning and telemetry", () => {
     ).toEqual([expect.objectContaining({ code: "tier-empty-lanes" })]);
   });
 
+  it("rejects unselected lane results and telemetry instead of dropping them", () => {
+    const plan = resolveTierPlan({ tier: "fast-smoke" });
+    const extraLane = "test/unselected";
+    const report = validateTierRun(
+      plan,
+      {
+        lanes: [
+          ...plan.lanes.map((laneId) => resultFor(laneId, "pass")),
+          resultFor(extraLane, "pass"),
+        ],
+        missing: [],
+        telemetry: [
+          ...plan.lanes.map((laneId) => telemetryFor(laneId)),
+          telemetryFor(extraLane),
+        ],
+      },
+      null
+    );
+
+    expect(report.ok).toBe(false);
+    expect(report.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "tier-unexpected-lane-result",
+          file: extraLane,
+        }),
+        expect.objectContaining({
+          code: "tier-unexpected-telemetry",
+          file: extraLane,
+        }),
+      ])
+    );
+  });
+
   it("rejects duplicate raw lane and telemetry records without masking the first record", () => {
     const plan = resolveTierPlan({ tier: "fast-smoke" });
     const targetLane = plan.lanes[0] ?? "";
