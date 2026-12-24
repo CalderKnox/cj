@@ -23,6 +23,7 @@ function run(
 describe(createTaintSpec, () => {
   it("normalizes defaults deterministically", () => {
     const spec = createTaintSpec();
+
     expect(spec.sources).toContain("document.cookie");
     expect(spec.sources).toContain("location.*");
     expect(spec.sources).toContain("URLSearchParams");
@@ -52,7 +53,9 @@ describe(analyzeTaint, () => {
     const { report } = run("const value = document.cookie; eval(value);");
 
     expect(report.findings).toHaveLength(1);
+
     const finding = requireValue(report.findings[0], "finding");
+
     expect(finding.code).toBe("tainted-flow");
     expect(finding.source.accessPath).toBe("global:document.cookie");
     expect(finding.sink.name).toBe("eval");
@@ -199,7 +202,9 @@ describe(analyzeTaint, () => {
     );
 
     expect(report.findings).toHaveLength(2);
+
     const sinkIds = report.findings.map((finding) => finding.sink.nodeId);
+
     expect(sinkIds).toEqual([...sinkIds].sort((left, right) => left - right));
   });
 
@@ -262,11 +267,14 @@ describe(analyzeTaint, () => {
     );
 
     expect(callee).toBeTruthy();
+
     const calleeCfg = requireValue(callee, "writeIt CFG");
 
     const { calls } = fixture.referencesFor(program);
     const call = calls.find((entry) => entry.name === "writeIt");
+
     expect(call).toBeTruthy();
+
     const writeItCall = requireValue(call, "writeIt call");
 
     const callGraph = {
@@ -279,6 +287,7 @@ describe(analyzeTaint, () => {
     };
 
     const report = analyzeTaint(program, { callGraph });
+
     expect(report.findings).toHaveLength(1);
     expect(requireValue(report.findings[0], "finding").sink.name).toBe(
       "document.write"
@@ -309,6 +318,7 @@ describe(analyzeTaint, () => {
 
     expect(mid).toBeDefined();
     expect(sink).toBeDefined();
+
     const midCfg = requireValue(mid, "mid CFG");
     const sinkCfg = requireValue(sink, "sink CFG");
 
@@ -322,6 +332,7 @@ describe(analyzeTaint, () => {
 
     expect(callMid).toBeDefined();
     expect(callSink).toBeDefined();
+
     const midCall = requireValue(callMid, "mid call");
     const sinkCall = requireValue(callSink, "sink call");
 
@@ -348,7 +359,9 @@ describe(analyzeTaint, () => {
     );
 
     expect(flow).toBeTruthy();
+
     const observed = requireValue(flow, "taint flow");
+
     expect(observed.source.accessPath).toBe("global:document.cookie");
   });
 
@@ -370,7 +383,9 @@ describe(analyzeTaint, () => {
     );
 
     expect(flow).toBeTruthy();
+
     const observed = requireValue(flow, "taint flow");
+
     expect(requireValue(observed.sink, "sink").name).toBe("document.write");
     expect(requireValue(observed.source, "source").accessPath).toContain(
       "document.cookie"
@@ -435,7 +450,9 @@ describe(summarizeTaint, () => {
     );
 
     expect(state).toBeTruthy();
+
     const entry = requireValue(state, "exit state");
+
     expect(entry.sources).toHaveLength(1);
     expect(entry.unknown).toBe(false);
     expect(entry.sanitized).toBe(false);
@@ -458,6 +475,7 @@ describe("taint side-effect and fail-closed coverage", () => {
           sources: ["location.search", "location.0"],
         }
       );
+
       expect(report.findings).toHaveLength(count);
     }
   );
@@ -1036,6 +1054,7 @@ describe("taint destructuring defaults and static-block control flow", () => {
     ]) {
       expect(report.findings).toHaveLength(1);
     }
+
     expect(clean.findings).toEqual([]);
   });
 

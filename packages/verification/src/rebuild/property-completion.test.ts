@@ -419,7 +419,9 @@ describe("property: top-level completion value survives deobfuscate()", () => {
     fc.assert(
       fc.property(PROGRAM, (code) => {
         const output = sourceText(deobfuscate(code));
+
         expect(output).toBeTypeOf("string");
+
         expectSameCompletion(output, code, "deobfuscate");
       }),
       { numRuns: 200, seed: 0xc0_de_10_01 }
@@ -432,6 +434,7 @@ describe("property: top-level completion value survives rebuildBundle()", () => 
     fc.assert(
       fc.property(PROGRAM, (code) => {
         const result = rebuildBundle(code);
+
         expect(["verified", "reverted"]).toContain(result.audit.status);
 
         if (result.audit.status === "reverted") {
@@ -520,7 +523,9 @@ describe("regression: completion value is preserved for covered forms", () => {
 
     it(`rebuildBundle keeps ${name}`, () => {
       const result = rebuildBundle(code);
+
       expect(result.audit.status).toBe("verified");
+
       expectSameCompletion(sourceText(result.code), code, "rebuildBundle");
     });
   }
@@ -540,7 +545,9 @@ describe("regression: thrown errors stay identical", () => {
 
     it(`rebuildBundle keeps ${name}`, () => {
       const result = rebuildBundle(code);
+
       expect(result.audit.status).toBe("verified");
+
       expectSameCompletion(sourceText(result.code), code, "rebuildBundle");
     });
   }
@@ -570,7 +577,9 @@ describe("regression: conditional break keeps the completion value", () => {
   it("rebuildBundle keeps the conditional-break completion value", () => {
     expectBaseline(code, "undefined");
     const result = rebuildBundle(code);
+
     expect(result.audit.status).toBe("verified");
+
     expectSameCompletion(result.code, code, "rebuildBundle");
   });
 });

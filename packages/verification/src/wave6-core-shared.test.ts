@@ -460,6 +460,7 @@ describe("filesystem primitives", () => {
 
     assertNoPathCollision(input, [outputViaLink]);
     writeTextFile(outputViaLink, "new");
+
     expect(readTextFile(path.join(real, "out.js"))).toBe("new");
     expect(fs.existsSync(path.join(directory, "out.js"))).toBe(false);
   });

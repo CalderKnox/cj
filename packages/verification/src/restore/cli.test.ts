@@ -45,6 +45,7 @@ describe("restore CLI", () => {
 
   it("allows --audit on the default clean path and rejects mixing modes", () => {
     const parsed = parsedModel(["in.js", "--audit", "a.json"]);
+
     expect(parsed.mode).toBe("clean");
     expect(parsed.verification.auditPath).toBe("a.json");
     expect(() =>
@@ -86,6 +87,7 @@ describe("restore CLI", () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli(
         [
@@ -106,6 +108,7 @@ describe("restore CLI", () => {
     expect(fs.readFileSync(outputPath, "utf-8")).not.toContain("unused");
 
     const audit = JSON.parse(fs.readFileSync(auditPath, "utf-8"));
+
     expect(audit.status).toBe("verified");
     expect(audit.tool).toBe("cj-restore");
     expect(audit.equivalence.status).toBe("equivalent");
@@ -116,6 +119,7 @@ describe("restore CLI", () => {
     fs.writeFileSync(inputPath, "1;", "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--restore", "--sandbox"], io)
     ).resolves.toBe(1);
@@ -138,6 +142,7 @@ describe("restore CLI", () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli(
         [
@@ -156,6 +161,7 @@ describe("restore CLI", () => {
     ).resolves.toBe(0);
 
     const audit = JSON.parse(fs.readFileSync(cleanAudit, "utf-8"));
+
     expect(audit.mode).toBe("clean");
     expect(audit.status).toBe("verified");
     expect(audit.clean.replays).toBe(2);
@@ -179,6 +185,7 @@ describe("restore CLI", () => {
     fs.writeFileSync(inputPath, "1;", "utf-8");
 
     const io = makeIo();
+
     await expect(runCli([inputPath, "--clean", "--sandbox"], io)).resolves.toBe(
       0
     );
@@ -194,6 +201,7 @@ describe("restore CLI", () => {
     fs.writeFileSync(badInput, "var = ;", "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([badInput, "--restore", "-o", badOutput, "--audit", badAudit], io)
     ).resolves.toBe(1);
@@ -202,6 +210,7 @@ describe("restore CLI", () => {
     expect(fs.existsSync(badOutput)).toBe(false);
 
     const audit = JSON.parse(fs.readFileSync(badAudit, "utf-8"));
+
     expect(audit.status).toBe("reverted");
     expect(audit.rejection.check).toBe("parse");
   });
@@ -212,6 +221,7 @@ describe("restore CLI", () => {
     fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([moduleInput, "--restore", "--no-strict", "-o", moduleOutput], io)
     ).resolves.toBe(0);
@@ -229,6 +239,7 @@ describe("restore CLI", () => {
     fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli(
         [moduleInput, "--clean", "-o", moduleOutput, "--audit", moduleAudit],
@@ -240,6 +251,7 @@ describe("restore CLI", () => {
     expect(fs.existsSync(moduleOutput)).toBe(false);
 
     const audit = JSON.parse(fs.readFileSync(moduleAudit, "utf-8"));
+
     expect(audit.status).toBe("reverted");
     expect(audit.mode).toBe("clean");
     expect(audit.equivalence).toMatchObject({
@@ -255,6 +267,7 @@ describe("restore CLI", () => {
     fs.writeFileSync(moduleInput, "export const value = 0x10;\n", "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli(
         [
@@ -277,6 +290,7 @@ describe("restore CLI", () => {
     expect(fs.existsSync(moduleOutput)).toBe(false);
 
     const audit = JSON.parse(fs.readFileSync(moduleAudit, "utf-8"));
+
     expect(audit.status).toBe("reverted");
     expect(audit.clean.strict).toBe(true);
     expect(audit.clean.replays).toBe(2);

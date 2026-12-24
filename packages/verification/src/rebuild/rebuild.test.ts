@@ -210,6 +210,7 @@ describe("rebuildBundle: structural transforms", () => {
       "directive-promotion"
     );
     expect(result.audit.status).toBe("verified");
+
     expectSameBehavior(input, result.code, "directive-promotion");
   });
 
@@ -261,6 +262,7 @@ describe("rebuildBundle: structural transforms", () => {
     for (const input of cases) {
       const result = rebuildBundle(input);
       const output = squeeze(result.code);
+
       expect(output).toContain("if (false)");
       expect(result.audit.transforms.deadBranchFold).toBe(0);
       expect(result.audit.refusals.map((entry) => entry.code)).toContain(
@@ -277,6 +279,7 @@ describe("rebuildBundle: structural transforms", () => {
     const increment = output.indexOf("n++");
     const assignment = output.indexOf("n = 2");
     const returned = output.indexOf("return n");
+
     expect(increment).toBeGreaterThan(-1);
     expect(assignment).toBeGreaterThan(increment);
     expect(returned).toBeGreaterThan(assignment);
@@ -315,6 +318,7 @@ describe("rebuildBundle: option safety", () => {
     expect(result.audit.contract.moduleLinkage).toBe("pass");
 
     const again = rebuildBundle(result.code, { sourceType: "module" });
+
     expect(again.code).toBe(result.code);
     expect(again.audit.status).toBe("verified");
   });

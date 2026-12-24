@@ -72,6 +72,7 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
     expect(result.audit.guarantees).toContain("closed-runtime-determinism");
     expect(result.changed).toBe(true);
     expect(result.code).not.toContain("unused");
+
     // SAFETY: the test writes an ad-hoc global marker to prove restore never
     // evaluates the input on the host.
     const globalWithDead = globalThis as typeof globalThis & {
@@ -141,6 +142,7 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
     expect(second.code).toBe(first.code);
     expect(second.audit.inputHash).toBe(first.audit.inputHash);
     expect(second.audit.outputHash).toBe(first.audit.outputHash);
+
     const firstRuntime = requireRuntime(first);
     const secondRuntime = requireRuntime(second);
 
@@ -231,6 +233,7 @@ describe("restoreProgram: rebuild + closed-runtime equivalence", () => {
     const result = await restoreProgram(input, { replays: 1 });
 
     expect(result.audit.status).toBe("verified");
+
     // SAFETY: the test writes an ad-hoc global marker to prove restore never
     // evaluates the input on the host.
     const globalWithProbe = globalThis as typeof globalThis & {

@@ -66,7 +66,7 @@ const state = {
 /**
  * Remove a leading Node shebang before bundling.
  *
- * @param {string} source Module source text.
+ * @param {string} source - Module source text.
  * @returns {string} Source without its leading shebang line.
  */
 export function stripShebang(source) {
@@ -76,7 +76,7 @@ export function stripShebang(source) {
 /**
  * Find a private `@cj/*` workspace import in a bundled JavaScript source.
  *
- * @param {string} source Bundled JavaScript source.
+ * @param {string} source - Bundled JavaScript source.
  * @returns {string | null} The matched import expression, or null when clean.
  */
 export function findPrivateWorkspaceImport(source) {
@@ -94,7 +94,7 @@ export function findPrivateWorkspaceImport(source) {
 /**
  * Reject bundled JavaScript modules that still reference private `@cj/*` imports.
  *
- * @param {readonly { file: string; source: string }[]} modules Bundled modules to scan.
+ * @param {readonly { file: string; source: string }[]} modules - Bundled modules to scan.
  */
 export function assertNoPrivateWorkspaceImports(modules) {
   for (const { file, source } of modules) {
@@ -111,7 +111,7 @@ export function assertNoPrivateWorkspaceImports(modules) {
 /**
  * Find verification probe / proof-obligation code in a bundled JavaScript file.
  *
- * @param {string} source Bundled JavaScript or source-map text.
+ * @param {string} source - Bundled JavaScript or source-map text.
  * @returns {string | null} The matched marker, or null when clean.
  */
 export function findVerificationModuleLeak(source) {
@@ -130,7 +130,7 @@ export function findVerificationModuleLeak(source) {
  * Reject release bundles that still contain verification probe modules,
  * proof obligations or probe-set hashing code.
  *
- * @param {readonly { file: string; source: string }[]} modules Bundled modules to scan.
+ * @param {readonly { file: string; source: string }[]} modules - Bundled modules to scan.
  */
 export function assertNoVerificationModules(modules) {
   for (const { file, source } of modules) {
@@ -816,13 +816,13 @@ async function recoverStaleEntries() {
 /**
  * Atomically install a staged dist directory with rollback on failure.
  *
- * @param {object} options Swap parameters.
- * @param {string} options.backupPath Destination for the previous dist.
- * @param {boolean} options.hadOutput Whether a previous dist exists.
- * @param {string} options.outputRoot Final dist directory.
- * @param {typeof rename} [options.renameFn] Rename implementation.
- * @param {string} options.stageDir Staged dist directory.
- * @param {{ movedOld: boolean, installedNew: boolean }} options.swapState Mutable swap progress.
+ * @param {object} options - Swap parameters.
+ * @param {string} options.backupPath - Destination for the previous dist.
+ * @param {boolean} options.hadOutput - Whether a previous dist exists.
+ * @param {string} options.outputRoot - Final dist directory.
+ * @param {typeof rename} [options.renameFn] - Rename implementation.
+ * @param {string} options.stageDir - Staged dist directory.
+ * @param {{ movedOld: boolean, installedNew: boolean }} options.swapState - Mutable swap progress.
  * @returns {Promise<void>} Resolves after the staged dist is installed.
  */
 export async function swapOutputRoot({

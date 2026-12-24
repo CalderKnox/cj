@@ -30,6 +30,7 @@ function parseEnvelope(text: string) {
   const lines = text.trim().split("\n");
 
   expect(lines).toHaveLength(1);
+
   return JSON.parse(lines[0] ?? "") as {
     schemaVersion: number;
     error: { code: string; message: string; exitCode: number };
@@ -54,6 +55,7 @@ describe("refine: --version usage-only contract", () => {
     const version = parseArgs(["--version"]);
 
     expect("help" in version).toBe(false);
+
     if (!("help" in version)) {
       expect(version.meta.version).toBe(true);
     }
@@ -278,6 +280,7 @@ describe("refine: evidence JSON error classification", () => {
     ).resolves.toBe(1);
 
     const envelope = parseEnvelope(io.stderrText());
+
     expect(envelope.error.code).toBe("CJ_CLI_EVIDENCE_INVALID");
     expect(envelope.error.message).toContain("exceeds 1048576 bytes");
   });

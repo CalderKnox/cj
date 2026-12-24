@@ -377,6 +377,7 @@ describe("wave 8: probe definitions and value evidence", () => {
           const report = runProbes(sandbox, {
             filter: (probe) => probe.id === "identity.intl",
           });
+
           expect(report.status, JSON.stringify(report.results)).toBe("pass");
         }
       );
@@ -392,6 +393,7 @@ describe("wave 8: probe definitions and value evidence", () => {
         const report = runProbes(sandbox, {
           filter: (probe) => probe.id === "identity.navigator-plugins",
         });
+
         expect(report.status).toBe("pass");
       }
     );
@@ -520,6 +522,7 @@ describe("wave 8: shim own-enumerable instance state", () => {
         `);
 
         expect(result.ok).toBe(true);
+
         const value = recordOf(result.value);
 
         expect(value.ownKeys).toEqual(Array.from({ length: 14 }, () => 0));

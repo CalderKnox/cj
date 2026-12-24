@@ -7,7 +7,7 @@ A JavaScript bundle cleaner and deobfuscator. The default `--clean` mode checks 
 ## 按执行权限选择命令
 
 ```bash
-npm install --global https://github.com/CalderKnox/cj/releases/download/v2.1.0/cj-2.1.0.tgz
+npm install --global @calderknox/cj@2.1.1
 cj --version
 
 # 不执行输入：选择分析报告或静态重建源码
@@ -21,7 +21,7 @@ cj input.js --clean -o output.js --audit clean.audit.json
 ## 作为库使用
 
 ```js
-import { cleanBundle, deobfuscate, restoreProgram } from "cj";
+import { cleanBundle, deobfuscate, restoreProgram } from "@calderknox/cj";
 ```
 
 需要验证和 lint 检查时使用 `cleanBundle`，只需重建与重放时使用 `restoreProgram`。`deobfuscate` 只做快速变换，不验证整份输出。

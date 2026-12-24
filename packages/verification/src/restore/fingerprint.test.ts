@@ -76,6 +76,7 @@ describe("restore fingerprint: observable value coverage", () => {
   it("includes console output and thrown errors", async () => {
     const withLog = await fingerprint('console.log("a"); 1');
     const withoutLog = await fingerprint("1");
+
     expect(withLog).not.toBe(withoutLog);
 
     const error = await verifyEquivalence(
@@ -373,7 +374,9 @@ describe("fingerprint: virtual timers are drained within a bounded horizon", () 
       runtime.evaluate(
         'requestAnimationFrame(function () { console.log("A"); }); 0'
       );
+
       expect(runtime.advance(16)).toBe(1);
+
       const measured = runtime.measure("0");
 
       expect(timerState(measured).pendingFrames).toBe(0);

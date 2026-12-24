@@ -90,6 +90,7 @@ describe("wave7 taint global object prefixes", () => {
     const { report } = runTaint(
       "window.localStorage.token; const value = window.localStorage.token; eval(value);"
     );
+
     expect(report.findings).toHaveLength(1);
   });
 
@@ -376,6 +377,7 @@ describe("wave7 call boundary validation", () => {
 
     for (const context of contexts) {
       const result = invalidateCapturedAndGlobals(state, context);
+
       expect(result.get("local")).toEqual(UNKNOWN);
       expect(result.get("global:g")).toEqual(UNKNOWN);
     }
@@ -399,6 +401,7 @@ describe("wave7 taint summary and callgraph hardening", () => {
     expect(() => summarizeTaint(invalid)).toThrow(TypeError);
 
     const summary = summarizeTaint(report);
+
     expect(Object.keys(summary.confidence).sort()).toEqual([
       "high",
       "low",

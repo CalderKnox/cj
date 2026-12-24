@@ -506,6 +506,7 @@ async function assertRestoreInvariant(sample: { id: string; code: string }) {
       equivalence.status,
       `${sample.id}: verified without equivalence must be identity`
     ).toBe("skipped");
+
     const reason = "reason" in equivalence ? equivalence.reason : undefined;
 
     expect(reason).toBe("no-candidate-changes");

@@ -211,6 +211,7 @@ describe("references", () => {
         "f"
       )
     );
+
     expect(declaration.calls.map((call) => call.name)).toEqual([
       "init",
       "key",
@@ -225,6 +226,7 @@ describe("references", () => {
         "f"
       )
     );
+
     expect(catchIndex.calls.map((call) => call.name)).toEqual(
       expect.arrayContaining(["work", "handler"])
     );
@@ -235,6 +237,7 @@ describe("references", () => {
         "f"
       )
     );
+
     expect(
       deleted.writes.some(
         (write) =>
@@ -249,6 +252,7 @@ describe("references", () => {
         "f"
       )
     );
+
     expect(loop.reads.some((read) => read.name === "o")).toBe(true);
     expect(loop.reads.some((read) => read.name === "k")).toBe(true);
     expect(loop.writes.some((write) => write.accessPath.endsWith("[*]"))).toBe(
@@ -320,6 +324,7 @@ describe("references", () => {
         "f"
       )
     );
+
     expect(
       withBody.defs.some((def) => def.name === "y" && def.defKind === "const")
     ).toBe(true);
@@ -331,6 +336,7 @@ describe("references", () => {
         "f"
       )
     );
+
     expect(ordinary.defs.filter((def) => def.name === "x")).toHaveLength(1);
   });
 
@@ -387,6 +393,7 @@ describe("references", () => {
         "f"
       )
     );
+
     expect(
       withBody.defs.some(
         (def) => def.name === "inherited" && def.defKind === "function"
@@ -408,6 +415,7 @@ describe("references", () => {
         "f"
       )
     );
+
     expect(ordinary.defs.filter((def) => def.name === "K")).toHaveLength(1);
   });
 });

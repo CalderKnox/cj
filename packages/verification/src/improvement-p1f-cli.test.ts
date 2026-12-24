@@ -43,6 +43,7 @@ function parseEnvelope(text: string) {
   const lines = text.trim().split("\n");
 
   expect(lines).toHaveLength(1);
+
   return JSON.parse(lines[0] ?? "") as {
     schemaVersion: number;
     error: {
@@ -178,6 +179,7 @@ describe("CLI error envelope and compatibility", () => {
           io
         )
       ).resolves.toBe(1);
+
       const envelope = parseEnvelope(io.stderrText());
 
       expect(envelope.error.code).toBe("CJ_SCHEMA_VERSION_UNSUPPORTED");
@@ -303,6 +305,7 @@ describe("CLI event and metrics sink", () => {
       expect(record.event).toBeTypeOf("string");
       expect(Object.keys(record)).toEqual(Object.keys(record).sort());
     }
+
     expect(records.map((record) => record.event)).toEqual(
       expect.arrayContaining(["cli.start", "cli.complete"])
     );

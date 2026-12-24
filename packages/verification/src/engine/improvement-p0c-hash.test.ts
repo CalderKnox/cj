@@ -28,6 +28,7 @@ describe("P0-C untrusted hashing", () => {
     const result = hashUntrustedJson(value);
 
     expect(result.ok).toBe(true);
+
     if (!result.ok) {
       throw new Error("expected untrusted hash success");
     }
@@ -218,6 +219,7 @@ describe("P0-C untrusted hashing", () => {
     });
 
     const shared = { value: 1 };
+
     expect(hashUntrustedJson([shared, shared]).ok).toBe(true);
   });
 

@@ -286,6 +286,7 @@ describe("clean output lint gate", () => {
     const shifted = `// line numbers drift after transforms\n${input}`;
 
     const inherited = lintCleanOutput(input, shifted);
+
     expect(inherited.status).toBe("pass");
     expect(inherited.inherited.map((diagnostic) => diagnostic.code)).toContain(
       "eslint(no-unreachable)"
@@ -293,6 +294,7 @@ describe("clean output lint gate", () => {
 
     const extra = `${input}function g() {\n  return 3;\n  return 4;\n}\ng();\n`;
     const introduced = lintCleanOutput(input, extra);
+
     expect(introduced.status).toBe("fail");
     expect(
       introduced.introduced.map((diagnostic) => diagnostic.code)
@@ -441,12 +443,14 @@ describe("output lint edge cases", () => {
       "(function () { var unusedA = 1; var unusedB = 2; return 1; })();\n";
 
     const unlimited = lintCleanOutput(input, output);
+
     expect(unlimited.status).toBe("pass");
     expect(unlimited.allowedResidue).toHaveLength(2);
     expect(unlimited.residueLimit).toBeNull();
     expect(unlimited.residueOverLimit).toEqual([]);
 
     const limited = lintCleanOutput(input, output, { residueLimit: 1 });
+
     expect(limited.status).toBe("fail");
     expect(limited.residueLimit).toBe(1);
     expect(limited.allowedResidue).toHaveLength(1);
@@ -549,6 +553,7 @@ describe("output lint evidence binding", () => {
     );
 
     const summary = summarizeLint(result);
+
     expect(summary).toMatchObject({
       status: "pass",
       tool: "oxlint",
@@ -562,6 +567,7 @@ describe("output lint evidence binding", () => {
 
   it("changes the config hash when the version or residue limit changes", () => {
     const base = outputLintConfigHash({ version: "1.95.0" });
+
     expect(base).toMatch(/^[0-9a-f]{64}$/);
     expect(base).not.toBe(outputLintConfigHash({ version: "1.96.0" }));
     expect(base).not.toBe(
@@ -580,6 +586,7 @@ describe("output lint evidence binding", () => {
     const result = await cleanBundle(input, { replays: 2 });
 
     expect(result.audit.status).toBe("verified");
+
     const lint = result.audit.clean.lint;
 
     if (lint === undefined) {

@@ -126,6 +126,7 @@ describe("webpack unpack pass: accept", () => {
       accept: 1,
       reject: 0,
     });
+
     assertPureDecision(firstOf(entries));
   });
 
@@ -285,6 +286,7 @@ describe("webpack unpack pass: refuse", () => {
         accept: 0,
         reject: 1,
       });
+
       assertPureDecision(firstOf(entries));
     });
   }

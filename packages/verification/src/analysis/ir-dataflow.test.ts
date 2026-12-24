@@ -316,7 +316,9 @@ describe("CJIR v2 conditional dataflow", () => {
 
       expect(logical).toBeTruthy();
       expect(constantAt(flow, lastRead(module, "x")).ok).toBe(false);
+
       const outgoing = flow.cfg.succ.get(pointOf(logical ?? { id: -1 })) ?? [];
+
       expect(outgoing.length).toBeGreaterThanOrEqual(2);
     }
   });

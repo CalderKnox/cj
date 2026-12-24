@@ -60,6 +60,7 @@ describe("analysis taxonomy (MECE)", () => {
 
   it("has no unknown or cyclic dependencies", () => {
     const result = validateAnalysisLayers();
+
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
   });

@@ -165,7 +165,9 @@ const EXPECTED_MAX_LIMITS = Object.freeze({
 describe("wave 8: quickjs-wasi module cache retry", () => {
   it("clears a rejected wasm load so a later call can retry", async () => {
     testControl.failNextWasmRead = true;
+
     await expect(loadQuickJSWasm()).rejects.toThrow(/simulated wasm/);
+
     const module = await loadQuickJSWasm();
 
     expect(module).toBeInstanceOf(WebAssembly.Module);
@@ -182,6 +184,7 @@ describe("wave 8: bounded bigint conversion", () => {
     });
 
     const huge = 1n << 200_000n;
+
     expect(describeThrown(huge)).toEqual({
       name: "Throw:bigint",
       message: "<bigint>",
@@ -189,6 +192,7 @@ describe("wave 8: bounded bigint conversion", () => {
     });
     expect(sanitizeMessage(huge, 16)).toBe("<bigint>");
     expect(sanitizeMessage(huge, 4)).toHaveLength(4);
+
     const described = describeValue({ at: huge });
 
     expect(described).toBe('{"at":"<bigint>"}');

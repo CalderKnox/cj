@@ -844,6 +844,7 @@ describe("local constant propagation", () => {
     expect(runOutcome(output)).toEqual(runOutcome(dynamic));
 
     const plain = `function f() { var a = "abcd"; return a.slice(0, 2); } f();`;
+
     expect(normalize(deobfuscate(plain, { hybridFold: false }))).toContain(
       'return "ab";'
     );
@@ -858,6 +859,7 @@ describe("local constant propagation", () => {
     expect(runOutcome(output)).toEqual(runOutcome(dynamic));
 
     const plain = `var value = [1] + ""; value;`;
+
     expect(normalize(deobfuscate(plain))).toContain('var value = "1";');
   });
 
@@ -871,6 +873,7 @@ describe("local constant propagation", () => {
     expect(runOutcome(output).ok).toBe(false);
 
     const plain = "function f() { return (this, 1); } f();";
+
     expect(normalize(deobfuscate(plain, { hybridFold: false }))).toContain(
       "return 1;"
     );

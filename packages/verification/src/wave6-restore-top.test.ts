@@ -157,6 +157,7 @@ describe("clean sandbox successful audit binding", () => {
     });
     expect(result.audit.inputHash).toBe(sha256(code));
     expect(result.audit.outputHash).toBe(sha256(result.code));
+
     const runtime = requireRuntime(result);
     const equivalence = requireEquivalence(result);
 

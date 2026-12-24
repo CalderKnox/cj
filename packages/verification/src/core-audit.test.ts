@@ -128,6 +128,7 @@ describe("global object aliases", () => {
       'function f(g) { const e = g.eval; e("1"); } f(globalThis);',
     ]) {
       const taint = collectGlobalTaint(programPathOf(code));
+
       expect(taint.hasDynamicCode, code).toBe(true);
     }
   });

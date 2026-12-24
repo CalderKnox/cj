@@ -105,6 +105,7 @@ describe("P1-E reduction effect matrix and audit state", () => {
 
     for (const candidate of candidates) {
       const policy = reductionEffectPolicy(candidate.kind);
+
       expect(candidate.unobservableEffect).toBe(policy.classification);
       expect(candidate.staticGuard).toBe(policy.staticGuard);
     }
@@ -152,6 +153,7 @@ describe("P1-E reduction effect matrix and audit state", () => {
     const skipped = await reduceVerified("eval('1');", {
       original: "eval('1');",
     });
+
     expect(skipped.audit.status).toBe("skipped");
     expect(skipped.audit.state).toBe("degraded");
     expect(skipped.audit.verified).toBe(false);
@@ -167,6 +169,7 @@ describe("P1-E reduction effect matrix and audit state", () => {
     const reduction = "reduction" in audit ? audit.reduction : null;
 
     expect(reduction).toBeTruthy();
+
     const attempts = reduction?.attempts ?? [];
 
     expect(attempts.length).toBeGreaterThan(0);
@@ -307,7 +310,9 @@ describe("P1-E indirect jump conservative reason codes", () => {
         }
       }
     `);
+
     expect(callBindState.ok).toBe(false);
+
     if (!callBindState.ok) {
       expect(callBindState.reason).toBe(JUMP_REASONS.CALL_APPLY_BIND);
       expect(callBindState.evidence.code).toBe(JUMP_CODES.CALL_APPLY_BIND);
@@ -326,7 +331,9 @@ describe("P1-E indirect jump conservative reason codes", () => {
         }
       }
     `);
+
     expect(callBindTable.ok).toBe(false);
+
     if (!callBindTable.ok) {
       expect(callBindTable.reason).toBe(JUMP_REASONS.CALL_APPLY_BIND);
       expect(callBindTable.evidence.code).toBe(JUMP_CODES.CALL_APPLY_BIND);
@@ -344,7 +351,9 @@ describe("P1-E indirect jump conservative reason codes", () => {
         }
       }
     `);
+
     expect(multipleDefinitions.ok).toBe(false);
+
     if (!multipleDefinitions.ok) {
       expect(multipleDefinitions.reason).toBe(
         JUMP_REASONS.MULTIPLE_REACHING_DEFINITIONS
@@ -367,7 +376,9 @@ describe("P1-E indirect jump conservative reason codes", () => {
         }
       }
     `);
+
     expect(recursion.ok).toBe(false);
+
     if (!recursion.ok) {
       expect(recursion.reason).toBe(JUMP_REASONS.RECURSION);
       expect(recursion.evidence.code).toBe(JUMP_CODES.ALIAS_CYCLE);

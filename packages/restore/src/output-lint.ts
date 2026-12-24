@@ -350,8 +350,8 @@ export function resolveOxlintInfo() {
  *
  * lint 只读，不使用 `--fix`；临时目录在 finally 中删除。
  *
- * @param {string} input 原始源码
- * @param {string} output clean 产物
+ * @param {string} input - 原始源码
+ * @param {string} output - clean 产物
  * @param {{
  *   cwd?: string,
  *   timeoutMs?: number,
@@ -530,7 +530,7 @@ export function lintCleanOutput(
  * @param {object[]} outputDiagnostics
  * @param {object[]} inputDiagnostics
  * @param {Set<string>} [allowedRules]
- * @param {number | null} [residueLimit] `null` / 非有限值表示不限
+ * @param {number | null} [residueLimit] - `null` / 非有限值表示不限
  */
 export function classifyDiagnostics(
   outputDiagnostics: OutputLintDiagnostic[],

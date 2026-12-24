@@ -36,8 +36,11 @@ describe("rebuild CLI", () => {
     );
 
     const io = makeIo();
+
     await expect(runCli([inputPath, "--rebuild"], io)).resolves.toBe(0);
+
     const output = io.stdoutText().replaceAll(/\s+/g, " ").trim();
+
     expect(output).toBe("(() => { return 1; })();");
     expect(io.stderrText()).toBe("");
   });
@@ -50,6 +53,7 @@ describe("rebuild CLI", () => {
     );
 
     const io = makeIo();
+
     await expect(
       runCli(
         [inputPath, "--rebuild", "-o", outputPath, "--audit", auditPath],
@@ -58,6 +62,7 @@ describe("rebuild CLI", () => {
     ).resolves.toBe(0);
 
     const audit = JSON.parse(fs.readFileSync(auditPath, "utf-8"));
+
     expect(audit.schemaVersion).toBe(1);
     expect(audit.status).toBe("verified");
     expect(audit.transforms.deadBindingRemoval).toBe(1);
@@ -68,6 +73,7 @@ describe("rebuild CLI", () => {
     fs.writeFileSync(inputPath, "1;", "utf-8");
 
     const io = makeIo();
+
     await expect(
       runCli([inputPath, "--rebuild", "--decode-strings"], io)
     ).resolves.toBe(1);

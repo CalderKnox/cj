@@ -332,12 +332,14 @@ describe("config prototype and schema hardening", () => {
         file,
         `{"reconstruction":{"${field}":9007199254740993}}`
       );
+
       expect(() => loadConfig({ file })).toThrow(`reconstruction.${field}`);
 
       fs.writeFileSync(
         file,
         `{"reconstruction":{"${field}":9007199254740991}}`
       );
+
       expect(loadConfig({ file }).config.reconstruction[field]).toBe(
         Number.MAX_SAFE_INTEGER
       );
@@ -357,6 +359,7 @@ describe("config prototype and schema hardening", () => {
     const file = path.join(dir, "config.json");
 
     fs.writeFileSync(file, '{"__proto__":{"strict":false},"strict":true}');
+
     expect(() => loadConfig({ file, cwd: dir })).toThrow(
       "Forbidden config key"
     );
@@ -420,6 +423,7 @@ describe("evidence writer and loader hardening", () => {
     );
 
     const written = writer.writeText("note.txt", "ok");
+
     expect(written).toBe(path.join(outDir, "note.txt"));
     expect(fs.readFileSync(written, "utf-8")).toBe("ok");
 
@@ -456,12 +460,15 @@ describe("evidence writer and loader hardening", () => {
     const dir = makeTempDir();
 
     fs.writeFileSync(path.join(dir, "run-manifest.json"), "[]");
+
     expect(() => loadManifest(dir)).toThrow("expected a JSON object");
 
     fs.writeFileSync(path.join(dir, "run-manifest.json"), "null");
+
     expect(() => loadManifest(dir)).toThrow("expected a JSON object");
 
     fs.writeFileSync(path.join(dir, "01-detect.json"), '"tampered"');
+
     expect(() => loadArtifacts(dir)).toThrow("expected a JSON object");
   });
 });
@@ -979,6 +986,7 @@ describe("CLI hardening", () => {
     const envB = collectEnvironment({ cwd });
 
     const confirmIo = makeIo();
+
     await expect(
       runVvCli(
         ["confirm", "--out", outDir, "--json"],
@@ -994,6 +1002,7 @@ describe("CLI hardening", () => {
     );
 
     const acceptIo = makeIo();
+
     await expect(
       runVvCli(
         ["accept", "--out", outDir, "--json"],
@@ -1239,6 +1248,7 @@ describe("V&V evidence writer persistence", () => {
 
     const initial = writer.chainHash;
     fs.mkdirSync(manifestFile);
+
     expect(() => writer.writeManifest(manifest)).toThrow("run-manifest.json");
     expect(writer.chainHash).toBe(initial);
     expect(fs.readdirSync(outDir)).toEqual(["run-manifest.json"]);
@@ -1246,11 +1256,13 @@ describe("V&V evidence writer persistence", () => {
     expect(() => writer.writeStage("detect", detect)).toThrow(
       "run-manifest.json must be written"
     );
+
     fs.rmSync(manifestFile, { recursive: true });
     writer.writeManifest(manifest);
     const genesis = writer.chainHash;
 
     fs.mkdirSync(stageFile);
+
     expect(() => writer.writeStage("detect", detect)).toThrow("01-detect.json");
     expect(writer.artifacts).toEqual([]);
     expect(writer.chainHash).toBe(genesis);
@@ -1258,6 +1270,7 @@ describe("V&V evidence writer persistence", () => {
     fs.rmSync(stageFile, { recursive: true });
     writer.writeStage("detect", detect);
     const persisted = loadArtifacts(outDir).detect;
+
     expect(writer.artifacts).toEqual(["detect"]);
     expect(writer.chainHash).toBe(
       sha256(`${genesis}:${computePayloadHash(persisted)}`)
@@ -1281,10 +1294,13 @@ describe("stable JSON evidence", () => {
     const array = new Proxy([1, 2], {
       get: (target, key) => (key === "length" ? 1.5 : Reflect.get(target, key)),
     });
+
     expect(stableStringify(array)).toBe(JSON.stringify(array));
+
     const invalid = new Proxy([], {
       get: (_, key) => (key === "length" ? Infinity : undefined),
     });
+
     expect(() => stableStringify(invalid)).toThrow(TypeError);
   });
 });
@@ -1374,6 +1390,7 @@ describe("evaluation size gate", () => {
         stages: ["evaluate"],
         deobfuscate: async (source) => source,
       });
+
       expect(
         results.evaluate?.thresholds?.find(
           (entry) => entry.id === "maxSizeDeltaPercent"
@@ -1419,6 +1436,7 @@ describe("test floor snapshot", () => {
         return okRunner(options);
       },
     });
+
     expect(results.test).toMatchObject({
       status: "fail",
       summary: { minTests: 6, enoughTests: false },
@@ -1430,7 +1448,9 @@ describe("test floor snapshot", () => {
         },
       ],
     });
+
     const next = await runWorkflow({ cwd, config, stages: ["test"] });
+
     expect(next.results.test?.status).toBe("pass");
   });
 });

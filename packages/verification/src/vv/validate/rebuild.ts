@@ -38,7 +38,7 @@ const REQUIRED_CONTRACT_CHECKS = [
  * 判定 rebuild 静态契约是否完整且全部通过：必需检查项必须存在，空契约
  * 或带非 pass 值的契约都按失败处理，避免 `every()` 对空对象真空通过。
  *
- * @param contract rebuild 产物中的 `audit.contract`
+ * @param contract - rebuild 产物中的 `audit.contract`
  * @returns 契约是否完整且全部为 pass
  */
 export function rebuildContractPassed<T>(contract: T) {

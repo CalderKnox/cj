@@ -432,6 +432,7 @@ describe("bundle cleaner acceptance: S2 getter / Proxy preservation", () => {
 
         if (status === "verified") {
           const { original, restored } = equivalenceEvidenceOf(result.audit);
+
           expect(equivalenceSummaryOf(result.audit).status).toBe("equivalent");
           expect(original.fingerprints[0]).toBe(restored.fingerprints[0]);
         } else {
@@ -699,6 +700,7 @@ describe("bundle cleaner acceptance: S7 output lint gate", () => {
 
       await withTempFile(result.code, (file) => {
         const { exitCode, report } = runOxlint(file);
+
         expect(exitCode).toBe(0);
         expect(report.diagnostics).toEqual([]);
       });
@@ -717,6 +719,7 @@ describe("bundle cleaner acceptance: S7 output lint gate", () => {
 
       await withTempFile(defective, (file) => {
         const { exitCode, report } = runOxlint(file);
+
         expect(exitCode).not.toBe(0);
         expect(report.diagnostics.length).toBeGreaterThan(0);
       });
@@ -831,6 +834,7 @@ describe("bundle cleaner acceptance: R8 ATDD traceability", () => {
       expect(seen.has(scenario.id), `duplicate scenario ${scenario.id}`).toBe(
         false
       );
+
       seen.add(scenario.id);
 
       expect(

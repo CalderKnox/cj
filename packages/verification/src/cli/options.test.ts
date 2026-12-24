@@ -371,6 +371,7 @@ describe("normalized value parsing", () => {
 
     expect(parsed.verification.strict).toBe(false);
     expect(parsed.format.compact).toBe(true);
+
     for (const flag of ["--compact", "--clean", "--jsx", "--help"]) {
       expect(() => parseArgs([`${flag}=false`, "in.js"])).toThrow(
         `${flag} does not accept a value`

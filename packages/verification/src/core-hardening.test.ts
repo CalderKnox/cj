@@ -188,26 +188,31 @@ describe("global mutation channels and property deletion", () => {
     const reflectSet = collectGlobalTaint(
       programPathOf('Reflect.set(globalThis, "atob", function () {});')
     );
+
     expect(reflectSet.tainted.has("atob")).toBe(true);
 
     const reflectDefine = collectGlobalTaint(
       programPathOf('Reflect.defineProperty(globalThis, "atob", { value: 1 });')
     );
+
     expect(reflectDefine.tainted.has("atob")).toBe(true);
 
     const reflectDelete = collectGlobalTaint(
       programPathOf('Reflect.deleteProperty(globalThis, "atob");')
     );
+
     expect(reflectDelete.tainted.has("atob")).toBe(true);
 
     const deleted = collectGlobalTaint(
       programPathOf("delete globalThis.atob;")
     );
+
     expect(deleted.tainted.has("atob")).toBe(true);
 
     const assign = collectGlobalTaint(
       programPathOf("Object.assign(globalThis, { RegExp: function () {} });")
     );
+
     expect(assign.tainted.has("RegExp")).toBe(true);
 
     const defineProperties = collectGlobalTaint(
@@ -215,6 +220,7 @@ describe("global mutation channels and property deletion", () => {
         "Object.defineProperties(globalThis, { RegExp: { value: 1 } });"
       )
     );
+
     expect(defineProperties.tainted.has("RegExp")).toBe(true);
 
     const dynamic = collectGlobalTaint(
@@ -222,11 +228,13 @@ describe("global mutation channels and property deletion", () => {
         'var k = "RegExp"; Reflect.set(globalThis, k, function () {});'
       )
     );
+
     expect(dynamic.tainted.has("*")).toBe(true);
 
     const dynamicSource = collectGlobalTaint(
       programPathOf("var src = {}; Object.assign(globalThis, src);")
     );
+
     expect(dynamicSource.tainted.has("*")).toBe(true);
   });
 
@@ -234,16 +242,19 @@ describe("global mutation channels and property deletion", () => {
     const writes = collectGlobalMemberWrites(
       programPathOf('Reflect.deleteProperty(globalThis, "atob");')
     );
+
     expect(writes.has("atob")).toBe(true);
 
     const dynamicWrites = collectGlobalMemberWrites(
       programPathOf('var k = "atob"; Reflect.deleteProperty(globalThis, k);')
     );
+
     expect(dynamicWrites.has("*")).toBe(true);
 
     const deletedPrototype = collectGlobalTaint(
       programPathOf('Reflect.deleteProperty(String.prototype, "slice");')
     );
+
     expect(deletedPrototype.prototypeTainted.has("slice")).toBe(true);
     expect(deletedPrototype.unobservableWrites.length).toBeGreaterThan(0);
   });

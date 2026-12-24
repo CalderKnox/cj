@@ -104,11 +104,13 @@ describe("CI stage evidence selection", () => {
     const finish = startRun(cwd, "2026-01-02T00-00-00-000Z");
 
     const incomplete = assertTestStage(cwd);
+
     expect(incomplete.status, incomplete.stdout).toBe(1);
     expect(incomplete.stderr).toContain("02-test.json");
 
     finish();
     const complete = assertTestStage(cwd);
+
     expect(complete.status, complete.stderr).toBe(0);
     expect(complete.stdout).toContain("evidence=2026-01-02T00-00-00-000Z");
   });
@@ -155,6 +157,7 @@ describe("CI stage evidence selection", () => {
     );
 
     const missingManifest = assertTestStage(missingManifestCwd);
+
     expect(missingManifest.status, missingManifest.stdout).toBe(1);
     expect(missingManifest.stderr).toContain("Missing V&V manifest");
 
@@ -174,6 +177,7 @@ describe("CI stage evidence selection", () => {
     );
 
     const missingUpstream = assertTestStage(missingUpstreamCwd);
+
     expect(missingUpstream.status, missingUpstream.stdout).toBe(1);
     expect(missingUpstream.stderr).toContain("01-detect.json");
 

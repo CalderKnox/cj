@@ -382,8 +382,8 @@ export const runAnalysis: RunAnalysis = (input, options = {}) => {
 /**
  * 稳定报告入口：运行全部分析层（或指定子集）并只返回报告。
  *
- * @param {string | object} input 源码、Babel `File` / `Program` AST 或 Program NodePath。
- * @param {object} [options] 与 `runAnalysis()` 相同。
+ * @param {string | object} input - 源码、Babel `File` / `Program` AST 或 Program NodePath。
+ * @param {object} [options] - 与 `runAnalysis()` 相同。
  * @returns {object}
  */
 export function analyzeProgram(

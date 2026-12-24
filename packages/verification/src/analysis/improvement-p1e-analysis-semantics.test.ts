@@ -281,6 +281,7 @@ describe("P1-E provenance and unbound external evidence", () => {
       { complete: true, calls: [] },
       { sourceHash: sourceHash(code) }
     );
+
     expect(missing.bound).toBe(false);
     expect(missing.provenance.binding).toBe("unbound");
     expect(missing.provenance.sourceHash).toBeNull();
@@ -290,6 +291,7 @@ describe("P1-E provenance and unbound external evidence", () => {
       { sourceHash: sourceHash(code), complete: true, calls: [] },
       { sourceHash: sourceHash(code) }
     );
+
     expect(bound.bound).toBe(true);
     expect(bound.provenance.binding).toBe("bound");
     expect(bound.state).toBe("complete");
@@ -300,6 +302,7 @@ describe("P1-E provenance and unbound external evidence", () => {
       types: null,
       taintFindings: [],
     });
+
     expect(unboundValidation.bound).toBe(false);
     expect(unboundValidation.provenance.binding).toBe("unbound");
     expect(unboundValidation.complete).toBe(false);
@@ -572,12 +575,14 @@ describe("P1-E provenance and unbound external evidence", () => {
       sourceHash: hash,
       budgets: { maxPaths: 1 },
     });
+
     expect(truncated.provenance.sourceHash).toBe(hash);
     expect(truncated.provenance.truncated).toBe(true);
     expect(truncated.state).toBe("degraded");
 
     const fixture = buildFixture(code);
     const cpg = buildCPG(fixture, { sourceHash: hash, maxNodes: 2 });
+
     expect(cpg.sourceHash).toBe(hash);
     expect(cpg.provenance.binding).toBe("bound");
     expect(cpg.provenance.truncated).toBe(true);

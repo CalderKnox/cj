@@ -285,8 +285,8 @@ function adjudicationHashFindings(
 /**
  * 校验 summary 形状（`summary` / `full` 模式都适用）。
  *
- * @param adjudication 审计对象
- * @param options 审计 id 与模式
+ * @param adjudication - 审计对象
+ * @param options - 审计 id 与模式
  * @returns findings
  */
 export function adjudicationFindings<T>(
@@ -791,9 +791,9 @@ function checkFullDecisions<T>(adjudication: T, id: string) {
  * 比较 `summary` 与 `full` 两种模式：summary 与 hash 必须一致，full 才能
  * 带 decisions。
  *
- * @param summaryAudit summary 模式审计对象
- * @param fullAudit full 模式审计对象
- * @param id 审计 id
+ * @param summaryAudit - summary 模式审计对象
+ * @param fullAudit - full 模式审计对象
+ * @param id - 审计 id
  * @returns findings
  */
 export function adjudicationModeFindings<S, F>(
@@ -839,7 +839,7 @@ export function adjudicationModeFindings<S, F>(
 /**
  * 由一次审计结果生成确定性的比较指纹。
  *
- * @param adjudication 审计对象
+ * @param adjudication - 审计对象
  * @returns 稳定指纹
  */
 export function adjudicationFingerprint<T>(adjudication: T) {

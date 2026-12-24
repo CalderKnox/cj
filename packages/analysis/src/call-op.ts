@@ -167,7 +167,7 @@ export const ENV_MEMBERS: ReadonlyMap<string, ReadonlySet<string> | null> =
   );
 
 /**
- * @param {object} node CallExpression | NewExpression | OptionalCallExpression
+ * @param {object} node - CallExpression | NewExpression | OptionalCallExpression
  * @returns {string[]}
  */
 export function intrinsicCallEffects(node: CallNode | null | undefined) {

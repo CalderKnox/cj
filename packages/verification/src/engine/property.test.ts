@@ -34,6 +34,7 @@ describe("property-based engine invariants", () => {
           for (const draws of drawCounts) {
             for (let index = 0; index <= draws; index++) {
               const sample = first();
+
               expect(sample).toBe(second());
               expect(sample).toBeGreaterThanOrEqual(0);
               expect(sample).toBeLessThan(1);
@@ -60,6 +61,7 @@ describe("property-based engine invariants", () => {
         (input) => {
           const once = normalizeLimits(input);
           const twice = normalizeLimits(once);
+
           expect(twice).toEqual(once);
 
           for (const value of Object.values(once)) {
@@ -194,6 +196,7 @@ describe("property-based engine invariants", () => {
 
         expect(wall).toBe(previousWall + delta);
         expect(performanceNow).toBe(previousPerformance + delta);
+
         previousWall = wall;
         previousPerformance = performanceNow;
       }

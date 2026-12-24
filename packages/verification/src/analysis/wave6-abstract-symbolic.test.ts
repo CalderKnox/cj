@@ -383,6 +383,7 @@ describe("symbolic soundness: try/catch/finally and concolic inputs", () => {
   it("rejects cyclic or hostile concolic payloads and preserves __proto__ keys", () => {
     const cyclic = { args: [1] };
     Reflect.set(cyclic.args, 0, cyclic);
+
     expect(normalizeConcolicInputs(cyclic)).toBeNull();
 
     const hostile = { args: [1] };
@@ -391,6 +392,7 @@ describe("symbolic soundness: try/catch/finally and concolic inputs", () => {
         throw new Error("boom");
       },
     });
+
     expect(normalizeConcolicInputs(hostile)).toBeNull();
 
     const payload: ParsedPayload = JSON.parse(
@@ -400,7 +402,9 @@ describe("symbolic soundness: try/catch/finally and concolic inputs", () => {
 
     expect(normalized).not.toBeNull();
     expect(Object.hasOwn(defined(normalized).globals, "__proto__")).toBe(true);
+
     const probe: GlobalProbe = {};
+
     expect(probe.polluted).toBeUndefined();
   });
 });

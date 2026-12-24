@@ -100,16 +100,19 @@ describe("wave 6 analysis hardening", () => {
     expect(verifyCPG(null).complete).toBe(false);
 
     const malformed = verifyCPG(JSON.parse('{"nodes":"bad","edges":{}}'));
+
     expect(malformed.complete).toBe(false);
     expect(malformed.diagnostics.length).toBeGreaterThan(0);
 
     const entries = verifyCPG(JSON.parse('{"nodes":[null],"edges":[null]}'));
+
     expect(entries.complete).toBe(false);
 
     const nonFinite = verifyCPG({
       nodes: [{ id: "n0", type: "Binding", value: Number.NaN }],
       edges: [],
     });
+
     expect(
       nonFinite.diagnostics.some((entry) => entry.code === "cpg/serializable")
     ).toBe(true);
@@ -201,6 +204,7 @@ describe("wave 6 analysis hardening", () => {
     ).toBe(true);
 
     const edge = requireValue(state.edges[0], "edge");
+
     expect(edge.kind).toBe("REF");
     expect(edge.from).toBe(first.id);
     expect(edge.to).toBe(second.id);

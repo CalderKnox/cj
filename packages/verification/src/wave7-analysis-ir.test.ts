@@ -230,6 +230,7 @@ describe("wave7 effect rank hardening", () => {
 
     expect(() => highest([invalid])).toThrow(/unknown effect category/);
     expect(() => highest(["read", invalid])).toThrow(/unknown effect category/);
+
     // SAFETY: invalid runtime inputs exercise highest() validation.
     const nullInput = null as never;
     // SAFETY: invalid string input exercises highest() validation.
@@ -263,10 +264,12 @@ describe("wave7 op-ast mayBeObject hardening", () => {
   it("fails closed on missing fields, cycles and excessive depth", () => {
     // SAFETY: malformed nodes are intentionally incomplete to exercise guards.
     const missing = { type: "SequenceExpression" } as t.Node;
+
     expect(mayBeObject(missing)).toBe(true);
 
     // SAFETY: malformed parenthesized node exercises missing-expression guard.
     const missingParen = { type: "ParenthesizedExpression" } as t.Node;
+
     expect(mayBeObject(missingParen)).toBe(true);
 
     const parsed = parseExpression("(1)", {
@@ -278,11 +281,13 @@ describe("wave7 op-ast mayBeObject hardening", () => {
     }
 
     parsed.expression = parsed;
+
     expect(mayBeObject(parsed)).toBe(true);
 
     const deep = parseExpression(`${"(".repeat(300)}1${")".repeat(300)}`, {
       createParenthesizedExpressions: true,
     });
+
     expect(mayBeObject(deep)).toBe(true);
   });
 });

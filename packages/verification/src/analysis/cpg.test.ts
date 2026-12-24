@@ -83,6 +83,7 @@ describe(buildCPG, () => {
     }
 
     const flowCpg = build("function h(x) { x = x + 1; return x; }").cpg;
+
     expect(
       edgesOfKind(flowCpg, "FLOWS_TO").length,
       "same-node binding flow"

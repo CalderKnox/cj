@@ -125,6 +125,7 @@ describe("adversarial closed runtime: virtual clock", () => {
 
     try {
       const start = clockPair(first.evaluate(CLOCK_SNAPSHOT).value);
+
       expect(second.evaluate(CLOCK_SNAPSHOT).value).toEqual(start);
 
       expect(first.advance(250)).toBe(0);
@@ -285,6 +286,7 @@ describe("adversarial fingerprint observations", () => {
     const run = () =>
       withRuntime({ limits: { timeoutMs: 100 } }, (runtime) => {
         const result = runtime.evaluate("while (true) {}");
+
         expect(result.timedOut).toBe(true);
 
         return fingerprintResult(result);

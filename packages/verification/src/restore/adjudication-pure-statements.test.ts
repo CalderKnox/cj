@@ -79,6 +79,7 @@ describe("runPureStatements adjudication: accept", () => {
       check: "effect-none",
       code: null,
     });
+
     const [start, end] = spanOf(entry);
 
     expect(code.slice(start, end)).toBe("0;");
@@ -162,6 +163,7 @@ describe("runPureStatements adjudication: reject", () => {
       "directive-prologue"
     );
     expect(rejects).toHaveLength(1);
+
     const reject = rejects[0];
 
     if (!reject) {
@@ -177,6 +179,7 @@ describe("runPureStatements adjudication: reject", () => {
       check: "directive-prologue",
       code: "directive-prologue",
     });
+
     const [rejectStart, rejectEnd] = spanOf(reject);
 
     expect(code.slice(rejectStart, rejectEnd)).toBe("0;");

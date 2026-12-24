@@ -144,6 +144,7 @@ describe(evaluateAbstract, () => {
     const state: AbstractState = new Map([
       ["b0", { kind: "constant", value: 0 }],
     ]);
+
     expect(
       evaluateAbstract(test.node, state, { resolveKey: () => "b0" })
     ).toEqual({
@@ -158,6 +159,7 @@ describe(evaluateAbstract, () => {
       program.nodes.find((node) => node.kind === "test"),
       "test node"
     );
+
     expect(
       evaluateAbstract(test.node, new Map(), { resolveKey: () => "b0" })
     ).toEqual({
@@ -372,6 +374,7 @@ describe("weak updates, exceptions and kind compatibility", () => {
 
     const truthyKey = bindingKey(truthy.references, "x");
     const truthyDeclaration = declarationNamed(truthy.cfg, "y");
+
     expect(
       valueBefore(truthy.result, truthyDeclaration, truthyKey)
     ).toBeUndefined();
@@ -382,6 +385,7 @@ describe("weak updates, exceptions and kind compatibility", () => {
 
     const objectKey = bindingKey(object.references, "o");
     const objectDeclaration = declarationNamed(object.cfg, "y");
+
     expect(
       valueBefore(object.result, objectDeclaration, objectKey)
     ).toBeUndefined();
@@ -425,6 +429,7 @@ describe("branch refinement", () => {
 
     const tests = interval.cfg.nodes.filter((node) => node.kind === "test");
     const secondTest = requireNode(tests[1], "second test node");
+
     expect(interval.result.branchFeasibility.get(secondTest.id)).toBe("true");
     expect(interval.result.findings[0]).toMatchObject({
       nodeId: secondTest.id,
@@ -438,6 +443,7 @@ describe("branch refinement", () => {
 
     const value = bindingKey(refined.references, "value");
     const yDeclaration = declarationNamed(refined.cfg, "y");
+
     expect(valueBefore(refined.result, yDeclaration, value)).toBeUndefined();
 
     const numeric = analyze(
@@ -445,6 +451,7 @@ describe("branch refinement", () => {
       { name: "f" }
     );
     const numericKey = bindingKey(numeric.references, "v");
+
     expect(
       valueBefore(
         numeric.result,
@@ -462,6 +469,7 @@ describe("arithmetic and strings", () => {
     );
 
     const y = bindingKey(references, "y");
+
     expect(valueAfter(result, declarationNamed(cfg, "y"), y)).toEqual({
       kind: "interval",
       min: 4,
@@ -533,6 +541,7 @@ describe("unknown sources", () => {
     const parameter = analyze("function f(p) { let y = p; }", { name: "f" });
     const p = bindingKey(parameter.references, "p");
     const yDeclaration = declarationNamed(parameter.cfg, "y");
+
     expect(
       valueAfter(
         parameter.result,
@@ -552,6 +561,7 @@ describe("unknown sources", () => {
 
     for (const name of ["a", "b"]) {
       const key = bindingKey(opaque.references, name);
+
       expect(
         valueAfter(opaque.result, declarationNamed(opaque.cfg, name), key)
       ).toEqual({
@@ -598,6 +608,7 @@ describe("binding identity and determinism", () => {
     const code = "let x = 1;\nif (x > 0) { x = 2; } else { x = 3; }";
     const first = analyze(code);
     const second = analyze(code);
+
     expect(snapshot(second.result)).toEqual(snapshot(first.result));
   });
 });
@@ -637,12 +648,14 @@ describe("numeric soundness and expression ordering", () => {
       { name: "f" }
     );
     const yKey = bindingKey(ambiguous.references, "y");
+
     expect(
       valueAfter(ambiguous.result, declarationNamed(ambiguous.cfg, "y"), yKey)
     ).toEqual({ kind: "unknown" });
 
     const known = analyze("let x = -0;\nif (x === 0) { let y = x; }");
     const xKey = bindingKey(known.references, "x");
+
     expect(
       valueAfter(known.result, declarationNamed(known.cfg, "y"), xKey)
     ).toEqual({ kind: "constant", value: -0 });
@@ -662,12 +675,14 @@ describe("numeric soundness and expression ordering", () => {
   it("refuses read/write subexpressions evaluated out of order", () => {
     const arithmetic = analyze("let x = 1;\nlet y = x + (x = 2);");
     const yKey = bindingKey(arithmetic.references, "y");
+
     expect(
       valueAfter(arithmetic.result, declarationNamed(arithmetic.cfg, "y"), yKey)
     ).toEqual({ kind: "unknown" });
 
     const template = analyze("let x = 1;\nlet s = `${x}${x = 2}`;");
     const sKey = bindingKey(template.references, "s");
+
     expect(
       valueAfter(template.result, declarationNamed(template.cfg, "s"), sKey)
     ).toEqual({ kind: "unknown" });
@@ -677,6 +692,7 @@ describe("numeric soundness and expression ordering", () => {
       branch.cfg.nodes.find((node) => node.kind === "test"),
       "test node"
     );
+
     expect(branch.result.branchFeasibility.get(test.id)).toBe("both");
     expect(branch.result.findings).toEqual([]);
   });
@@ -687,6 +703,7 @@ describe("numeric soundness and expression ordering", () => {
       simple.cfg.nodes.filter((node) => node.kind === "statement").at(-1),
       "statement node"
     );
+
     expect(
       valueAfter(simple.result, statement, bindingKey(simple.references, "x"))
     ).toEqual({ kind: "constant", value: 3 });
@@ -696,6 +713,7 @@ describe("numeric soundness and expression ordering", () => {
       sideEffect.cfg.nodes.filter((node) => node.kind === "statement").at(-1),
       "statement node"
     );
+
     expect(
       valueAfter(
         sideEffect.result,
@@ -744,6 +762,7 @@ describe("mutation boundaries and fail-closed scopes", () => {
       memberWrite.cfg.nodes.find((node) => node.kind === "test"),
       "test node"
     );
+
     expect(memberWrite.result.branchFeasibility.get(memberTest.id)).toBe(
       "both"
     );
@@ -755,6 +774,7 @@ describe("mutation boundaries and fail-closed scopes", () => {
       call.cfg.nodes.find((node) => node.kind === "test"),
       "test node"
     );
+
     expect(call.result.branchFeasibility.get(callTest.id)).toBe("both");
   });
 
@@ -763,6 +783,7 @@ describe("mutation boundaries and fail-closed scopes", () => {
       "function f(o) { let x = 1; try { if (x === 1) { let y = o.p; } } catch (e) { let z = 1; } }",
       { name: "f" }
     );
+
     expect(result.complete).toBe(false);
     expect(result.limitations.map((entry) => entry.code)).toContain(
       "implicit-throw"
@@ -775,6 +796,7 @@ describe("mutation boundaries and fail-closed scopes", () => {
       "function f() { try { if (false) { let y = 1; } } catch (e) { let z = 1; } }",
       { name: "f" }
     );
+
     expect(
       literal.result.findings.some((entry) => entry.code === "constant-branch")
     ).toBe(true);

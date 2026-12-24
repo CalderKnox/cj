@@ -253,6 +253,7 @@ describe("schema version registry and compatibility matrix", () => {
       const futureResult = checkSchemaVersion(kind, future);
 
       expect(futureResult.ok, kind).toBe(false);
+
       if (!futureResult.ok) {
         expect(futureResult.code).toBe("CJ_SCHEMA_VERSION_UNSUPPORTED");
       }
@@ -261,6 +262,7 @@ describe("schema version registry and compatibility matrix", () => {
       const oldResult = checkSchemaVersion(kind, old);
 
       expect(oldResult.ok, kind).toBe(false);
+
       if (!oldResult.ok) {
         expect(oldResult.code).toBe("CJ_SCHEMA_VERSION_UNSUPPORTED");
       }
@@ -296,6 +298,7 @@ describe("schema version registry and compatibility matrix", () => {
       const result = checkSchemaVersion("vv.api-baseline", malformed);
 
       expect(result.ok, String(malformed)).toBe(false);
+
       if (!result.ok) {
         expect(result.code, String(malformed)).toBe(
           "CJ_SCHEMA_VERSION_INVALID"
@@ -362,6 +365,7 @@ describe("optional event and metrics sink", () => {
     const sink = createEventSink({ enabled: true });
 
     expect(sink.enabled).toBe(true);
+
     sink.emit("cli.start", {
       token: "secret-value",
       nested: { message: "Bearer abc", safe: true },
@@ -490,6 +494,7 @@ describe("optional event and metrics sink", () => {
     const sink = createEventSink({ enabled: true });
     // SAFETY: runtime guard tests deliberately bypass the TypeScript shape.
     sink.emit("cli.start", [1, 2] as never);
+
     expect(sink.render()).toContain('"value":[1,2]');
   });
 
@@ -512,10 +517,13 @@ describe("optional event and metrics sink", () => {
 
     bounded.emit("a.event", { index: 1 });
     bounded.emit("b.event", { index: 2 });
+
     expect(bounded.size).toBe(1);
     expect(bounded.dropped).toBe(1);
     expect(bounded.render()).toContain('"event":"a.event"');
+
     bounded.clear();
+
     expect(bounded.size).toBe(0);
     expect(bounded.dropped).toBe(0);
     expect(bounded.render()).toBe("");
@@ -570,6 +578,7 @@ describe("test-files baseline schema validation", () => {
       JSON.stringify({ files: { [file]: 1 } }),
       "utf-8"
     );
+
     expect(() =>
       refreshCorpusFloorManifest({
         cwd,
