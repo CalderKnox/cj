@@ -30,7 +30,7 @@
 - 责任归属是文档与维护工具层，未修改运行时、分析、恢复、引擎或公共 API。
 - 代码证据是根 `package.json` 的 `docs:check` 脚本和现有 `docs-sync.test.ts`、`improvement-p2h-docs.test.ts`。
 - 本轮没有改变本体事实，因为没有新增或修改架构、pass、分析层、引擎或 V&V 事实。
-- 完整测试与六阶段 V&V 仍需在依赖可用的工作区运行。当前环境的 `node_modules` 不完整，在线依赖恢复被沙箱网络权限阻断，因此本轮不把本地测试状态写成通过。
+- 本地预检已通过：文档检查、格式检查、lint、TypeScript project-reference 检查，以及完整 Vitest 套件（270 个文件、5,461 个测试）。本轮不在本地重复声称六阶段 V&V；推送后的 hosted CI 已独立完成六阶段 V&V 与 Node 兼容矩阵，CodeQL 也已通过。
 
 ### 建议的原子提交地图
 
