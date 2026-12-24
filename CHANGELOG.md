@@ -11,7 +11,34 @@
 
 ## [Unreleased]
 
-暂无未发布变更。
+### 本轮变更摘要
+
+**当前工作树只收敛文档导航和维护者工具入口，不改变公开 API、CLI 默认模式、变换默认开关或 V&V 语义。** 文档阅读路径统一为“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”，并新增专门的 `pnpm docs:check` 入口。
+
+### 交付影响
+
+| 影响范围 | 变化 | 使用方式 |
+| --- | --- | --- |
+| 文档导航 | 新增 [`docs/README.md`](docs/README.md) 作为跨主题目录，并在 README、贡献指南与 GitHub 自动化契约中引用同一入口 | 先读文档总览，再按目标进入 CLI、架构或 V&V 文档 |
+| 文档一致性 | `docs:check` 集中运行文档链接、脚本、CLI 示例与状态登记检查 | 修改 Markdown 后运行 `pnpm docs:check` |
+| 计划状态 | 状态登记表明确指向文档总览，并继续区分当前事实与历史快照 | 计划复核先读 [`docs/status-registry.md`](docs/status-registry.md) |
+| 运行时依赖 | 远端 `main` 已将 `quickjs-wasi` 统一到 `3.10.0` | 使用锁文件安装依赖，并运行完整构建与 V&V |
+| 远端基线 | `main` 的 `4aba853` 已通过 CI、CodeQL 与 CD | 这些运行只覆盖该提交，不替代后续变更的验证 |
+
+### 契约与验证边界
+
+- 责任归属是文档与维护工具层，未修改运行时、分析、恢复、引擎或公共 API。
+- 代码证据是根 `package.json` 的 `docs:check` 脚本和现有 `docs-sync.test.ts`、`improvement-p2h-docs.test.ts`。
+- 本轮没有改变本体事实，因为没有新增或修改架构、pass、分析层、引擎或 V&V 事实。
+- 完整测试与六阶段 V&V 仍需在依赖可用的工作区运行。当前环境的 `node_modules` 不完整，在线依赖恢复被沙箱网络权限阻断，因此本轮不把本地测试状态写成通过。
+
+### 建议的原子提交地图
+
+| 提交单元 | 文件范围 | 回滚边界 |
+| --- | --- | --- |
+| 文档检查入口 | `package.json` | 移除 `docs:check` 脚本 |
+| 文档金字塔与导航 | `docs/README.md`、`README.md`、`.github/GITHUB.md`、`.github/CONTRIBUTING.md`、`AGENTS.md`、`.github/PULL_REQUEST_TEMPLATE.md`、`docs/vv-runbook.md` | 恢复导航和文档入口 |
+| 变更记录与状态说明 | `CHANGELOG.md`、`docs/status-registry.md` | 恢复未发布说明和登记表引导 |
 
 ## [2.1.1] - 2026-12-24
 

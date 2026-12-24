@@ -1,8 +1,10 @@
 # 当前计划状态登记表
 
-**当前主路线是[全仓库改进计划 1](improvement-plan-1-adaptive-cook.md)。Wave 1 已通过本地验收。** 该结论只覆盖表中 runId 对应的提交与工作树快照。
+**当前主路线是[全仓库改进计划 1](improvement-plan-1-adaptive-cook.md)。Wave 1 已通过本地验收。** 该结论只覆盖表中 runId 对应的历史提交与工作树快照，不表示当前 `HEAD` 已重新验收。
 
 判断后续工作时，先查表中状态。未登记的计划不进入当前路线。要复核当前 HEAD，请按[运行手册](vv-runbook.md)重新执行六阶段验证。要重启历史工作，请先核对[残余问题与重新进入条件](historical-residuals.md)。
+
+跨主题阅读从[文档总览](README.md)开始。本文只登记计划状态、证据 runId 和新鲜度策略，不承担产品能力或架构目录的职责。
 
 ## 当前登记
 
@@ -35,6 +37,7 @@
 
 - Wave 1 工作包（P0-A 证据 / 报告完整性、P0-B CI/CD provenance、P0-C 运行时边界、P1-D 测试资产、P1-E 分析 / restore 语义、P1-F 公共契约、P2-G 性能实验、P2-H 文档 / 本体）已在本地工作树实施，证据见 [改进计划 1](improvement-plan-1-adaptive-cook.md) 的本地实施与验收记录及工作包专属测试；同一次连续六阶段链已通过（`2026-12-18T20-00-06-498Z`，ACCEPTED，16/16 criteria）。
 - hosted CI / CD / Node 兼容矩阵（22.18.0 / 24.11.0 / 24 / 26）已在 `main` 推送后的 hosted 运行中成功（第五轮 CI run `50563049888`、CD run `50563880421`）；本地未执行 hosted 工作流，release workflow 与 heavy 真实语料基准仍未在 hosted 环境覆盖；`@vitest/coverage-v8` 仍缺失，覆盖率配置在依赖添加前不产生证据且证据门禁保持失败关闭；外部隔离声明只是 contract / attestation，不创建沙箱。完整残余见[历史残余](historical-residuals.md)。
+- 远端 `main` 当前基线为提交 `4aba853a60794eb03148e8de961fb11cd87ec8cd`。该提交对应的 hosted CI `51570849293`、CodeQL `51570849038` 和 CD `51572763840` 均已成功。上述运行只证明该基线提交，不覆盖后续工作树改动。
 
 ## 相关记录与契约
 
