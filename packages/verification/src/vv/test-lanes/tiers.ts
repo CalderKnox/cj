@@ -173,6 +173,28 @@ function sourceTokens(relativePath: string) {
   return tokens;
 }
 
+function codePointBefore(text: string, index: number) {
+  if (index <= 0) {
+    return "";
+  }
+
+  const lastUnit = text.charCodeAt(index - 1);
+  const start =
+    lastUnit >= 0xdc00 && lastUnit <= 0xdfff ? index - 2 : index - 1;
+
+  return text.slice(start, index);
+}
+
+function codePointAfter(text: string, index: number) {
+  const codePoint = text.codePointAt(index);
+
+  return codePoint === undefined ? "" : String.fromCodePoint(codePoint);
+}
+
+function isIdentifierContinuation(value: string) {
+  return value !== "" && /^[\p{L}\p{N}\p{M}\p{Pc}$\u200C\u200D]$/u.test(value);
+}
+
 function containsToken(text: string, token: string, kind: "stem" | "source") {
   if (!token) {
     return false;
@@ -182,9 +204,8 @@ function containsToken(text: string, token: string, kind: "stem" | "source") {
 
   while (index !== -1) {
     const end = index + token.length;
-    // 两个 UTF-16 码元足以保留边界上的完整 Unicode 码点。
-    const left = text.slice(Math.max(0, index - 2), index);
-    const right = text.slice(end, end + 2);
+    const left = codePointBefore(text, index);
+    const right = codePointAfter(text, end);
 
     if (kind === "stem") {
       if (
@@ -194,9 +215,8 @@ function containsToken(text: string, token: string, kind: "stem" | "source") {
         return true;
       }
     } else if (
-      !/[$\p{ID_Continue}\p{Mark}\u200C\u200D]$/u.test(left) &&
-      (token.endsWith("/") ||
-        !/^[$\p{ID_Continue}\p{Mark}\u200C\u200D]/u.test(right))
+      !isIdentifierContinuation(left) &&
+      (token.endsWith("/") || !isIdentifierContinuation(right))
     ) {
       return true;
     }
