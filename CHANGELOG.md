@@ -4,8 +4,8 @@
 
 | 升级路径          | 优先复核                                                |
 | ----------------- | ------------------------------------------------------- |
-| `2.1.0` → `2.1.1` | [npm 分发和来源证明修复](#本轮变更对交付的影响)         |
-| `2.0.1` → `2.1.0` | [自动化参数、改写范围和验收证据](#本轮变更对交付的影响) |
+| `2.1.0` → `2.1.1` | [npm 分发和来源证明修复](#211---2026-12-24)             |
+| `2.0.1` → `2.1.0` | [自动化参数、改写范围和验收证据](#210---2026-12-23)     |
 | `2.0.0` → `2.0.1` | [CLI 参数校验与分析修正](#201---2026-12-16)             |
 | 更早版本          | [2.0.0](#200---2026-12-10) · [1.0.0](#100---2026-12-07) |
 
@@ -13,7 +13,7 @@
 
 ### 本轮变更摘要
 
-**本轮在不改变公开 API、CLI 默认模式或 tier 定义的前提下，收敛 changed-file 测试映射的输入边界，并同步文档与本体事实。** 文档阅读路径继续采用“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”的金字塔结构；`pnpm docs:check` 仍是 Markdown 变更的固定预检入口。
+**本轮在不改变公开 API、CLI 默认模式或 tier 定义的前提下，收紧 changed-file 测试映射的匹配边界，并让原始 tier 结果 / 遥测的重复记录失败关闭；同步更新文档与本体事实。** 文档阅读路径继续采用“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”的金字塔结构；`pnpm docs:check` 仍是 Markdown 变更的固定预检入口。
 
 ### 交付影响
 
@@ -21,16 +21,17 @@
 | --- | --- | --- |
 | 文档导航 | 新增 [`docs/README.md`](docs/README.md) 作为跨主题目录，并在 README、贡献指南与 GitHub 自动化契约中引用同一入口 | 先读文档总览，再按目标进入 CLI、架构或 V&V 文档 |
 | 文档一致性 | `docs:check` 集中运行文档链接、脚本、CLI 示例与状态登记检查 | 修改 Markdown 后运行 `pnpm docs:check` |
-| changed-file 映射 | 测试路径统一裁剪空白、转换 Windows 分隔符并去掉 `./`；直接变更的测试文件必须属于发现集合，未映射时保持失败关闭 | 变更测试选择逻辑时运行 P1-D 定向测试，并同步本体事实 |
+| changed-file 映射 | 测试路径统一裁剪空白、转换 Windows 分隔符并去掉 `./`；精确路径、分隔符明确的主干和有边界的源码 token 才能命中，拒绝 `target` → `targeted` 这类子串误匹配；直接变更的测试文件必须属于发现集合；部分变更无法映射时拒绝整份计划并保留 `unmappedFiles` 证据 | 变更测试选择逻辑时运行 P1-D 定向测试；拒绝后由调用方明确选择 `full-vv`，不会由 selector 静默替换 |
+| tier 原始证据 | `validateTierRun()` 在汇总前拒绝重复 lane result / telemetry，并保留首条记录用于诊断，避免后来的成功记录覆盖先前失败证据 | 发生重复时整份 tier report 失败；排查原始 lane 结果与遥测来源 |
 | 计划状态 | 状态登记表明确区分当前 HEAD、历史快照和残余限制，并记录当前 hosted 验证 | 计划复核先读 [`docs/status-registry.md`](docs/status-registry.md) |
 | 运行时依赖 | 远端 `main` 已将 `quickjs-wasi` 统一到 `3.10.0` | 使用锁文件安装依赖，并运行完整构建与 V&V |
-| 最近验证 | 最近一次已完成验证的基线提交为 `6de35ad`，其 hosted CI 和 CodeQL 均成功 | 新的文档提交仍需在目标 SHA 上重新运行 hosted CI；不要复用旧提交的运行结论 |
+| 当前证据边界 | 本节不把旧 SHA、旧 `runId` 或旧测试计数当作当前 HEAD 证据；本轮提交的本地与 hosted 结果只在目标 SHA 的检查完成后成立 | 交付前按 [`docs/vv-runbook.md`](docs/vv-runbook.md) 记录同一提交的验证结果，不复用历史结论 |
 
 ### 契约与验证边界
 
-- 责任归属是 verification test-lane 规划与文档维护层；changed-file 映射只扩大输入规范化，不改变 tier、lane 或 coverage 默认契约。
+- 责任归属是 verification test-lane 规划与文档维护层；changed-file 映射收紧为有边界的路径、主干和 token 匹配，部分映射计划失败关闭；原始 tier 结果 / 遥测拒绝重复记录，不改变 tier、lane 或 coverage 默认契约。
 - 代码证据是 `packages/verification/src/vv/test-lanes/tiers.ts`、`improvement-p1d-test-assets.test.ts` 和根 `package.json` 的 `docs:check` 脚本；本体事实同步登记在 `ontology/facts/cj-facts.ttl`。
-- 本地预检已通过：P1-D 定向测试、文档检查、格式检查、lint、TypeScript project-reference 检查，以及完整 Vitest 套件（270 个文件、5,461 个测试）。当前提交的 hosted CI 已完成六阶段 V&V 与 Node 兼容矩阵，CodeQL 也已通过。
+- 本节不预先宣称当前提交的本地套件、六阶段 V&V、兼容矩阵或 CodeQL 结果；这些结论必须绑定目标 SHA，并以实际检查结果为准。
 
 ### 变更边界
 
