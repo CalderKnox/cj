@@ -173,79 +173,106 @@ function sourceTokens(relativePath: string) {
   return tokens;
 }
 
-/**
- * 把变更文件映射到受影响的 verification 测试文件。
- *
- * 纯路径之外，提供 `repoRoot` 时会读取测试源码做精确 token 匹配，避免只按
- * 文件名猜测；无法映射的源码变更需要退回到 full-vv，而不是静默跑空。
- */
-export function selectChangedTestFiles(
-  changedFiles: readonly string[],
-  discoveredTestFiles: readonly string[],
-  options: { readonly repoRoot?: string } = {}
-) {
-  const discovered = [...new Set(discoveredTestFiles.map(normalizeRepoPath))]
-    .filter(Boolean)
-    .sort(compareText);
-  const discoveredSet = new Set(discovered);
-  const selected = new Set<string>();
-  const contents = new Map<string, string | null>();
-
-  for (const testFile of discovered) {
-    contents.set(
-      testFile,
-      options.repoRoot
-        ? readIfExists(path.resolve(options.repoRoot, testFile))
-        : null
-    );
+function containsToken(text: string, token: string, kind: "stem" | "source") {
+  if (!token) {
+    return false;
   }
 
-  for (const rawChanged of changedFiles) {
-    if (typeof rawChanged !== "string") {
-      continue;
+  let index = text.indexOf(token);
+
+  while (index !== -1) {
+    const end = index + token.length;
+    // 两个 UTF-16 码元足以保留边界上的完整 Unicode 码点。
+    const left = text.slice(Math.max(0, index - 2), index);
+    const right = text.slice(end, end + 2);
+
+    if (kind === "stem") {
+      if (
+        (!left || /[-_.]$/u.test(left)) &&
+        (!right || /^[-_.]/u.test(right))
+      ) {
+        return true;
+      }
+    } else if (
+      !/[$\p{ID_Continue}\u200C\u200D]$/u.test(left) &&
+      (token.endsWith("/") || !/^[$\p{ID_Continue}\u200C\u200D]/u.test(right))
+    ) {
+      return true;
     }
 
-    const changed = normalizeRepoPath(rawChanged.trim());
+    index = text.indexOf(token, index + 1);
+  }
 
-    if (changed === "") {
-      continue;
+  return false;
+}
+
+function normalizedPaths(paths: readonly string[]) {
+  return new Set(
+    paths
+      .filter((file) => typeof file === "string")
+      .map(normalizeRepoPath)
+      .filter(Boolean)
+  );
+}
+
+function mapChangedTests(
+  changes: ReadonlySet<string>,
+  discovered: ReadonlySet<string>,
+  repoRoot: string | undefined
+) {
+  const selected = new Set<string>();
+  const unmapped = new Set(changes);
+  const sources = [];
+
+  for (const file of changes) {
+    if (!isTestFile(file)) {
+      sources.push({
+        file,
+        stem: fileStem(file),
+        tokens: [...sourceTokens(file)],
+      });
+    } else if (discovered.has(file)) {
+      selected.add(file);
+      unmapped.delete(file);
     }
+  }
 
-    if (isTestFile(changed)) {
-      if (discoveredSet.has(changed)) {
-        selected.add(changed);
-      }
+  // 一个测试可同时覆盖多项改动，不能用 selected 的大小判断单个文件是否命中。
+  if (sources.length > 0) {
+    for (const test of discovered) {
+      const stem = fileStem(test);
+      const text = repoRoot ? readIfExists(path.resolve(repoRoot, test)) : null;
 
-      continue;
-    }
-
-    const tokens = sourceTokens(changed);
-    const changedStem = fileStem(changed);
-
-    for (const testFile of discovered) {
-      const testStem = fileStem(testFile);
-
-      if (testStem === changedStem || testStem.includes(changedStem)) {
-        selected.add(testFile);
-        continue;
-      }
-
-      const source = contents.get(testFile);
-
-      if (!source) {
-        continue;
-      }
-
-      for (const token of tokens) {
-        if (source.includes(token)) {
-          selected.add(testFile);
-          break;
+      for (const change of sources) {
+        if (
+          containsToken(stem, change.stem, "stem") ||
+          (text &&
+            change.tokens.some((token) => containsToken(text, token, "source")))
+        ) {
+          selected.add(test);
+          unmapped.delete(change.file);
         }
       }
     }
   }
 
-  return [...selected].sort(compareText);
+  return {
+    testFiles: [...selected].sort(compareText),
+    unmappedFiles: [...unmapped].sort(compareText),
+  };
+}
+
+/** 返回候选测试的并集。执行前必须通过 resolveTierPlan 检查是否遗漏变更。 */
+export function selectChangedTestFiles(
+  changedFiles: readonly string[],
+  discoveredTestFiles: readonly string[],
+  options: { readonly repoRoot?: string } = {}
+) {
+  return mapChangedTests(
+    normalizedPaths(changedFiles),
+    normalizedPaths(discoveredTestFiles),
+    options.repoRoot
+  ).testFiles;
 }
 
 /** `resolveTierPlan` 的输入。 */
@@ -340,13 +367,11 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
   }
 
   const findings = validateDefinition(definition);
-  const discovered = (input.discoveredTestFiles ?? [])
-    .map(normalizeRepoPath)
-    .filter(Boolean);
+  const discovered = normalizedPaths(input.discoveredTestFiles ?? []);
   let testFiles: readonly string[] = [];
 
   if (definition.testFiles === "all") {
-    testFiles = [...new Set(discovered)].sort(compareText);
+    testFiles = [...discovered].sort(compareText);
 
     if (testFiles.length === 0) {
       findings.push({
@@ -356,30 +381,33 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
       });
     }
   } else if (definition.testFiles === "changed") {
-    const changedFiles = (input.changedFiles ?? [])
-      .map(normalizeRepoPath)
-      .filter(Boolean);
+    const changedFiles = normalizedPaths(input.changedFiles ?? []);
 
-    if (changedFiles.length === 0) {
+    if (changedFiles.size === 0) {
       findings.push({
         severity: "error",
         code: "tier-empty-changed-files",
         message: `tier ${definition.tier} requires at least one changed file`,
       });
     } else {
-      testFiles = selectChangedTestFiles(
-        changedFiles,
-        discovered,
-        input.repoRoot === undefined ? {} : { repoRoot: input.repoRoot }
-      );
+      const mapping = mapChangedTests(changedFiles, discovered, input.repoRoot);
+      testFiles = mapping.testFiles;
 
       if (testFiles.length === 0) {
         findings.push({
           severity: "error",
           code: "tier-no-changed-tests",
           message: `tier ${definition.tier} mapped changed files to no verification tests`,
-          evidence: { changedFiles },
+          evidence: { changedFiles: [...changedFiles].sort(compareText) },
         });
+      } else if (mapping.unmappedFiles.length > 0) {
+        findings.push({
+          severity: "error",
+          code: "tier-unmapped-changes",
+          message: `tier ${definition.tier} left changed files without verification tests`,
+          evidence: { unmappedFiles: mapping.unmappedFiles },
+        });
+        testFiles = [];
       }
     }
   } else {

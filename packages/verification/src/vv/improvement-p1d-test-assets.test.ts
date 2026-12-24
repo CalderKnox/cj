@@ -823,26 +823,101 @@ describe("tier planning and telemetry", () => {
     );
   });
 
-  it("maps changed files deterministically by normalized path, stem and source token", () => {
-    const root = makeTempDir();
-    const testFile = "packages/verification/src/vv/target.test.ts";
+  it("selects changed tests only by normalized discovery path", () => {
+    const test = "packages/verification/src/vv/target.test.ts";
+    const alias = " .\\packages\\verification\\src\\vv\\target.test.ts ";
+    const files = [` ./${test} `, test, "other/target.test.ts"];
 
-    fs.mkdirSync(path.dirname(path.join(root, testFile)), { recursive: true });
-    fs.writeFileSync(
-      path.join(root, testFile),
-      'import { target } from "./target.js";\n'
+    expect(selectChangedTestFiles([alias, test], files)).toEqual([test]);
+    expect(selectChangedTestFiles(["missing/target.test.ts"], files)).toEqual(
+      []
+    );
+  });
+
+  it("matches complete, delimited stems anywhere in a test name", () => {
+    const matches = ["a-target-b", "target.case", "target", "vv_target"].map(
+      (stem) => `${stem}.test.ts`
     );
 
     expect(
       selectChangedTestFiles(
-        [
-          " packages\\\\verification\\\\src\\\\vv\\\\target.ts ",
-          " ./packages/verification/src/vv/target.test.ts ",
-        ],
-        [` ./${testFile} `, "packages/verification/src/vv/other.test.ts"],
-        { repoRoot: root }
+        ["target.ts"],
+        [...matches.toReversed(), "retarget.test.ts", "targeted.test.ts"]
       )
-    ).toEqual([testFile]);
+    ).toEqual(matches);
+  });
+
+  it("matches a source reference without help from a test filename", () => {
+    const repoRoot = makeTempDir();
+    const test = "consumer.test.ts";
+    fs.writeFileSync(
+      path.join(repoRoot, test),
+      'import { targeted } from "./target.js";\nconst file = "packages/core/src/util.ts";'
+    );
+
+    for (const changed of [
+      "packages/verification/src/vv/target.ts",
+      "packages/core/src/other.ts",
+    ]) {
+      expect(selectChangedTestFiles([changed], [test], { repoRoot })).toEqual([
+        test,
+      ]);
+    }
+  });
+
+  it("refuses a partial plan even when another change selected a test", () => {
+    const known = "packages/verification/src/a.test.ts";
+    const missing = "missing.test.ts";
+    const changes = [known, "unmapped.ts", missing, ` ./${missing} `];
+
+    expect(selectChangedTestFiles(changes, discovered)).toEqual([known]);
+
+    const plan = resolveTierPlan({
+      tier: "changed-file",
+      changedFiles: changes,
+      discoveredTestFiles: discovered,
+    });
+
+    expect(plan.ok).toBe(false);
+    expect(plan.testFiles).toEqual([]);
+    expect(plan.findings).toEqual([
+      expect.objectContaining({
+        code: "tier-unmapped-changes",
+        evidence: { unmappedFiles: [missing, "unmapped.ts"] },
+      }),
+    ]);
+  });
+
+  it("allows multiple changes to map to the same test", () => {
+    const plan = resolveTierPlan({
+      tier: "changed-file",
+      changedFiles: ["target.ts", "case.ts", "target-case.test.ts"],
+      discoveredTestFiles: ["target-case.test.ts"],
+    });
+
+    expect(plan.ok).toBe(true);
+    expect(plan.testFiles).toEqual(["target-case.test.ts"]);
+  });
+
+  it("refuses substring-only stem and source-token matches", () => {
+    const root = makeTempDir();
+    const changedFile = "packages/verification/src/vv/target.ts";
+    const stemCollision = "packages/verification/src/vv/targeted.test.ts";
+    const tokenCollision = "packages/verification/src/vv/other.test.ts";
+
+    fs.mkdirSync(path.dirname(path.join(root, tokenCollision)), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(root, tokenCollision),
+      'import { targeted } from "./targeted.js";\nconst 𐐀target = target\u0301 + $target + target_1;'
+    );
+
+    expect(
+      selectChangedTestFiles([changedFile], [stemCollision, tokenCollision], {
+        repoRoot: root,
+      })
+    ).toEqual([]);
   });
 
   function resultFor(
