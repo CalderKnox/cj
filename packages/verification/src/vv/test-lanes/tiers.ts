@@ -194,8 +194,9 @@ function containsToken(text: string, token: string, kind: "stem" | "source") {
         return true;
       }
     } else if (
-      !/[$\p{ID_Continue}\u200C\u200D]$/u.test(left) &&
-      (token.endsWith("/") || !/^[$\p{ID_Continue}\u200C\u200D]/u.test(right))
+      !/[$\p{ID_Continue}\p{Mark}\u200C\u200D]$/u.test(left) &&
+      (token.endsWith("/") ||
+        !/^[$\p{ID_Continue}\p{Mark}\u200C\u200D]/u.test(right))
     ) {
       return true;
     }
