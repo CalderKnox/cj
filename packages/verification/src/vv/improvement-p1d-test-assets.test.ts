@@ -1088,6 +1088,36 @@ describe("tier planning and telemetry", () => {
     ).toEqual([expect.objectContaining({ code: "tier-empty-lanes" })]);
   });
 
+  it("rejects duplicate raw lane and telemetry records without masking the first record", () => {
+    const plan = resolveTierPlan({ tier: "fast-smoke" });
+    const targetLane = plan.lanes[0] ?? "";
+    const lanes = plan.lanes.map((laneId) =>
+      resultFor(laneId, laneId === targetLane ? "fail" : "pass")
+    );
+    const telemetry = plan.lanes.map((laneId) =>
+      telemetryFor(laneId, laneId === targetLane ? { cases: 0 } : {})
+    );
+
+    lanes.push(resultFor(targetLane, "pass"));
+    telemetry.push(telemetryFor(targetLane));
+
+    const report = validateTierRun(
+      plan,
+      { lanes, missing: [], telemetry },
+      null
+    );
+
+    expect(report.ok).toBe(false);
+    expect(report.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "tier-duplicate-lane-result" }),
+        expect.objectContaining({ code: "tier-duplicate-telemetry" }),
+        expect.objectContaining({ code: "tier-lane-failed" }),
+        expect.objectContaining({ code: "tier-lane-no-cases" }),
+      ])
+    );
+  });
+
   it("rejects NaN, infinite, fractional and negative tier telemetry", () => {
     const plan = resolveTierPlan({ tier: "fast-smoke" });
     const targetLane = plan.lanes[0] ?? "";

@@ -484,10 +484,37 @@ export function validateTierRun(
   coverage?: TierCoverageEvidence | null
 ): TierReport {
   const findings: LaneFinding[] = [...plan.findings];
-  const byId = new Map(run.lanes.map((lane) => [lane.id, lane]));
-  const telemetryById = new Map(
-    run.telemetry.map((entry) => [entry.laneId, entry])
-  );
+  const byId = new Map<string, LaneResult>();
+
+  for (const lane of run.lanes) {
+    if (byId.has(lane.id)) {
+      findings.push({
+        severity: "error",
+        code: "tier-duplicate-lane-result",
+        message: `tier ${plan.tier ?? "unknown"} emitted duplicate lane result: ${lane.id}`,
+        file: lane.id,
+      });
+      continue;
+    }
+
+    byId.set(lane.id, lane);
+  }
+
+  const telemetryById = new Map<string, LaneTelemetry>();
+
+  for (const entry of run.telemetry) {
+    if (telemetryById.has(entry.laneId)) {
+      findings.push({
+        severity: "error",
+        code: "tier-duplicate-telemetry",
+        message: `tier ${plan.tier ?? "unknown"} emitted duplicate telemetry: ${entry.laneId}`,
+        file: entry.laneId,
+      });
+      continue;
+    }
+
+    telemetryById.set(entry.laneId, entry);
+  }
 
   if (plan.lanes.length === 0) {
     findings.push({
