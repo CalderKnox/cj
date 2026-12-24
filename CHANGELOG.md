@@ -13,7 +13,7 @@
 
 ### 本轮变更摘要
 
-**本轮收敛文档导航、维护者检查入口和证据登记，不改变公开 API、CLI 默认模式、变换默认开关或 V&V 语义。** 文档阅读路径统一为“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”，并将文档一致性检查固定为 `pnpm docs:check`。
+**本轮在不改变公开 API、CLI 默认模式或 tier 定义的前提下，收敛 changed-file 测试映射的输入边界，并同步文档与本体事实。** 文档阅读路径继续采用“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”的金字塔结构；`pnpm docs:check` 仍是 Markdown 变更的固定预检入口。
 
 ### 交付影响
 
@@ -21,23 +21,23 @@
 | --- | --- | --- |
 | 文档导航 | 新增 [`docs/README.md`](docs/README.md) 作为跨主题目录，并在 README、贡献指南与 GitHub 自动化契约中引用同一入口 | 先读文档总览，再按目标进入 CLI、架构或 V&V 文档 |
 | 文档一致性 | `docs:check` 集中运行文档链接、脚本、CLI 示例与状态登记检查 | 修改 Markdown 后运行 `pnpm docs:check` |
+| changed-file 映射 | 测试路径统一裁剪空白、转换 Windows 分隔符并去掉 `./`；直接变更的测试文件必须属于发现集合，未映射时保持失败关闭 | 变更测试选择逻辑时运行 P1-D 定向测试，并同步本体事实 |
 | 计划状态 | 状态登记表明确区分当前 HEAD、历史快照和残余限制，并记录当前 hosted 验证 | 计划复核先读 [`docs/status-registry.md`](docs/status-registry.md) |
 | 运行时依赖 | 远端 `main` 已将 `quickjs-wasi` 统一到 `3.10.0` | 使用锁文件安装依赖，并运行完整构建与 V&V |
 | 最近验证 | 最近一次已完成验证的基线提交为 `6de35ad`，其 hosted CI 和 CodeQL 均成功 | 新的文档提交仍需在目标 SHA 上重新运行 hosted CI；不要复用旧提交的运行结论 |
 
 ### 契约与验证边界
 
-- 责任归属是文档与维护工具层，未修改运行时、分析、恢复、引擎或公共 API。
-- 代码证据是根 `package.json` 的 `docs:check` 脚本和现有 `docs-sync.test.ts`、`improvement-p2h-docs.test.ts`。
-- 本轮没有改变本体事实，因为没有新增或修改架构、pass、分析层、引擎或 V&V 事实。
-- 本地预检已通过：文档检查、格式检查、lint、TypeScript project-reference 检查，以及完整 Vitest 套件（270 个文件、5,461 个测试）。当前提交的 hosted CI 已完成六阶段 V&V 与 Node 兼容矩阵，CodeQL 也已通过。
+- 责任归属是 verification test-lane 规划与文档维护层；changed-file 映射只扩大输入规范化，不改变 tier、lane 或 coverage 默认契约。
+- 代码证据是 `packages/verification/src/vv/test-lanes/tiers.ts`、`improvement-p1d-test-assets.test.ts` 和根 `package.json` 的 `docs:check` 脚本；本体事实同步登记在 `ontology/facts/cj-facts.ttl`。
+- 本地预检已通过：P1-D 定向测试、文档检查、格式检查、lint、TypeScript project-reference 检查，以及完整 Vitest 套件（270 个文件、5,461 个测试）。当前提交的 hosted CI 已完成六阶段 V&V 与 Node 兼容矩阵，CodeQL 也已通过。
 
 ### 变更边界
 
 - `docs:check` 是独立的维护者入口，负责文档链接、脚本、CLI 示例和状态登记的一致性。
 - 文档总览是跨主题导航的唯一入口；README、贡献指南、GitHub 契约和 V&V 手册只引用它，不复制第二份目录。
 - 状态登记和历史残余分别承担当前计划索引与未闭合边界说明；hosted run 只证明绑定的提交，不回填后续 HEAD。
-- 本轮没有改变本体事实、运行时语义或公共 API；文档变更仍按检查入口、导航契约和证据登记三个责任单元审查。
+- 本轮按三个责任单元审查：changed-file 映射与接受 / 拒绝测试、P1-D 本体事实同步、文档与证据登记；每个单元均可独立回滚。
 
 ## [2.1.1] - 2026-12-24
 

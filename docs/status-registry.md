@@ -36,7 +36,7 @@
 ## 实施与残余说明（计划 1）
 
 - Wave 1 工作包（P0-A 证据 / 报告完整性、P0-B CI/CD provenance、P0-C 运行时边界、P1-D 测试资产、P1-E 分析 / restore 语义、P1-F 公共契约、P2-G 性能实验、P2-H 文档 / 本体）已在本地工作树实施，证据见 [改进计划 1](improvement-plan-1-adaptive-cook.md) 的本地实施与验收记录及工作包专属测试；同一次连续六阶段链已通过（`2026-12-18T20-00-06-498Z`，ACCEPTED，16/16 criteria）。
-- 最近已完成验证的基线提交为 `6de35ad2a17cc277b3a7245d925e1e3134283a49`：hosted CI（run `51593275176`）与 CodeQL（run `51593275045`）均已成功，Node 22.18.0 / 24 / 24.11.0 / 26 兼容矩阵和六阶段 V&V 均通过。CD run `51592241750` 对应前一提交 `ef9f54ba805e9711bb34cbb8f9a19ed1dc95a9bf`，不作为该基线的发布证明；后续 HEAD 改动需在目标 SHA 上重新运行 hosted CI，release workflow 与 heavy 真实语料基准仍未覆盖。
+- 最近已完成验证的基线提交为 `34dd2b1d3537e75d06d3af427f31d398cec3b793`：hosted CI（run `51603637441`）与 CodeQL（run `51603637331`）均已成功，Node 22.18.0 / 24 / 24.11.0 / 26 兼容矩阵和六阶段 V&V 均通过。最近的 CD run `51595373782` 对应更早提交 `6de35ad2a17cc277b3a7245d925e1e3134283a49`，不作为该基线的发布证明；后续 HEAD 改动需在目标 SHA 上重新运行 hosted CI，release workflow 与 heavy 真实语料基准仍未覆盖。
 
 ## 相关记录与契约
 
