@@ -823,7 +823,7 @@ describe("tier planning and telemetry", () => {
     );
   });
 
-  it("maps changed files deterministically by path, stem and source token", () => {
+  it("maps changed files deterministically by normalized path, stem and source token", () => {
     const root = makeTempDir();
     const testFile = "packages/verification/src/vv/target.test.ts";
 
@@ -836,10 +836,10 @@ describe("tier planning and telemetry", () => {
     expect(
       selectChangedTestFiles(
         [
-          "packages/verification/src/vv/target.ts",
-          "packages/verification/src/vv/target.test.ts",
+          " packages\\\\verification\\\\src\\\\vv\\\\target.ts ",
+          " ./packages/verification/src/vv/target.test.ts ",
         ],
-        [testFile, "packages/verification/src/vv/other.test.ts"],
+        [` ./${testFile} `, "packages/verification/src/vv/other.test.ts"],
         { repoRoot: root }
       )
     ).toEqual([testFile]);

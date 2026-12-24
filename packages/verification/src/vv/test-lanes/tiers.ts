@@ -115,7 +115,7 @@ export function getTierDefinition(tier: string | null | undefined) {
 }
 
 function normalizeRepoPath(value: string) {
-  let normalized = value.replaceAll("\\", "/");
+  let normalized = value.trim().replaceAll("\\", "/");
 
   while (normalized.startsWith("./")) {
     normalized = normalized.slice(2);
@@ -187,6 +187,7 @@ export function selectChangedTestFiles(
   const discovered = [...new Set(discoveredTestFiles.map(normalizeRepoPath))]
     .filter(Boolean)
     .sort(compareText);
+  const discoveredSet = new Set(discovered);
   const selected = new Set<string>();
   const contents = new Map<string, string | null>();
 
@@ -211,7 +212,7 @@ export function selectChangedTestFiles(
     }
 
     if (isTestFile(changed)) {
-      if (discovered.includes(changed)) {
+      if (discoveredSet.has(changed)) {
         selected.add(changed);
       }
 
