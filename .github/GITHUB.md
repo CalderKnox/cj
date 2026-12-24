@@ -4,7 +4,7 @@
 
 - **人**从这里进入：报告问题、提交 PR、了解支持与安全流程。
 - **机器**从这里执行：`pnpm vv` 六阶段证据链、CodeQL、依赖审查、发布与来源证明。
-- **事实**仍归原有 owner：命令看 [README](../README.md)，代理工作流看 [AGENTS.md](../AGENTS.md)，语义事实看 [ontology/README.md](../ontology/README.md)。本目录若与它们冲突，以它们为准并修正本目录。
+- **事实**仍归原有 owner：命令看 [README](../README.md)，跨主题导航看 [文档总览](../docs/README.md)，代理工作流看 [AGENTS.md](../AGENTS.md)，语义事实看 [ontology/README.md](../ontology/README.md)。本目录若与它们冲突，以它们为准并修正本目录。
 
 ---
 
@@ -58,6 +58,7 @@
 | 事实 | 唯一 owner | 本目录如何引用 |
 | --- | --- | --- |
 | CLI、命令、目录结构、pass 安全边界 | [README.md](../README.md) | 文档只链接，不复制命令清单 |
+| 文档层级、阅读路径、当前与历史材料的边界 | [docs/README.md](../docs/README.md) | 文档只链接，不重复建立第二份目录 |
 | CLI 模式与选项组合；选项定义与适用模式 | [docs/cli.md](../docs/cli.md)；`packages/cj/src/cli/options.ts` 的 `OPTION_SPECS` | 文档只链接，不复制选项清单 |
 | 代理工作流与任务入口 | [AGENTS.md](../AGENTS.md) | PR 引用其章节 |
 | 模块、pass、lane、不变量的语义事实 | [`ontology/`](../ontology/README.md) | 变更时同步 `ontology/facts/cj-facts.ttl` 并复跑检查 |
@@ -75,7 +76,7 @@
 
 | 当你改变… | 必须同时更新… | 验证 |
 | --- | --- | --- |
-| `package.json` 脚本 | `README.md` 命令章节 | `packages/verification/src/docs-sync.test.ts`：文档只提到存在的 `pnpm` 脚本、`cj` 命令示例可解析、反引号仓库路径存在。`check/documentation` 的扫描根由 `packages/verification/src/vv/config.ts` 的 `docs.roots` 给出，包含 `.github` |
+| `package.json` 脚本 | `README.md` 命令章节与必要的文档入口 | `pnpm docs:check` 或 `packages/verification/src/docs-sync.test.ts`：文档只提到存在的 `pnpm` 脚本、`cj` 命令示例可解析、反引号仓库路径存在。`check/documentation` 的扫描根由 `packages/verification/src/vv/config.ts` 的 `docs.roots` 给出，包含 `.github` |
 | Node / pnpm 版本 | `.github/actions/setup-environment/action.yml`（权威）与 `reusable-ci.yml` 的默认输入 | 一次 PR 的 CI |
 | V&V 阶段名或数量 | `reusable-ci.yml` 的 `gate.matrix.include`、`ontology/facts/cj-facts.ttl` | 阶段集合与顺序由 `packages/verification/src/vv/stage-order.json` 定义；`assert-stage.mjs` 从中读取文件名，无需手改。matrix 与本体事实没有机器校验 |
 | lane 数量、测试下限或阈值 | `packages/verification/src/vv/config.ts` 的 `DEFAULT_CONFIG`、`packages/verification/src/vv/config.json`、`ontology/facts/cj-facts.ttl` | `packages/verification/src/vv.test.ts` 与本体 INV-6 各自固定一侧的 lane 计数，不互相对照；改动 `packages/verification/src/vv/baselines/`、`packages/verification/src/vv/config.json`、`packages/verification/src/vv/config.ts` 或 `packages/verification/src/analysis/loc-budget.test.ts` 必须有 PR 描述理由（见 §4）；`DEFAULT_CONFIG` 中的默认阈值也在该检查内，除 `packages/verification/src/analysis/loc-budget.test.ts` 外，`packages/verification/src/vv/baselines/` 之外的 golden 不在该检查内；测试下限变更需同步 `packages/verification/src/vv.test.ts` 与 `ontology/facts/cj-facts.ttl`；不要在本目录重复这些数字 |

@@ -87,7 +87,7 @@ pnpm build
 
 # 完整六阶段（默认 strict）
 node packages/verification/dist/vv/cli.js all
-npm run vv
+pnpm vv
 
 # 单独运行某一阶段（写入新的证据目录）
 node packages/verification/dist/vv/cli.js detect
@@ -101,7 +101,7 @@ node packages/verification/dist/vv/cli.js accept
 
 # 生成 / 刷新检测基线
 node packages/verification/dist/vv/cli.js detect --update-baseline
-npm run vv:baseline
+pnpm vv:baseline
 
 # 机器可读摘要
 node packages/verification/dist/vv/cli.js all --json

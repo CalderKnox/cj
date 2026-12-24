@@ -12,7 +12,7 @@
 
 ## 1. 开始之前
 
-- 先读 [README](../README.md) 了解概览、命令与各 pass 的安全边界；CLI 模式与选项组合规则见 [`docs/cli.md`](../docs/cli.md)，选项定义以 `packages/cj/src/cli/options.ts` 的 `OPTION_SPECS` 为准。
+- 先读 [文档总览](../docs/README.md) 选择阅读路径，再读 [README](../README.md) 了解概览、命令与各 pass 的安全边界；CLI 模式与选项组合规则见 [`docs/cli.md`](../docs/cli.md)，选项定义以 `packages/cj/src/cli/options.ts` 的 `OPTION_SPECS` 为准。
 - 改架构、变换、分析层、引擎、rebuild/restore/clean 或 V&V 之前，读 [AGENTS.md](../AGENTS.md) 并查询 [ontology](../ontology/README.md)。
 - 安全问题不要开公开 issue，见 [SECURITY.md](./SECURITY.md)。
 - 行为准则见 [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)；使用问题先看 [SUPPORT.md](./SUPPORT.md) 的文档地图。
@@ -56,6 +56,7 @@
 
 | 内容 | Owner | 不要写在哪里 |
 | --- | --- | --- |
+| 文档层级、阅读路径、当前与历史材料的边界 | [`docs/README.md`](../docs/README.md) | README / CHANGELOG |
 | 产品能力、命令入口、目录结构、pass 安全边界 | `README.md` | AGENTS / 本文件 |
 | CLI 模式与选项组合；选项定义与适用模式 | `docs/cli.md`；`packages/cj/src/cli/options.ts` 的 `OPTION_SPECS` | AGENTS / 本文件 |
 | 代理与开发者工作流、任务入口 | `AGENTS.md` | README |

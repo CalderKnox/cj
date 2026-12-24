@@ -21,6 +21,7 @@
 | 目的 | 命令 | 是否写入受版本控制文件 | 结论边界 |
 | --- | --- | --- | --- |
 | 检查工作树与补丁 | `git status --short --branch`、`git diff --check HEAD` | 否 | 只能发现状态与已跟踪补丁的空白错误；未跟踪文件仍需单独处理 |
+| 检查文档一致性 | `pnpm docs:check` | 否 | 检查 Markdown 中引用的脚本、CLI 示例、仓库路径和计划状态，不替代完整测试或 V&V |
 | 检查源码 / 配置格式、lint 与类型 | `pnpm format:check`、`pnpm lint`、`pnpm typecheck` | 否 | 只覆盖源码 / 配置静态门禁，不替代 V&V；不检查 Markdown |
 | 检查测试与构建 | `pnpm test`、`pnpm build` | 仅生成被忽略的 `dist` 等产物 | 证明本地测试 / 构建，不证明 hosted CI |
 | 运行仓库验收 | `pnpm vv` | 生成 `.vv/` 证据并重建被忽略的 `dist` | 只有同一 runId 的六阶段链可作为本地验收依据，不能证明 hosted CI 或外部 provenance |
@@ -112,7 +113,7 @@
 
 ## 8. 运行前后检查清单
 
-1. 确认目标提交与工作树状态；需要验收时先提交变更并确保工作树干净。
+1. 确认目标提交与工作树状态；需要验收时先提交变更并确保工作树干净。若改动 Markdown、README 或脚本文档，先运行 `pnpm docs:check`。
 2. 确认 Node / pnpm / `open-ontologies` 可用（非 Linux x86_64 需设置 `OPEN_ONTOLOGIES_BIN` 或 `check.ontology.binary`）；确认当前 Node 在声明支持范围（22.18.0 / 24.11.0 / 24 / 26）内；配置与语料未被无意修改。
 3. 运行完整 `pnpm vv`（或 CI 对应路径），记录 runId；需要运行时证据时同时运行 `pnpm engine:verify`。若使用 tier / coverage 检查，先确认 `@vitest/coverage-v8` 已安装，否则 coverage 证据按失败关闭。
 4. 检查六阶段状态、lane 结果、遥测、criteria / requirements 与失败归因；保留完整证据目录（含失败时的 `aborted.json`）。

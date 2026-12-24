@@ -21,6 +21,7 @@
 - [ ] 本地 `pnpm vv` 通过。
   - run id：`________`
   - 关键阶段：`detect / test / verify / evaluate / confirm / accept`
+- [ ] 若改动 Markdown、README 或文档链接，`pnpm docs:check` 通过。
 - [ ] 新增或修改的测试在失败时会真正失败（不是只覆盖 happy path）。
 - [ ] 若涉及 engine：测试执行了真实 quickjs-wasi，未使用 mock。
 

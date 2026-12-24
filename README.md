@@ -5,7 +5,7 @@
 - **不能执行输入**：用 `--analyze` 解释程序行为，或用 `--rebuild` 生成静态候选。两者都不提供运行时等价证据。
 - **允许重放输入**：默认 `--clean` 对变更候选检查静态契约、比较运行时行为并检查新增 lint 诊断。结论只覆盖[实际观测到的行为](docs/engine-verification.md)。
 
-[使用](#使用) · [如何解读结果](#如何解读结果) · [已知限制](#已知限制) · [架构与工程实践](#架构与工程实践) · [文档决策地图](#文档决策地图) · [升级说明](CHANGELOG.md#unreleased)
+[使用](#使用) · [如何解读结果](#如何解读结果) · [已知限制](#已知限制) · [架构与工程实践](#架构与工程实践) · [文档总览](docs/README.md) · [升级说明](CHANGELOG.md#unreleased)
 
 ## 使用
 
@@ -110,6 +110,8 @@ cj 用 Babel 的抽象语法树表示源码，结合绑定关系、数据流和�
 
 日常开发先跑相关测试，用 `pnpm check` 检查格式和静态规则，再用 `pnpm vv` 验证完整证据链。[可复用 CI](.github/workflows/reusable-ci.yml) 运行同一套六阶段 V&V 并上传证据。语料、配置和证据绑定规则见 [V&V 规范](docs/verification-validation.md)。
 
+文档按“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”组织。需要跨主题导航时从[文档总览](docs/README.md)开始，避免把历史计划当成当前能力说明。
+
 ## 目录结构
 
 仓库是 pnpm workspace 上的 TypeScript monorepo。包边界不是目录改名：包之间的 `@cj/*` 依赖在各包 `package.json` 中声明（发布包 `cj` 把它们列在 `devDependencies`，构建时打包进 `dist/`），由 TypeScript project references 按拓扑顺序构建，并通过 `@cj/*` 导入形成单向依赖（由 `packages/verification/src/source-layout.test.ts` 的“keeps package dependencies one-way”用例强制：engine 与 core 不导入任何 workspace 包）：
@@ -180,6 +182,7 @@ pnpm exec lefthook install
 # 格式化与 lint
 pnpm format                                           # 格式化 packages/*/src、scripts、package.json 与 tsconfig*.json
 pnpm format:check                                     # 检查上述文件的格式；`pnpm vv` 的 check/format lane 还覆盖 README.md、docs 与其余配置
+pnpm docs:check                                       # 只运行文档链接、脚本、命令和状态登记检查
 pnpm lint                                             # lint packages/*/src 和 scripts
 pnpm check                                            # Ultracite 预设检查
 pnpm fix                                              # Ultracite 预设自动修复
@@ -208,6 +211,8 @@ CLI 模式的完整列表、选项组合、模式 × 选项兼容规则与示例
 门禁配置由 `packages/verification/src/vv/config.ts` 提供，仓库覆盖项位于 `packages/verification/src/vv/config.json`。 `validate/rebuild` 与 `validate/restore` 共用 `packages/verification/src/vv/validate/adjudication.ts` 的裁决证据断言，避免两个 lane 对同一审计契约产生漂移。
 
 ## 文档决策地图
+
+跨主题阅读从[文档总览](docs/README.md)开始。它按用户目标、架构契约、验证门禁和历史计划分层，当前事实以源码、测试和本体证据为准。
 
 | 需要做的决定 | 首读 | 进一步核对 |
 | --- | --- | --- |
