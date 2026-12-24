@@ -182,7 +182,7 @@
 
 `pnpm engine:verify` 先构建，再由 `packages/verification/src/engine/report.ts` 输出 JSON 证据；字段以该文件为准。
 
-- **严格报告校验（P0-A）**：`verifyEngineReport()` / `assertValidEngineReport()` 独立校验 `schemaVersion`、已知字段集合、probe digest 重算、重复 probe ID、SHA-256 格式（`environmentHash` / `configHash` / `probeSetHash` / `digest`）、非负整数计数、determinism 规范化完整结果集合、differential 精确共享 probe ID / category 集合、缺失或 `skipped` runtime 拒绝、proof-obligation 元数据、`groups` 计数与 `proofObligations` 失败状态、`integrity` 元数据与顶层 digest；`determinism: "pass"` 必须存在与 quickjs 匹配的 repetition 报告；报告渲染或解析不再充当验证。测试：`packages/verification/src/engine/improvement-p0a-report.test.ts`。
+- **严格报告校验（P0-A）**：`verifyEngineReport()` / `assertValidEngineReport()` 独立校验 `schemaVersion`、已知字段集合、probe digest 重算、重复 probe ID、SHA-256 格式（`environmentHash` / `configHash` / `probeSetHash` / `digest`）、非负整数计数、determinism 规范化完整结果集合、differential 精确共享 probe ID / category 集合、缺失或 `skipped` runtime 拒绝、proof-obligation 元数据、`groups` 计数与 `proofObligations` 失败状态、`integrity` 元数据与顶层 digest；`determinism: "pass"` 必须存在与 quickjs 匹配的 repetition 报告；显式 `expectedProbeSetHash` / `expectedConfigHash` / `expectedEnvironmentHash` 锚点即使报告状态为 `fail` 也不能接受对应的 `null` hash；报告渲染或解析不再充当验证。测试：`packages/verification/src/engine/improvement-p0a-report.test.ts`。
 - **未签名完整性边界（P0-A）**：报告与 summary 写入 `UNSIGNED_INTEGRITY_NOTICE` / `INTEGRITY_METADATA`（`algorithm: "sha256"`、`signed: false`、`consistencyOnly: true`、`authenticity: "none"`），明确未签名 SHA-256 只能检测内部不一致与部分篡改，不能抵御可重写全部文件并重算哈希的攻击者；真实性需要签名或外部 provenance。
 - **结构化失败**：sandbox 创建、repeat runtime 创建与异常 disposal 失败记录在结构化 `failures` 中而不是崩溃；报告原子写入使用同目录随机 `O_EXCL` 临时文件（0600）、fsync、rename 与目录 fsync。
 - 顶层 `environment` 比较两个运行时的环境源码哈希；

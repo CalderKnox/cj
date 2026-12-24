@@ -637,6 +637,39 @@ describe("engine evidence generation and standalone verifier", () => {
     expect(evidence.digest).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it("rejects null top-level hashes when an external anchor is supplied", async () => {
+    const create = async () => {
+      throw new Error("sandbox unavailable");
+    };
+    const result = await generateEngineEvidence(
+      makeDeps({
+        create: create as unknown as typeof createSandbox,
+      })
+    );
+    const evidence = result.evidence as Record<string, unknown>;
+
+    expect(result.status).toBe("fail");
+    expect(evidence.probeSetHash).toBeNull();
+    expect(evidence.environmentHash).toBeNull();
+    expect(evidence.configHash).toBeNull();
+    expect(verifyEngineReport(evidence).ok).toBe(true);
+
+    const anchored = verifyEngineReport(evidence, {
+      expectedProbeSetHash: PROBE_SET_HASH,
+      expectedConfigHash: CONFIG_HASH,
+      expectedEnvironmentHash: ENVIRONMENT_HASH,
+    });
+
+    expect(anchored.ok).toBe(false);
+    expect(anchored.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "probeSetHash" }),
+        expect.objectContaining({ id: "configHash" }),
+        expect.objectContaining({ id: "environmentHash" }),
+      ])
+    );
+  });
+
   it("generates verifiable evidence from real sandboxes", async () => {
     const result = await generateEngineEvidence();
 

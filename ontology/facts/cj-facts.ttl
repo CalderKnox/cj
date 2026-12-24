@@ -3764,6 +3764,14 @@ cj:unsignedEvidenceConsistencyInvariant a cj:Invariant ;
     cj:verifiedBy cj:testAcceptanceLane ;
     cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc , cj:historicalResidualsDoc .
 
+cj:engineReportExternalAnchorInvariant a cj:Invariant ;
+    rdfs:label "explicit engine report anchors reject missing hashes"@en ;
+    rdfs:comment "engine 报告的显式 expectedProbeSetHash / expectedConfigHash / expectedEnvironmentHash 是强绑定：即使报告状态为 fail，对应顶层 hash 为 null 也必须拒绝；未提供外部锚点时，执行在产生 hash 前失败的报告仍可保留 null，并继续按失败状态验证。"@zh ;
+    cj:sourceFile "packages/verification/src/engine/report.ts" ;
+    cj:evidence "packages/verification/src/engine/improvement-p0a-report.test.ts covers accepted unanchored failure evidence and refusal of null top-level hashes under explicit probe-set, config and environment anchors" ;
+    cj:verifiedBy cj:testAcceptanceLane ;
+    cj:documentedIn cj:engineVerificationDoc , cj:verificationValidationDoc .
+
 cj:analysisNoUnboundConclusionInvariant a cj:Invariant ;
     rdfs:label "analysis incomplete or unbound evidence cannot prove conclusions"@en ;
     rdfs:comment "任何 limitation、截断、未绑定外部证据或矛盾都不得报告 complete；未绑定 trace / dynamic 不得支持强语义结论或矛盾裁决。trace 仅携带非空且匹配的 sourceHash 才绑定（AST / File / Program 输入须显式 options.sourceHash），预归一化 trace 重新计算绑定并拒绝伪造 bound；dynamic-taint capability 依赖绑定 trace；未绑定 dynamic 不产生 contradiction findings 或计数；矛盾 / opaque 约束阻止全局 deductions。"@zh ;

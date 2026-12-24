@@ -1308,6 +1308,11 @@ function validateTopLevelHashes(
     environmentHash: options.expectedEnvironmentHash,
     configHash: options.expectedConfigHash,
   };
+  const required: Record<(typeof keys)[number], boolean> = {
+    probeSetHash: options.expectedProbeSetHash !== undefined,
+    environmentHash: options.expectedEnvironmentHash !== undefined,
+    configHash: options.expectedConfigHash !== undefined,
+  };
 
   for (const key of keys) {
     const value: unknown = Reflect.get(document, key);
@@ -1324,10 +1329,8 @@ function validateTopLevelHashes(
 
     if (
       expectedValue !== undefined &&
-      value !== null &&
-      isSha256Hex(value) &&
-      expectedValue !== undefined &&
-      value !== expectedValue
+      ((value === null && required[key]) ||
+        (value !== null && value !== expectedValue))
     ) {
       issues.push({
         id: key,
@@ -2113,9 +2116,7 @@ export async function generateEngineEvidence(
   };
 
   const evidence = { ...body, digest: hashJson(body) };
-  const verification = verifyEngineReport(evidence, {
-    expectedProbeSetHash: PROBE_SET_HASH,
-  });
+  const verification = verifyEngineReport(evidence);
 
   if (!verification.ok) {
     const fallback = failureEvidence([
