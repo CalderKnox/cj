@@ -70,11 +70,13 @@ describe("mergeDeclarationAndAssignment: var", () => {
 
   it("does not touch assignments inside nested functions", () => {
     const code = "var a; function g() { a = 1; }";
+
     expect(transform(code)).toBe("var a; function g() { a = 1; }");
   });
 
   it("does not merge when the name resolves to a shadowing binding", () => {
     const code = "var a; { let a; a = f(); }";
+
     expect(transform(code)).toBe("var a; { let a; a = f(); }");
   });
 
@@ -107,9 +109,11 @@ describe("mergeDeclarationAndAssignment: var", () => {
     })()`;
 
     expect(execute(code)).toEqual({ ok: true, value: "b,a|3|2" });
+
     expectSameSemantics(code);
 
     const output = transform(code);
+
     expect(output).toContain(
       'log.push("b"); var b = 2; log.push("a"); var a = 3;'
     );
@@ -361,6 +365,7 @@ describe("mergeDeclarationAndAssignment: semantics", () => {
     })()`;
 
     const output = expectSameSemantics(code);
+
     expect(normalize(output)).toContain("with (o) { var x = 1; }");
   });
 

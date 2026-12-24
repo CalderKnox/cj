@@ -94,7 +94,7 @@ export interface DataflowFinding {
  * - `accessPath` 在字段写入时可能跨节点重复，数据流本身按 `bindingKey`
  *   工作，保留 `accessPath` 仅供消费者使用。
  *
- * @param {object} index `extractReferences()` 返回的引用索引
+ * @param {object} index - `extractReferences()` 返回的引用索引
  * @returns {DefinitionSite[]}
  */
 export function collectDefinitions(
@@ -149,7 +149,7 @@ export function collectDefinitions(
  *   references?: object | null,
  *   definitions?: DefinitionSite[],
  *   maxIterations?: number,
- * }} [options] 可复用已提取的引用索引与定义表
+ * }} [options] - 可复用已提取的引用索引与定义表
  * @returns {ReachingDefinitionsResult}
  */
 export function analyzeReachingDefinitions(
@@ -211,7 +211,7 @@ export function analyzeReachingDefinitions(
  *   references?: object | null,
  *   definitions?: DefinitionSite[],
  *   maxIterations?: number,
- * }} [options] 可复用已提取的引用索引与定义表
+ * }} [options] - 可复用已提取的引用索引与定义表
  * @returns {LivenessResult}
  */
 export function analyzeLiveness(

@@ -431,6 +431,7 @@ describe("stable serialization and execution harness", () => {
 
     const value: CircularValue = { name: "root" };
     value.self = value;
+
     expect(describeValue(value)).toBe('{name:"root",self:[Circular]}');
   });
 
@@ -444,6 +445,7 @@ describe("stable serialization and execution harness", () => {
     expect(ok.logs).toEqual(['log: "hello" 2']);
 
     const timeout = execute("while (true) {}", { timeoutMs: 20 });
+
     expect(timeout.ok).toBe(false);
     expect(timeout.timedOut).toBe(true);
   });
@@ -522,6 +524,7 @@ describe("corpus loading", () => {
     );
 
     const corpus = await loadCorpus({ file, cwd: dir });
+
     expect(corpus.cases).toHaveLength(2);
 
     fs.writeFileSync(
@@ -531,6 +534,7 @@ describe("corpus loading", () => {
         { id: "dup", code: "2;" },
       ])
     );
+
     await expect(loadCorpus({ file, cwd: dir })).rejects.toThrow(
       "Duplicate corpus case id"
     );
@@ -557,9 +561,13 @@ describe("config loading", () => {
     });
 
     expect(() => validateConfig(invalid)).toThrow("strict must be a boolean");
+
     invalid.strict = true;
+
     expect(() => validateConfig(invalid)).toThrow("schemaVersion must be 1");
+
     invalid.schemaVersion = 1;
+
     expect(validateConfig(invalid)).toBe(invalid);
   });
 
@@ -572,16 +580,19 @@ describe("config loading", () => {
     );
 
     const loaded = loadConfig({ file, cwd: dir });
+
     expect(loaded.config.strict).toBe(false);
     expect(loaded.config.verify.differential).toBe(false);
     expect(loaded.config.detect.baseline.enabled).toBe(true);
 
     fs.writeFileSync(file, JSON.stringify({ strict: "yes" }));
+
     expect(() => loadConfig({ file, cwd: dir })).toThrow(
       "strict must be a boolean"
     );
 
     fs.writeFileSync(file, JSON.stringify({ unknownKey: true }));
+
     expect(() => loadConfig({ file, cwd: dir })).toThrow("Unknown config key");
 
     // The output-lint lane reads this knob; it must survive config validation.
@@ -589,13 +600,16 @@ describe("config loading", () => {
       file,
       JSON.stringify({ check: { outputLint: { residueLimit: 3 } } })
     );
+
     expect(
       loadConfig({ file, cwd: dir }).config.check.outputLint?.residueLimit
     ).toBe(3);
+
     fs.writeFileSync(
       file,
       JSON.stringify({ check: { outputLint: { residueLimit: -1 } } })
     );
+
     expect(() => loadConfig({ file, cwd: dir })).toThrow(
       "config.check.outputLint.residueLimit"
     );
@@ -605,6 +619,7 @@ describe("config loading", () => {
 describe("detection stage", () => {
   it("passes a healthy transformation", async () => {
     const { results } = await runWorkflow({ stages: ["detect"] });
+
     expect(results.detect.status).toBe("pass");
     expect(results.detect.summary.findings.error).toBe(0);
   });
@@ -829,6 +844,7 @@ describe("detection stage", () => {
 describe("verification stage", () => {
   it("passes real transformations and validates declared divergence", async () => {
     const { results } = await runWorkflow({ stages: ["verify"] });
+
     expect(results.verify.status).toBe("pass");
     expect(results.verify.semantic.executed).toBe(3);
     expect(results.verify.semantic.mismatched).toBe(0);
@@ -933,6 +949,7 @@ describe("verification stage", () => {
     });
 
     const check = checksByName(results.verify, "differential")[0];
+
     expect(results.verify.status).toBe("fail");
     expect(results.verify.semantic.inconclusive).toBe(1);
 
@@ -1038,6 +1055,7 @@ describe("verification stage", () => {
 describe("evaluation stage", () => {
   it("computes metrics and passes relaxed thresholds", async () => {
     const { results } = await runWorkflow({ stages: ["verify", "evaluate"] });
+
     expect(results.evaluate.status).toBe("pass");
     expect(results.evaluate.summary.total).toBe(CASES.length);
     expect(results.evaluate.summary.features.hexLiterals?.after).toBe(0);
@@ -1069,6 +1087,7 @@ describe("evaluation stage", () => {
 
   it("fails skipped thresholds in strict mode", async () => {
     const { results } = await runWorkflow({ stages: ["evaluate"] });
+
     expect(results.evaluate.status).toBe("fail");
     expect(
       results.evaluate.thresholds.find(
@@ -1135,6 +1154,7 @@ describe("lane taxonomy", () => {
     expect(VALIDATE_LANES).toHaveLength(11);
 
     const lanes = [...CHECK_LANES, ...TEST_LANES, ...VALIDATE_LANES];
+
     expect(new Set(lanes.map((lane) => lane.id)).size).toBe(lanes.length);
     expect(CHECK_LANES.every((lane) => lane.category === "check")).toBe(true);
     expect(TEST_LANES.every((lane) => lane.category === "test")).toBe(true);
@@ -1210,9 +1230,12 @@ describe("lane taxonomy", () => {
     };
 
     const presentResult = await runWithSource("present.js");
+
     expect(presentResult.status).toBe("pass");
+
     for (const invalid of ["missing.js", "../outside.js", "escape.js"]) {
       const result = await runWithSource(invalid);
+
       expect(result.status).toBe("fail");
       expect(result.findings).toContainEqual(
         expect.objectContaining({ code: "ontology-source-file-invalid" })
@@ -1436,6 +1459,7 @@ describe("evidence chain", () => {
 
     const before = computePayloadHash(detect);
     detect.summary.total = (detect.summary.total ?? 0) + 1;
+
     expect(computePayloadHash(detect)).not.toBe(before);
   });
 });
@@ -1801,6 +1825,7 @@ describe("acceptance stage", () => {
 
   it("accepts a fully green evidence bundle", async () => {
     const result = await runAccept(craftedContext());
+
     expect(result.verdict).toBe("ACCEPTED");
     expect(result.criteria.every((entry) => entry.status === "pass")).toBe(
       true
@@ -2101,6 +2126,7 @@ describe("acceptance stage", () => {
     ];
 
     const result = await runAccept(ctx);
+
     expect(
       result.criteria.find((entry) => entry.id === "clean.output-lint")?.status
     ).toBe("fail");
@@ -2120,6 +2146,7 @@ describe("acceptance stage", () => {
     ];
 
     const result = await runAccept(ctx);
+
     expect(
       result.criteria.find((entry) => entry.id === "clean.acceptance")?.status
     ).toBe("fail");
@@ -2143,6 +2170,7 @@ describe("acceptance stage", () => {
     ];
 
     const result = await runAccept(ctx);
+
     expect(
       result.criteria.find((entry) => entry.id === "clean.equivalence")?.status
     ).toBe("fail");
@@ -2358,6 +2386,7 @@ describe("CLI end-to-end", () => {
     expect(code).toBe(0);
 
     const summary = JSON.parse(io.stdoutText());
+
     expect(summary.verdict).toBe("ACCEPTED");
     expect(Object.keys(summary.stages)).toEqual(STAGE_ORDER);
 
@@ -2375,6 +2404,7 @@ describe("CLI end-to-end", () => {
     }
 
     const second = makeIo();
+
     await expect(
       runVvCli(["all", "--out", outDir], second, depsFor(cwd))
     ).resolves.toBe(2);
@@ -2384,17 +2414,20 @@ describe("CLI end-to-end", () => {
   it("confirms and accepts an existing evidence directory", async () => {
     const cwd = prepareCwd();
     const outDir = path.join(cwd, "run");
+
     await expect(
       runVvCli(["all", "--out", outDir], makeIo(), depsFor(cwd))
     ).resolves.toBe(0);
 
     const acceptIo = makeIo();
+
     await expect(
       runVvCli(["accept", "--out", outDir, "--json"], acceptIo, depsFor(cwd))
     ).resolves.toBe(0);
     expect(JSON.parse(acceptIo.stdoutText()).result.verdict).toBe("ACCEPTED");
 
     const confirmIo = makeIo();
+
     await expect(
       runVvCli(["confirm", "--out", outDir, "--json"], confirmIo, depsFor(cwd))
     ).resolves.toBe(0);
@@ -2404,6 +2437,7 @@ describe("CLI end-to-end", () => {
   it("rejects tampered evidence", async () => {
     const cwd = prepareCwd();
     const outDir = path.join(cwd, "run");
+
     await expect(
       runVvCli(["all", "--out", outDir], makeIo(), depsFor(cwd))
     ).resolves.toBe(0);
@@ -2414,9 +2448,11 @@ describe("CLI end-to-end", () => {
     fs.writeFileSync(verifyFile, `${JSON.stringify(verify, null, 2)}\n`);
 
     const io = makeIo();
+
     await expect(
       runVvCli(["confirm", "--out", outDir, "--json"], io, depsFor(cwd))
     ).resolves.toBe(1);
+
     const { result } = JSON.parse(io.stdoutText());
     const check = findCheck(result.checks, "payload-integrity");
 
@@ -2426,6 +2462,7 @@ describe("CLI end-to-end", () => {
   it("returns a usage error when no evidence exists", async () => {
     const cwd = prepareCwd();
     const io = makeIo();
+
     await expect(runVvCli(["accept"], io, depsFor(cwd))).resolves.toBe(2);
     expect(io.stderrText()).toContain("no evidence run found");
   });

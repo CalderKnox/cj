@@ -53,6 +53,7 @@ async function expectPropertyFailure<T>(promise: Promise<unknown>) {
     await promise;
   } catch (error) {
     expect(error).toBeInstanceOf(PropertyFailureError);
+
     // SAFETY: the instanceof check above establishes the harness failure type; the report is serialized evidence.
     return (error as PropertyFailureError<T>).report;
   }
@@ -475,9 +476,11 @@ describe("property harness infrastructure", () => {
       observableDiff("value", { a: undefined }, { b: undefined })
     ).not.toBeNull();
     expect(observableDiff("value", [undefined], [null])).not.toBeNull();
+
     const sparse: unknown[] = [];
 
     sparse.length = 1;
+
     expect(observableDiff("value", sparse, [])).not.toBeNull();
     expect(observableDiff("value", new Date(1), new Date(2))).not.toBeNull();
     expect(observableDiff("value", { b: 1, a: 2 }, { a: 2, b: 1 })).toBeNull();
@@ -489,13 +492,16 @@ describe("property harness infrastructure", () => {
 
   it("compares enumerable Map fields and rejects unsupported keys", () => {
     const map = Object.assign(new Map(), { x: 1, y: 2 });
+
     expect(
       observableDiff("map", map, Object.assign(new Map(), { y: 2, x: 1 }))
     ).toBeNull();
     expect(
       observableDiff("map", map, Object.assign(new Map(), { x: 2, y: 2 }))
     ).not.toBeNull();
+
     const unsupported = Object.assign(new Map(), { [Symbol("x")]: 1 });
+
     expect(observableDiff("map", unsupported, unsupported)).toContain(
       "unable to compare"
     );

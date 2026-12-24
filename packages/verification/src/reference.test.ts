@@ -87,6 +87,7 @@ describe("string/constant array resolution", () => {
   ] as const) {
     it(title, () => {
       const code = source;
+
       expect(transform(code)).toBe(code);
     });
   }
@@ -99,6 +100,7 @@ describe("string/constant array resolution", () => {
     })()`;
 
     const output = deobfuscate(code);
+
     expect(execute(output)).toEqual(execute(code));
     expect(normalize(output)).toContain('return i === 0 ? "x" : "y"');
   });
@@ -133,37 +135,45 @@ describe("object constant pool resolution", () => {
 
   it("does not resolve missing / inherited properties", () => {
     const code = "const pool = {}; use(pool.toString);";
+
     expect(transform(code)).toBe(code);
   });
 
   it("does not resolve when the object is mutated", () => {
     const code = "const pool = { a: 1 }; pool.a = 2; use(pool.a);";
+
     expect(transform(code)).toBe(code);
   });
 
   it("does not resolve when the object escapes", () => {
     const code = "const pool = { a: 1 }; consume(pool); use(pool.a);";
+
     expect(transform(code)).toBe(code);
   });
 
   it("does not resolve dynamic keys", () => {
     const code = "const pool = { a: 1 }; use(pool[key]);";
+
     expect(transform(code)).toBe(code);
   });
 
   it("does not resolve accessors or spread objects", () => {
     const getter = "const pool = { get a() { return 1; } }; use(pool.a);";
+
     expect(transform(getter)).toBe(getter);
 
     const spread = "const pool = { ...rest }; use(pool.a);";
+
     expect(transform(spread)).toBe(spread);
   });
 
   it("does not resolve reads before the table is initialized", () => {
     const array = 'var first = table[0]; var table = ["x"];';
+
     expect(transform(array)).toBe(array);
 
     const object = "var first = pool.a; const pool = { a: 1 };";
+
     expect(transform(object)).toBe(object);
   });
 });
@@ -181,6 +191,7 @@ describe("literal tables: per-reference resolution", () => {
   it("does not fold tables containing function-valued properties", () => {
     const code =
       "const pool = { f: function () { return 1; }, a: 2 }; use(pool.f, pool.a);";
+
     expect(transform(code)).toBe(code);
   });
 
@@ -234,6 +245,7 @@ describe("literal tables: per-reference resolution", () => {
 
   it("does not fold object tables with a __proto__ definition", () => {
     const code = "const pool = { __proto__: null, a: 1 }; use(pool.a);";
+
     expect(transform(code)).toBe(code);
   });
 

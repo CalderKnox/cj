@@ -32,7 +32,7 @@ export function isTestProcess() {
 /**
  * 在非测试进程中拒绝测试专用钩子。
  *
- * @param {string} name 钩子选项名（如 `__forceContractFailure`）
+ * @param {string} name - 钩子选项名（如 `__forceContractFailure`）
  * @returns {void}
  */
 export function assertTestHookAllowed(name: string) {

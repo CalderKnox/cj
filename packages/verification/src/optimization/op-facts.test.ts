@@ -560,6 +560,7 @@ describe("analysis facts · soundness guards", () => {
     const staticProof = staticFacts.queryConstant(staticRead);
 
     expect(staticProof.result).toBe(FACT_RESULTS.PROVEN);
+
     const againstProof = required(
       staticFacts.recordEvidence(staticRead, {
         source: "external",
@@ -582,6 +583,7 @@ describe("analysis facts · soundness guards", () => {
     );
 
     expect(matching.result).toBe(FACT_RESULTS.PROVEN);
+
     const conflicting = required(
       sameFacts.recordEvidence(sameRead, { source: "same", value: 9 }),
       "conflicting evidence"
@@ -599,6 +601,7 @@ describe("analysis facts · soundness guards", () => {
     const read = firstReadOf(programPath, "x");
 
     expect(facts.queryConstant(read).value).toBe(9);
+
     facts.recordEvidence(read, { source: "old", value: 9 });
 
     programPath.traverse({
@@ -610,6 +613,7 @@ describe("analysis facts · soundness guards", () => {
     facts.advance();
 
     expect(facts.queryConstant(read).value).toBe(7);
+
     const current = required(
       facts.recordEvidence(read, { source: "current", value: 7 }),
       "current evidence"
@@ -629,6 +633,7 @@ describe("analysis facts · soundness guards", () => {
 
     expect(before.result).toBe(FACT_RESULTS.PROVEN);
     expect(facts.checkSource(null)).toBe(false);
+
     const mismatch = required(facts.consume(before), "mismatch fact");
 
     expect(mismatch.result).toBe(FACT_RESULTS.UNKNOWN);
@@ -734,6 +739,7 @@ describe("analysis facts · soundness guards", () => {
     const reads = factsReadsOf(programPath, "x");
 
     expect(reads).toHaveLength(2);
+
     const first = facts.queryConstant(required(reads[0], "first read"));
     const second = facts.queryConstant(required(reads[1], "second read"));
 

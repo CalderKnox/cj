@@ -27,6 +27,7 @@ const addedOf: (value: DecodedValue) => DecodedRecord = (value) =>
 describe("own property descriptor observation", () => {
   it("distinguishes an array with extra keys from an ordinary array", async () => {
     const report = await verifyEquivalence("[]", "Object.assign([], { x: 1 })");
+
     expect(report.original.truncated).toBe(false);
     expect(report.restored.truncated).toBe(false);
     expect(report.status).toBe("different");
@@ -38,12 +39,17 @@ describe("own property descriptor observation", () => {
         await withSandbox({ runtime, limits: LIMITS }, (sandbox) => {
           const observe = (code: string) => {
             const result = sandbox.evaluate(code);
+
             expect(result, code).toMatchObject({ ok: true, truncated: false });
+
             return describeObservable(result.value);
           };
+
           expect(observe("[1, 2]")).toBe("[1,2]");
           expect(observe("[, 2]")).toBe("[[hole],2]");
+
           const extra = observe("Object.assign([], { x: 1 })");
+
           expect(extra).toBe(observe("Object.assign([], { x: 1 })"));
           expect(extra).not.toBe(observe("Object.assign([], { x: 2 })"));
           expect(extra).not.toBe(

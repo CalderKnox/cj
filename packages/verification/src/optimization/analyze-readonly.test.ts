@@ -58,6 +58,7 @@ describe("--analyze read-only contract", () => {
       expect(streams.stderrText()).toBe("");
 
       const report = JSON.parse(streams.stdoutText());
+
       expect(report.engine).toBe("cj-insight");
       expect(streams.stdoutText()).not.toContain("EXECUTED");
     } finally {

@@ -139,6 +139,7 @@ describe("analysis facts · snapshot and target identity", () => {
     facts.advance();
 
     const stale = requiredFact(facts.consume(before));
+
     expect(stale.result).toBe(FACT_RESULTS.UNKNOWN);
     expect(stale.reasonCode).toBe(FACT_REASONS.STALE_SNAPSHOT);
 
@@ -159,6 +160,7 @@ describe("analysis facts · snapshot and target identity", () => {
     const reads = readsOf(programPath, "x");
 
     expect(reads).toHaveLength(2);
+
     const values = reads.map((read) => facts.queryConstant(read));
 
     expect(at(values, 0).result).toBe(FACT_RESULTS.PROVEN);
@@ -198,6 +200,7 @@ describe("analysis facts · unknown and contradicted", () => {
     expect(candidatesOf(ambiguous).length).toBeGreaterThan(1);
 
     const exact = facts.queryLocation({ line: 1, column: 46 });
+
     expect(exact.result).toBe(FACT_RESULTS.PROVEN);
     expect(exact.value).toBe(7);
   });

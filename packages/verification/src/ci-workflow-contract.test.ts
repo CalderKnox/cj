@@ -837,6 +837,67 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(missingScripts.stderr).toContain("Trusted CI scripts are missing");
   });
 
+  it("keeps only the setup manifest for runner post-job cleanup", () => {
+    for (const [job, checkout, step] of [
+      ["vv-trusted", ".trusted", "Remove trusted checkout"],
+      [
+        "vv-candidate",
+        ".trusted-candidate-setup",
+        "Remove trusted candidate setup checkout",
+      ],
+    ] as const) {
+      const directory = temporaryDirectory("cj-setup-post-");
+      writeFile(path.join(directory, "tracked.txt"), "candidate\n");
+      commitAll(directory);
+      const output = path.join(temporaryDirectory("cj-output-"), "output");
+      const rootPath = path.join(directory, checkout);
+      const manifest = path.join(
+        rootPath,
+        ".github/actions/setup-environment/action.yml"
+      );
+      writeFile(manifest, "name: setup\n");
+      writeFile(path.join(rootPath, ".git/HEAD"), "base\n");
+      writeFile(path.join(rootPath, "package.json"), "{}\n");
+      const script = stepRun(jobBlock(job), step);
+      const options = { cwd: directory, env: { GITHUB_OUTPUT: output } };
+      const result = runBash(script, options);
+
+      expect(result.status, result.stderr).toBe(0);
+
+      if (job === "vv-candidate") {
+        expect(git(directory, ["status", "--porcelain"])).toBe("");
+        expect(fs.existsSync(rootPath)).toBe(false);
+
+        const restore = "Restore candidate setup manifest";
+        const block = stepBlock(jobBlock(job), restore);
+
+        expect(block).toContain("always()");
+        expect(block).toContain("steps.save_setup.outputs.manifest");
+
+        const encoded = fs
+          .readFileSync(output, "utf8")
+          .trim()
+          .slice("manifest=".length);
+        const outside = temporaryDirectory("cj-outside-");
+        fs.symlinkSync(outside, rootPath, "dir");
+        const restored = runBash(stepRun(jobBlock(job), restore), {
+          cwd: directory,
+          env: { SETUP_MANIFEST: encoded },
+        });
+
+        expect(restored.status, restored.stderr).toBe(0);
+        expect(fs.readdirSync(outside)).toEqual([]);
+      }
+
+      expect(fs.readFileSync(manifest, "utf8")).toBe("name: setup\n");
+      expect(fs.readdirSync(rootPath)).toEqual([".github"]);
+
+      fs.unlinkSync(manifest);
+
+      expect(runBash(script, options).status).not.toBe(0);
+    }
+  });
+
   it("clears candidate-controlled trusted paths before base checkout", () => {
     const trusted = jobBlock("vv-trusted");
     const script = stepRun(
@@ -861,71 +922,6 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(fs.readFileSync(sentinel, "utf-8")).toBe("keep\n");
   });
 
-  it.each([
-    ["vv-trusted", "Remove trusted checkout", ".trusted"],
-    [
-      "vv-candidate",
-      "Remove trusted candidate setup checkout",
-      ".trusted-candidate-setup",
-    ],
-  ] as const)(
-    "keeps only the base setup manifest for %s post-job cleanup",
-    (job, step, checkout) => {
-      const cwd = temporaryDirectory("cj-setup-post-");
-      const action = ".github/actions/setup-environment/action.yml";
-      const manifest = path.join(cwd, checkout, action);
-      const output = path.join(temporaryDirectory("cj-runner-"), "output");
-      writeFile(path.join(cwd, action), "name: candidate\n");
-      commitAll(cwd);
-      writeFile(manifest, BASE_FILES[action]);
-      writeFile(path.join(cwd, checkout, ".git/HEAD"), "base");
-      writeFile(
-        path.join(cwd, checkout, ".github/scripts/install-open-ontologies.sh"),
-        "base"
-      );
-
-      const block = jobBlock(job);
-      const restore = "Restore setup manifest for post-job cleanup";
-      expect(stepBlock(block, step)).toContain("id: save_setup");
-      expect(stepBlock(block, restore)).toContain(
-        "always() && steps.save_setup.outputs.manifest != ''"
-      );
-      expect(stepBlock(block, restore)).toContain(
-        "SETUP_MANIFEST: ${{ steps.save_setup.outputs.manifest }}"
-      );
-      expect(block.indexOf(restore)).toBeGreaterThan(
-        block.indexOf("uses: actions/upload-artifact@")
-      );
-      const cleanup = () =>
-        runBash(stepRun(block, step), {
-          cwd,
-          env: { GITHUB_OUTPUT: output },
-        });
-      const result = cleanup();
-      expect(result.status, result.stderr).toBe(0);
-      expect(git(cwd, ["status", "--porcelain"])).toBe("");
-      expect(fs.existsSync(path.join(cwd, checkout))).toBe(false);
-      const saved = fs.readFileSync(output, "utf8").trim();
-      expect(saved).toMatch(/^manifest=[A-Za-z0-9+/]+=*$/u);
-      const outside = temporaryDirectory("cj-outside-");
-      fs.symlinkSync(outside, path.join(cwd, checkout), "dir");
-      const restored = runBash(stepRun(block, restore), {
-        cwd,
-        env: { SETUP_MANIFEST: saved.slice("manifest=".length) },
-      });
-      expect(restored.status, restored.stderr).toBe(0);
-      expect(fs.readdirSync(outside)).toEqual([]);
-      expect(fs.readFileSync(manifest, "utf8")).toBe(BASE_FILES[action]);
-      expect(fs.existsSync(path.join(cwd, checkout, ".git"))).toBe(false);
-      expect(fs.existsSync(path.join(cwd, checkout, ".github/scripts"))).toBe(
-        false
-      );
-
-      fs.unlinkSync(manifest);
-      expect(cleanup().status).not.toBe(0);
-    }
-  );
-
   it("provisions candidate setup from a verified trusted base checkout and removes it before candidate code", () => {
     const candidate = jobBlock("vv-candidate");
     const indexes = stepOrder(candidate, [
@@ -940,6 +936,7 @@ describe("CI dual-validator V&V workflow contract", () => {
       "Run candidate build and six-stage V&V",
       "Verify single V&V evidence run",
       "Upload candidate V&V evidence",
+      "Restore candidate setup manifest",
     ]);
 
     expect(indexes).toEqual([...indexes].sort((left, right) => left - right));
@@ -1009,6 +1006,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     ]) {
       expect(runBlock).toContain(`${name}: /dev/null`);
     }
+
     expect(runBlock).toContain(
       "/usr/bin/env -u GITHUB_ENV -u GITHUB_OUTPUT -u GITHUB_PATH -u GITHUB_STEP_SUMMARY"
     );
@@ -1085,6 +1083,7 @@ describe("CI dual-validator V&V workflow contract", () => {
 
     expect(dirty.status).toBe(1);
     expect(dirty.stderr).toContain("not clean");
+
     fs.rmSync(path.join(cleanFixture.setupRoot, "untracked.txt"));
 
     const target = ".github/actions/setup-environment/action.yml";
@@ -1170,6 +1169,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(
       stepBlock(candidate, "Run candidate build and six-stage V&V")
     ).toContain("GITHUB_PATH: /dev/null");
+
     const candidateSetup = stepBlock(
       candidate,
       "Setup environment (trusted base action)"
@@ -1675,6 +1675,7 @@ describe("CI dual-validator V&V workflow contract", () => {
     expect(fs.existsSync(path.join(directory, ".vv"))).toBe(false);
 
     writeFile(configFile, "{ not json");
+
     expect(() => loadConfig({ file: configFile, cwd: directory })).toThrow(
       "Cannot parse config"
     );

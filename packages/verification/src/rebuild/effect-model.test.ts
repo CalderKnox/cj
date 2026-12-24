@@ -101,6 +101,7 @@ describe("effect model: MECE taxonomy", () => {
     ["({}) instanceof ({})", "call"],
   ])("classifies %s as %s", (source, expected) => {
     const node = parseExpression(source);
+
     expect(classifyExpression(node)).toBe(expected);
   });
 
@@ -283,6 +284,7 @@ describe("effect model: purity", () => {
 
     const declared = required(expressions[0], "declared expression");
     const unbound = required(expressions[1], "unbound expression");
+
     // 已初始化的 var 绑定在作用域入口即存在，读取不会抛异常，也没有 getter。
     expect(isPureExpression(declared.node, declared)).toBe(true);
     // 未绑定标识符可能解析到 globalThis 上的访问器属性：

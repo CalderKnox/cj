@@ -120,6 +120,7 @@ describe("property: observable behavior equivalence", () => {
     const map = observeProgram("1", "Object.assign(new Map(), { x: 1 })");
     const same = observeProgram("1", "Object.assign(new Map(), { x: 1 })");
     const changed = observeProgram("1", "Object.assign(new Map(), { x: 2 })");
+
     expect(observationDiff("map", map, same)).toBeNull();
     expect(observationDiff("map", map, changed)).not.toBeNull();
   });
@@ -136,6 +137,7 @@ describe("property: observable behavior equivalence", () => {
         "throw new TypeError('Unsupported enumerable Map property')",
         "1"
       );
+
       expect(first.status).toBe("unserializable");
       expect(second.status).toBe("unserializable");
       expect(guest.status).toBe("throw");

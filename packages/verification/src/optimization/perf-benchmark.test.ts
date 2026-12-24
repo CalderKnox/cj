@@ -192,6 +192,7 @@ describe("performance report schema and identity", () => {
     }
 
     const rebuild = recordByWorkload(report, "rebuild");
+
     expect(rebuild.counters.round).toEqual(expect.any(Number));
     expect(rebuild.counters.pass).toEqual(expect.any(Number));
     expect(rebuild.correctness).toBe("correct");
@@ -199,6 +200,7 @@ describe("performance report schema and identity", () => {
     expect(rebuild.determinism.runs[0]).toEqual(rebuild.determinism.runs[1]);
 
     const cache = recordByWorkload(report, "quickjs-cache");
+
     expect(cache.counters.hits).toBeTypeOf("number");
     expect(numeric(cache.counters.hits)).toBeGreaterThan(0);
     expect(cache.counters.evictions).toBeTypeOf("number");
@@ -207,6 +209,7 @@ describe("performance report schema and identity", () => {
     expect(cache.evidence.truncated).toBe("none");
 
     const loader = recordByWorkload(report, "real-corpus-loader");
+
     expect(loader.counters.parse).toBe(6);
     expect(loader.counters.hits).toEqual(expect.any(Number));
     expect(loader.counters.evictions).toBe(0);
@@ -220,6 +223,7 @@ describe("performance report schema and identity", () => {
         "controlled-runtime-reuse",
       ])
     );
+
     for (const experiment of report.experiments) {
       expect(experiment.status).toBe("pass");
       expect(experiment.identityPreserved).toBe(true);
@@ -236,6 +240,7 @@ describe("performance report schema and identity", () => {
     }
 
     expect(report.capabilities).toHaveLength(3);
+
     for (const capability of report.capabilities) {
       expect(capability.defaultEligible).toBe(false);
       expect(capability.state).toBe("not-measured");
@@ -309,10 +314,12 @@ describe("performance report schema and identity", () => {
   it("keeps default no-opt-in reports pass with not-measured capabilities", () => {
     expect(report.status).toBe("pass");
     expect(report.gates.overall.status).toBe("pass");
+
     for (const capability of report.capabilities) {
       expect(capability.state).toBe("not-measured");
       expect(capability.defaultEligible).toBe(false);
     }
+
     expect(
       report.gates.overall.checks.some((entry) =>
         entry.id.startsWith("capability:")
@@ -410,20 +417,24 @@ describe("report fail-closed validation", () => {
   it("rejects tampered environment identity, config, payload hash, and unknown fields", () => {
     const environment = cloneReport();
     environment.environment.node.version = "v0.0.0";
+
     expect(() => validatePerformanceReport(environment)).toThrow(
       /environmentHash/
     );
 
     const config = cloneReport();
     config.config.repeat = 3;
+
     expect(() => validatePerformanceReport(config)).toThrow(/configHash/);
 
     const hash = cloneReport();
     hash.reportHash = "0".repeat(64);
+
     expect(() => validatePerformanceReport(hash)).toThrow(/reportHash/);
 
     const unknown = cloneReport();
     Reflect.set(unknown, "extra", true);
+
     expect(() => validatePerformanceReport(unknown)).toThrow(/unknown field/);
   });
 
@@ -436,6 +447,7 @@ describe("report fail-closed validation", () => {
     }
 
     Reflect.set(firstSynthetic.latency, "p50", null);
+
     expect(() => validatePerformanceReport(fabricated)).toThrow(/p50/);
 
     const nondeterministic = cloneReport();
@@ -447,6 +459,7 @@ describe("report fail-closed validation", () => {
     }
 
     secondRun.outputHash = "0".repeat(64);
+
     expect(() => validatePerformanceReport(nondeterministic)).toThrow(
       /identical/
     );
@@ -462,6 +475,7 @@ describe("report fail-closed validation", () => {
     first.evidence.status = "incomplete";
     first.evidence.complete = false;
     first.evidence.missing = ["timeout"];
+
     expect(() => validatePerformanceReport(degraded)).toThrow(
       /must not be pass|timeout|cannot be reported as complete/
     );
@@ -474,6 +488,7 @@ describe("report fail-closed validation", () => {
     }
 
     decision.defaultEligible = true;
+
     expect(() => validatePerformanceReport(capability)).toThrow(
       /defaultEligible|not-measured/
     );
@@ -483,6 +498,7 @@ describe("report fail-closed validation", () => {
     const inconclusiveCorrectness = cloneReport();
     recordByWorkload(inconclusiveCorrectness, "rebuild").correctness =
       "inconclusive";
+
     expect(() => validatePerformanceReport(inconclusiveCorrectness)).toThrow(
       /semanticCorrectness|correctness/
     );
@@ -500,6 +516,7 @@ describe("report fail-closed validation", () => {
 
     secondRun.outputHash = "0".repeat(64);
     nondeterministicRecord.determinism.identical = MISSING_INCONCLUSIVE;
+
     expect(() => validatePerformanceReport(inconclusiveDeterminism)).toThrow(
       /identical/
     );
@@ -512,6 +529,7 @@ describe("report fail-closed validation", () => {
       truncated: "none",
       missing: ["forged-reason"],
     };
+
     expect(() => validatePerformanceReport(forgedEvidence)).toThrow(
       /evidence|complete|inconclusive/
     );
@@ -526,18 +544,21 @@ describe("report fail-closed validation", () => {
     firstCapability.state = "eligible-for-default-review";
     firstCapability.defaultEligible = true;
     firstCapability.checks = [check("all", "pass", "ok")];
+
     expect(() => validatePerformanceReport(forgedEligibility)).toThrow(
       /optIn|not-measured|defaultEligible/
     );
 
     const negativeBudget = cloneReport();
     negativeBudget.config.rssBudgetKb = -1;
+
     expect(() => validatePerformanceReport(negativeBudget)).toThrow(
       /rssBudgetKb/
     );
 
     const invalidBudget = cloneReport();
     Reflect.set(invalidBudget.config, "rssBudgetKb", "invalid");
+
     expect(() => validatePerformanceReport(invalidBudget)).toThrow(
       /rssBudgetKb/
     );
@@ -551,6 +572,7 @@ describe("report fail-closed validation", () => {
       truncated: "none",
       missing: ["timeout-budget-exceeded"],
     };
+
     expect(() => validatePerformanceReport(timeoutLatency)).toThrow(
       /latency|inconclusive/
     );
@@ -563,6 +585,7 @@ describe("report fail-closed validation", () => {
     }
 
     forgedExperimentRecord.candidateAuditHash = "0".repeat(64);
+
     expect(() => validatePerformanceReport(forgedExperiment)).toThrow(
       /identityPreserved|audit/
     );
@@ -575,6 +598,7 @@ describe("report fail-closed validation", () => {
     }
 
     inconclusiveExperimentRecord.status = "inconclusive";
+
     expect(() => validatePerformanceReport(inconclusiveExperiment)).toThrow(
       /evidenceCompleteness|experiment|pass/
     );
@@ -592,6 +616,7 @@ describe("report fail-closed validation", () => {
 
     record.determinism.identical = true;
     resignReport(forged);
+
     expect(() => validatePerformanceReport(forged)).toThrow(
       /identical|missing|hash/i
     );
@@ -612,6 +637,7 @@ describe("report fail-closed validation", () => {
     cut3.defaultEligible = false;
     cut3.checks = [check("peak-rss", "fail", "candidate RSS regression")];
     resignReport(forgedPass);
+
     expect(() => validatePerformanceReport(forgedPass)).toThrow(
       /gates|evidenceCompleteness|resourceDegradation|opted-in|fail/
     );
@@ -647,6 +673,7 @@ describe("report fail-closed validation", () => {
     );
     propagated.status = "fail";
     resignReport(propagated);
+
     expect(validatePerformanceReport(propagated).status).toBe("fail");
   });
 
@@ -689,6 +716,7 @@ describe("report fail-closed validation", () => {
       expect(loader.correctness).toBe("inconclusive");
       expect(loader.evidence.status).toBe("inconclusive");
       expect(loader.determinism.identical).toBe(MISSING_INCONCLUSIVE);
+
       for (const experiment of missing.experiments) {
         expect(experiment.status).toBe("inconclusive");
         expect(experiment.identityPreserved).toBe(MISSING_INCONCLUSIVE);
@@ -736,6 +764,7 @@ describe("cost and quality capability gates", () => {
         },
       },
     });
+
     expect(evaluateCapabilityGate(slow).state).toBe("rejected");
 
     const highRss = capabilityInput({
@@ -748,6 +777,7 @@ describe("cost and quality capability gates", () => {
       },
     });
     const highRssDecision = evaluateCapabilityGate(highRss);
+
     expect(highRssDecision.state).toBe("rejected");
     expect(highRssDecision.defaultEligible).toBe(false);
     expect(
@@ -778,19 +808,23 @@ describe("cost and quality capability gates", () => {
         },
       },
     });
+
     expect(evaluateCapabilityGate(missing).state).toBe("inconclusive");
 
     const mismatch = capabilityInput({
       environmentHash: "0".repeat(64),
     });
+
     expect(evaluateCapabilityGate(mismatch).state).toBe("rejected");
 
     const incomplete = capabilityInput();
     incomplete.quality = { ...incomplete.quality, evidenceComplete: false };
+
     expect(evaluateCapabilityGate(incomplete).state).toBe("rejected");
 
     const refusal = capabilityInput();
     refusal.quality = { ...refusal.quality, candidateRefusals: 4 };
+
     expect(evaluateCapabilityGate(refusal).state).toBe("rejected");
 
     const missingHash = capabilityInput();
@@ -798,6 +832,7 @@ describe("cost and quality capability gates", () => {
       ...missingHash.quality,
       candidateDecisionOrderHash: MISSING_NA,
     };
+
     expect(evaluateCapabilityGate(missingHash).state).toBe("inconclusive");
   });
 
@@ -860,6 +895,7 @@ describe("cost and quality capability gates", () => {
       ...forgedCandidateHash.quality,
       candidateOutputHash: forgedCandidateHash.quality.baselineOutputHash,
     };
+
     expect(evaluateCapabilityGate(forgedCandidateHash).state).toBe("rejected");
 
     const nondeterministic = capabilityInput();
@@ -868,6 +904,7 @@ describe("cost and quality capability gates", () => {
       deterministic: false,
     };
     const nondeterministicDecision = evaluateCapabilityGate(nondeterministic);
+
     expect(nondeterministicDecision.state).toBe("rejected");
     expect(
       nondeterministicDecision.checks.find(
@@ -884,6 +921,7 @@ describe("cost and quality capability gates", () => {
         decisionOrderHashes: ["e".repeat(64)],
       },
     };
+
     expect(evaluateCapabilityGate(singleRun).state).toBe("inconclusive");
   });
 
@@ -924,6 +962,7 @@ describe("controlled reuse and bounded concurrency experiments", () => {
       maxBytes: manifest.maxBytes,
     };
     const firstRead = cache.read(root, first, bounds);
+
     expect(cache.stats()).toMatchObject({
       hits: 0,
       misses: 1,
@@ -931,6 +970,7 @@ describe("controlled reuse and bounded concurrency experiments", () => {
     });
 
     const secondRead = cache.read(root, first, bounds);
+
     expect(secondRead).toEqual(firstRead);
     expect(cache.stats()).toMatchObject({
       hits: 1,
@@ -946,6 +986,7 @@ describe("controlled reuse and bounded concurrency experiments", () => {
 
     cache.read(root, second, bounds);
     const statsAfterEviction = cache.stats();
+
     expect(statsAfterEviction.evictions).toBe(1);
     expect(statsAfterEviction.entries).toBe(1);
   });
@@ -969,6 +1010,7 @@ describe("controlled reuse and bounded concurrency experiments", () => {
     cache.read(root, first, bounds);
     cache.read(root, second, bounds);
     cache.read(root, first, bounds);
+
     expect(cache.stats()).toMatchObject({
       hits: 1,
       misses: 2,
@@ -977,6 +1019,7 @@ describe("controlled reuse and bounded concurrency experiments", () => {
     });
 
     cache.read(root, third, bounds);
+
     expect(cache.stats()).toMatchObject({
       hits: 1,
       misses: 3,
@@ -986,10 +1029,12 @@ describe("controlled reuse and bounded concurrency experiments", () => {
 
     cache.read(root, first, bounds);
     const statsAfterHit = cache.stats();
+
     expect(statsAfterHit.hits).toBe(2);
     expect(statsAfterHit.misses).toBe(3);
 
     cache.read(root, second, bounds);
+
     expect(cache.stats()).toMatchObject({
       hits: 2,
       misses: 4,
@@ -1168,6 +1213,7 @@ describe("capability gate input and report hardening", () => {
     cut3.defaultEligible = true;
     cut3.checks = [check("peak-rss", "pass", "ok")];
     resignReport(forged);
+
     expect(() => validatePerformanceReport(forged)).toThrow(
       /requires check|duplicate check/
     );
@@ -1186,12 +1232,14 @@ describe("capability gate input and report hardening", () => {
     const decision = evaluateCapabilityGate(capabilityInput());
 
     expect(decision.state).toBe("eligible-for-default-review");
+
     acceptedCut3.state = decision.state;
     acceptedCut3.defaultEligible = decision.defaultEligible;
     acceptedCut3.checks = decision.checks;
     acceptedCut3.thresholds = decision.thresholds;
     acceptedCut3.reason = decision.reason;
     resignReport(accepted);
+
     expect(validatePerformanceReport(accepted).status).toBe("pass");
   });
 });

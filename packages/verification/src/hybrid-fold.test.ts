@@ -85,39 +85,46 @@ describe("hybrid constant folding", () => {
 
   it("does not fold a may-reachable second definition", () => {
     const output = fold("var a = 1;\nif (cond) a = 2;\nuse(a);");
+
     expect(output).toContain("use(a);");
   });
 
   it("leaves same-statement read/write pairs to the local propagator", () => {
     // 语句级 before state 看不到同一语句内的写入；混合折叠保守放弃。
     const output = fold("var a = 1;\na = a + 1;");
+
     expect(output).toContain("a = a + 1;");
   });
 
   it("keeps object shorthand syntactically valid", () => {
     const output = fold("var a = 1;\nvar o = { a };");
+
     expect(normalize(output)).toContain("{ a }");
     expect(() => new Function(output)).not.toThrow();
   });
 
   it("does not rewrite compound-assignment targets", () => {
     const output = fold("var a = 1;\na += 1;\nuse(a);");
+
     expect(output).toContain("a += 1;");
     expect(() => new Function(output)).not.toThrow();
   });
 
   it("keeps export specifiers intact", () => {
     const output = fold("const a = 1;\nexport { a };");
+
     expect(output).toContain("export { a }");
   });
 
   it("folds known global decoder calls with proven arguments", () => {
     const output = normalize(fold('var x = "aGVsbG8=";\nuse(atob(x));'));
+
     expect(output).toContain('use("hello");');
   });
 
   it("folds String.fromCharCode with proven arguments", () => {
     const output = normalize(fold("var c = 65;\nuse(String.fromCharCode(c));"));
+
     expect(output).toContain('use("A");');
   });
 
@@ -168,34 +175,41 @@ describe("hybrid constant folding", () => {
     };
 
     const dynamic = `Function("Array.prototype.toString = function(){return 'X'}")(); var value = [1].length; use(value);`;
+
     expect(resolveLength(dynamic)).toBeNull();
 
     const plain = "var value = [1].length; use(value);";
+
     expect(resolveLength(plain)?.value).toBe(1);
   });
 
   it("skips programs with unbound arguments aliasing", () => {
     const output = fold("function f(a) { arguments[0] = 2; return a + 1; }");
+
     expect(output).toContain("return a + 1;");
   });
 
   it("skips bindings captured by nested functions", () => {
     const output = fold("var a = 1;\nfunction f() { return a; }");
+
     expect(output).toContain("return a;");
   });
 
   it("skips programs with direct eval", () => {
     const output = fold('var a = 1;\neval("a = 2");\nuse(a);');
+
     expect(output).toContain("use(a);");
   });
 
   it("does not fold across a class static block", () => {
     const output = fold("var x = 0;\nclass C { static { x = 1; } }\nuse(x);");
+
     expect(output).toContain("use(x);");
   });
 
   it("folds reads that precede a class definition", () => {
     const output = fold("var x = 1;\nuse(x);\nclass C { static { x = 2; } }");
+
     expect(output).toContain("use(1);");
   });
 
@@ -209,26 +223,31 @@ describe("hybrid constant folding", () => {
 
   it("does not fold a read after an in-statement write", () => {
     const output = fold('var c = true;\nvar out = (c = "x", use(c));');
+
     expect(output).toContain("use(c)");
   });
 
   it("skips bindings whose global name is statically rewritten", () => {
     const output = fold("var a = 1;\nwindow.a = 2;\nuse(a);");
+
     expect(output).toContain("use(a);");
   });
 
   it("folds module-scoped vars despite a same-named global write", () => {
     const output = fold("var a = 1;\nwindow.a = 2;\nuse(a);\nexport {};");
+
     expect(output).toContain("use(1);");
   });
 
   it("ignores member writes to unrelated names", () => {
     const output = fold("var a = 1;\nobj.b = 2;\nuse(a);");
+
     expect(output).toContain("use(1);");
   });
 
   it("respects the replacement budget", () => {
     const output = fold("var a = 1;\nuse(a, a, a);", { maxReplacements: 1 });
+
     expect(output).toContain("use(1, a, a);");
   });
 

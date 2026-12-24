@@ -730,6 +730,7 @@ describe("V&V orchestration failure handling", () => {
       expect(io.stdoutText(), command).toContain(
         "worktree-digest-version-mismatch"
       );
+
       const result = parseJson<{ result: StageArtifact }>(
         io.stdoutText()
       ).result;
@@ -796,6 +797,7 @@ describe("V&V orchestration failure handling", () => {
 
     expect(code).toBe(1);
     expect(io.stdoutText()).toContain("worktree-digest-version-mismatch");
+
     const result = parseJson<{ result: StageArtifact }>(io.stdoutText()).result;
     const bindingCheck = result.checks?.find(
       (entry) => Reflect.get(entry, "name") === "artifact-binding"
@@ -1175,6 +1177,7 @@ describe("detection baseline hardening", () => {
 
     expect(drifted.results.detect?.status).toBe("fail");
     expect(fs.readFileSync(baselinePath, "utf-8")).toBe(before);
+
     const summary: unknown = drifted.results.detect?.summary;
     const baselineSummary =
       typeof summary === "object" && summary !== null

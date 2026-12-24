@@ -155,6 +155,7 @@ describe(analyzeReachingDefinitions, () => {
 
     const at = reachingAt(result.reaching, readNodeId(result.references, "x"));
     const firstAt = requireValue(at[0], "reaching definition");
+
     expect(at).toHaveLength(1);
     expect(firstAt.kind).toBe("assignment");
     expect(firstAt.operator).toBe("=");
@@ -174,6 +175,7 @@ describe(analyzeReachingDefinitions, () => {
 
     const at = reachingAt(result.reaching, readNodeId(result.references, "x"));
     const writes = at.filter((definition) => definition.kind === "assignment");
+
     expect(writes).toHaveLength(2);
     expect(new Set(writes.map((definition) => definition.nodeId)).size).toBe(2);
     expect(at.some((definition) => definition.kind === "declaration")).toBe(
@@ -196,6 +198,7 @@ describe(analyzeReachingDefinitions, () => {
 
     const at = reachingAt(result.reaching, nodeOfKind(result.cfg, "test").id);
     const forI = at.filter((definition) => definition.name === "i");
+
     expect(forI.some((definition) => definition.kind === "declaration")).toBe(
       true
     );
@@ -204,6 +207,7 @@ describe(analyzeReachingDefinitions, () => {
     );
 
     const forS = at.filter((definition) => definition.name === "s");
+
     expect(forS.some((definition) => definition.kind === "declaration")).toBe(
       true
     );
@@ -268,14 +272,17 @@ describe(analyzeReachingDefinitions, () => {
     );
 
     expect(bindings).toHaveLength(2);
+
     const firstBinding = requireValue(bindings[0], "first binding");
     const secondBinding = requireValue(bindings[1], "second binding");
+
     expect(firstBinding.bindingKey).not.toBe(secondBinding.bindingKey);
 
     const read = requireValue(
       result.references.reads.find((record) => record.name === "x"),
       "read of x"
     );
+
     expect(read.bindingKey).toBe(secondBinding.bindingKey);
 
     const used = [...result.reaching.defUse.entries()].filter(([, records]) =>
@@ -294,6 +301,7 @@ describe(analyzeReachingDefinitions, () => {
     `);
 
     const at = reachingAt(result.reaching, readNodeId(result.references, "e"));
+
     expect(at.some((definition) => definition.kind === "catch")).toBe(true);
   });
 
@@ -312,7 +320,9 @@ describe(analyzeReachingDefinitions, () => {
     );
 
     expect(dead).toHaveLength(1);
+
     const deadFinding = requireValue(dead[0], "dead definition finding");
+
     expect(deadFinding.definitionId).toBe("w0");
     expect(deadFinding.severity).toBe("info");
     expect(Reflect.get(deadFinding, "deletable")).toBeUndefined();
@@ -395,6 +405,7 @@ describe(analyzeLiveness, () => {
     ).bindingKey;
 
     const returnNode = nodeOfKind(result.cfg, "return");
+
     expect(
       requireValue(
         result.liveness.inStates.get(returnNode.id),
@@ -454,6 +465,7 @@ describe(buildDataFlow, () => {
     `);
 
     const { cfg } = report;
+
     expect(cfg.unreachable.length).toBeGreaterThan(0);
 
     const finding = report.findings.find(
@@ -461,7 +473,9 @@ describe(buildDataFlow, () => {
     );
 
     expect(finding).toBeTruthy();
+
     const observedFinding = requireValue(finding, "unreachable-node finding");
+
     expect(observedFinding.nodeId).toBe(cfg.unreachable[0]);
     expect(observedFinding.severity).toBe("info");
   });
@@ -487,6 +501,7 @@ describe(buildDataFlow, () => {
     expect(report.complete).toBe(false);
 
     const unrelated = buildDataFlow(cfg);
+
     expect(JSON.stringify(unrelated.definitions)).toBe(
       JSON.stringify(report.definitions)
     );
@@ -512,6 +527,7 @@ describe(buildDataFlow, () => {
     expect(read).toBeTruthy();
 
     const definitions = reachingAt(reaching, read.nodeId);
+
     expect(definitions.some((definition) => definition.kind === "param")).toBe(
       true
     );

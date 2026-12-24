@@ -697,6 +697,7 @@ describe("fetch-real-corpus path and validation guards", () => {
     const result = runFixtureScript(root, "fetch-real-corpus.mjs");
 
     expect(result.status, result.stderr).toBe(0);
+
     const rawManifest: unknown = JSON.parse(
       fs.readFileSync(path.join(root, "corpus/real/manifest.json"), "utf8")
     );
@@ -729,6 +730,7 @@ describe("fetch-real-corpus path and validation guards", () => {
     const result = runFixtureScript(root, "fetch-real-corpus.mjs");
 
     expect(result.status, result.stderr).toBe(0);
+
     const rawManifest: unknown = JSON.parse(
       fs.readFileSync(path.join(root, "corpus/real/manifest.json"), "utf8")
     );

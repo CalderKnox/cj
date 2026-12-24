@@ -147,6 +147,7 @@ describe("wave 6 facts · snapshot isolation and validation", () => {
     );
 
     expect(observation.result).toBe(FACT_RESULTS.CONTRADICTED);
+
     const stats = facts.stats();
 
     expect(stats.contradicted).toBe(1);

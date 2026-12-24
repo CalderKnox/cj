@@ -274,6 +274,7 @@ describe("P0-C shim no-host-I/O guarantees", () => {
             })()`);
 
           expect(result.ok).toBe(true);
+
           sandbox.advance(1);
           sandbox.evaluate("0");
 
@@ -314,6 +315,7 @@ describe("P0-C shim no-host-I/O guarantees", () => {
           });
 
           expect(fetchSpy).not.toHaveBeenCalled();
+
           for (const spy of spies) {
             expect(spy).not.toHaveBeenCalled();
           }
@@ -356,6 +358,7 @@ describe("P0-C global escape and prototype isolation", () => {
         }).call(globalThis)`);
 
         expect(result.ok).toBe(true);
+
         const observed = recordOf(result.value);
 
         for (const [label, value] of Object.entries(observed)) {
@@ -412,12 +415,14 @@ describe("P0-C resource exhaustion bounds", () => {
           const deep = sandbox.evaluate(
             "(function () { var root = {}; var node = root; for (var i = 0; i < 100; i++) { node.next = {}; node = node.next; } return root; })()"
           );
+
           expect(deep.ok).toBe(true);
           expect(deep.truncated).toBe(true);
 
           const wide = sandbox.evaluate(
             "(function () { var list = []; for (var i = 0; i < 1000; i++) list.push(i); return list; })()"
           );
+
           expect(wide.ok).toBe(true);
           expect(wide.truncated).toBe(true);
           expect(Array.isArray(wide.value)).toBe(true);
@@ -426,6 +431,7 @@ describe("P0-C resource exhaustion bounds", () => {
           ).toBeLessThanOrEqual(9);
 
           const long = sandbox.evaluate('"x".repeat(10000)');
+
           expect(long.ok).toBe(true);
           expect(long.truncated).toBe(true);
           expect(typeof long.value === "string" ? long.value.length : -1).toBe(
@@ -435,24 +441,29 @@ describe("P0-C resource exhaustion bounds", () => {
           const cyclic = sandbox.evaluate(
             "(function () { var node = { a: 1 }; node.self = node; return node; })()"
           );
+
           expect(cyclic.ok).toBe(true);
           expect(cyclic.truncated).toBe(true);
 
           const typed = sandbox.evaluate(
             "(function () { var bytes = new Uint8Array(1000); bytes[0] = 7; return bytes; })()"
           );
+
           expect(typed.ok).toBe(true);
           expect(typed.truncated).toBe(true);
           expect(typed.value).toBeInstanceOf(Uint8Array);
+
           if (typed.value instanceof Uint8Array) {
             expect(typed.value.length).toBeLessThanOrEqual(8);
             expect(typed.value[0]).toBe(7);
           }
 
           const smallTyped = sandbox.evaluate("new Uint8Array([1, 2, 3])");
+
           expect(smallTyped.ok).toBe(true);
           expect(smallTyped.truncated).toBe(false);
           expect(smallTyped.value).toBeInstanceOf(Uint8Array);
+
           if (smallTyped.value instanceof Uint8Array) {
             expect(Array.from(smallTyped.value)).toEqual([1, 2, 3]);
           }
@@ -462,8 +473,10 @@ describe("P0-C resource exhaustion bounds", () => {
             for (var i = 0; i < 20; i++) console.log("x".repeat(200), node);
             return 1;
           })()`);
+
           expect(logs.ok).toBe(true);
           expect(logs.logs.length).toBeLessThanOrEqual(4);
+
           for (const entry of logs.logs) {
             expect(entry.text.length).toBeLessThanOrEqual(32);
           }

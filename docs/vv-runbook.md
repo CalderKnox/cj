@@ -33,7 +33,7 @@
 
 | 维度 | 本地 | hosted CI（`.github/workflows/reusable-ci.yml`） |
 | --- | --- | --- |
-| 执行路径 | 在开发者克隆中直接运行 `pnpm vv`，生成一条本地证据链 | PR / merge_group 运行 Trusted V&V（`vv-trusted`）、Candidate V&V（`vv-candidate`）与独立 clean runner 的候选证据核验（`vv-candidate-verify`）；候选工具链经可信 base `.trusted-candidate-setup` 安装，候选构建前将 base action.yml 保存到步骤输出并删除检出目录，证据上传步骤后仅恢复该文件供 runner 清理；push main、workflow_dispatch 与未来定时调用只运行一次可信路径；Node 兼容矩阵另测 22.18.0 / 24.11.0 / 24 / 26 |
+| 执行路径 | 在开发者克隆中直接运行 `pnpm vv`，生成一条本地证据链 | PR / merge_group 运行 Trusted V&V（`vv-trusted`）、Candidate V&V（`vv-candidate`）与独立 clean runner 的候选证据核验（`vv-candidate-verify`）；候选工具链经可信 base `.trusted-candidate-setup` 安装并在候选构建前将 setup 的 action.yml 存入步骤输出并删除检出目录，证据上传步骤结束后再恢复该文件供 runner 收尾；push main、workflow_dispatch 与未来定时调用只运行一次可信路径；Node 兼容矩阵另测 22.18.0 / 24.11.0 / 24 / 26 |
 | 裁判来源 | 当前工作树的验证器与配置 | PR / merge_group 的可信路径在任何安装或候选代码执行前检出 base，并按 `.github/actions/setup-environment/action.yml` 覆盖基准 setup、非测试验证模块、本体 SHACL / 不变量规则、CI 脚本与配置；候选路径原样构建并直接调用候选 `packages/verification/dist/vv/cli.js all` |
 | 工具版本 | 本地 `open-ontologies` 由 `PATH` / `OPEN_ONTOLOGIES_BIN` 提供；缺失即失败 | 固定安装 release 中 Linux x86_64 二进制并校验 SHA-256（`.github/scripts/install-open-ontologies.sh`；v2.1.0 仅发布该资产，其他平台显式失败或设置 `OPEN_ONTOLOGIES_BIN` / `check.ontology.binary`）；Node / pnpm 由工作流输入固定 |
 | 证据输出 | `.vv/reports/<runId>/`，本地磁盘 | 分别上传 `vv-evidence-trusted` 与 `vv-evidence-candidate`；可信 / 候选 / clean 核验使用共享 `.github/scripts/verify-evidence-run.mjs` 的 `invocation` / `clean` 模式，并以 `--expected-commit` 绑定本次提交，同时校验完整 manifest schema、六阶段声明与 artifact 完整性以及 24 小时新鲜度窗口 |

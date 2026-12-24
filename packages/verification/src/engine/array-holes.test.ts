@@ -122,6 +122,7 @@ describe("array hole observation", () => {
           const result = sandbox.evaluate("new Array(3)");
 
           expect(result.ok).toBe(true);
+
           const resultValue = asArray(result.value);
 
           expect(resultValue).toHaveLength(3);
@@ -142,6 +143,7 @@ describe("array hole observation", () => {
           );
 
           expect(result.ok).toBe(true);
+
           const resultValue = asArray(result.value);
 
           expect(resultValue).toHaveLength(3);
@@ -159,6 +161,7 @@ describe("array hole observation", () => {
           const result = sandbox.evaluate("var a = [1, 2, 3]; delete a[1]; a;");
 
           expect(result.ok).toBe(true);
+
           const resultValue = asArray(result.value);
 
           expect(1 in resultValue).toBe(false);
@@ -177,6 +180,7 @@ describe("array hole observation", () => {
 
             expect(result.ok).toBe(true);
             expect(result.truncated).toBe(true);
+
             const resultValue = asArray(result.value);
 
             expect(0 in resultValue).toBe(false);

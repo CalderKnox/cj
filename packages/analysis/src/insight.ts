@@ -101,7 +101,7 @@ const MAX_CPG_DIAGNOSTIC_INSIGHTS = 20;
 /**
  * 运行洞察引擎。
  *
- * @param {string | object} input 源码、Babel `File` / `Program` AST 或 Program NodePath。
+ * @param {string | object} input - 源码、Babel `File` / `Program` AST 或 Program NodePath。
  * @param {{
  *   analyses?: string[] | Record<string, boolean>,
  *   budgets?: object,

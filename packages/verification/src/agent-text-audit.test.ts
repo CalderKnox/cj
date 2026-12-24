@@ -41,6 +41,7 @@ with tempfile.TemporaryDirectory() as temp:
   });
 
   expect(result.status, result.stderr).toBe(0);
+
   const output: {
     bytecode: string[];
     commands: string[];

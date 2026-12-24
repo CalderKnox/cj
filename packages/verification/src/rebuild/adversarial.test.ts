@@ -49,6 +49,7 @@ describe("adversarial: effect categories are independently guarded", () => {
       '(function () { var log = []; var o = { get x() { log.push("g"); return 1; } }; o.x; return log.length; })();';
 
     const result = rebuildBundle(input);
+
     expect(squeeze(result.code)).toContain("o.x");
   });
 
@@ -58,12 +59,14 @@ describe("adversarial: effect categories are independently guarded", () => {
 
     const result = rebuildBundle(input);
     expectSameBehavior(input, result.code, "call/discarded");
+
     expect(result.code).toContain("n++");
   });
 
   it("write: assignment expression statement is kept", () => {
     const input = "(function () { var n = 0; n = 1; return n; })();";
     const result = rebuildBundle(input);
+
     expect(squeeze(result.code)).toContain("n = 1");
   });
 
@@ -83,6 +86,7 @@ describe("adversarial: effect categories are independently guarded", () => {
     const output = squeeze(result.code);
 
     expectSameBehavior(input, result.code, "bind/destructuring-getter");
+
     expect(output).toContain("get x()");
     expect(result.audit.refusals.map((entry) => entry.code)).toContain(
       "destructuring-declaration"
@@ -95,6 +99,7 @@ describe("adversarial: effect categories are independently guarded", () => {
 
     const result = rebuildBundle(input);
     expectSameBehavior(input, result.code, "bind/duplicate");
+
     expect(squeeze(result.code)).toContain("return 2");
   });
 
@@ -104,6 +109,7 @@ describe("adversarial: effect categories are independently guarded", () => {
 
     const result = rebuildBundle(input);
     expectSameBehavior(input, result.code, "bind/hoisted-var");
+
     expect(squeeze(result.code)).toContain("if (false)");
   });
 
@@ -136,6 +142,7 @@ describe("adversarial: effect categories are independently guarded", () => {
       "(function () { return Math.random() + Number(setTimeout); })();";
 
     const result = rebuildBundle(input);
+
     expect(squeeze(result.code)).toContain("Math.random()");
     expect(result.audit.effects.atoms.env).toBeGreaterThanOrEqual(2);
   });
@@ -192,6 +199,7 @@ describe("adversarial: effect categories are independently guarded", () => {
     expect(output.includes('"use strict"') && !output.includes('0, "x"')).toBe(
       false
     );
+
     expectSameBehavior(input, result.code, "directive/parenthesized");
   });
 
@@ -209,7 +217,9 @@ describe("adversarial: effect categories are independently guarded", () => {
       "(function () { var out; try { typeof x; } catch (e) { out = e.name; } let x = 1; return out; })();";
 
     const result = rebuildBundle(input);
+
     expect(squeeze(result.code)).toContain("typeof x");
+
     expectSameBehavior(input, result.code, "tdz/typeof");
   });
 
@@ -218,7 +228,9 @@ describe("adversarial: effect categories are independently guarded", () => {
       "(function () { var out; if (false) { function f() {} } try { out = typeof f + '#' + f; } catch (e) { out = e.name; } return out; })();";
 
     const result = rebuildBundle(input);
+
     expect(squeeze(result.code)).toContain("function f");
+
     expectSameBehavior(input, result.code, "annexb/function");
   });
 });
@@ -269,6 +281,7 @@ describe("adversarial: deletion guards are recorded and behavior-preserving", ()
     expect(EFFECT_CATEGORIES).toContain(refusal.category);
     expect(refusal.reason).toBeTypeOf("string");
     expect(refusal.reason.length).toBeGreaterThan(0);
+
     expectSameBehavior(input, result.code, code);
   });
 
@@ -290,6 +303,7 @@ describe("adversarial: deletion guards are recorded and behavior-preserving", ()
       deadBindingRemoval: 0,
     });
     expect(result.audit.refusals.map((entry) => entry.code)).toContain(code);
+
     expectSameBehavior(input, result.code, code);
   });
 
@@ -304,6 +318,7 @@ describe("adversarial: deletion guards are recorded and behavior-preserving", ()
 
     expect(codes).toContain("hoisted-binding-in-branch");
     expect(squeeze(result.code)).toContain("if (false)");
+
     expectSameBehavior(input, result.code, "dead-branch/merged-var-root");
   });
 
@@ -314,6 +329,7 @@ describe("adversarial: deletion guards are recorded and behavior-preserving", ()
     const result = rebuildBundle(input);
 
     expect(squeeze(result.code)).toContain("static");
+
     expectSameBehavior(input, result.code, "class/static-effects");
   });
 
@@ -324,7 +340,9 @@ describe("adversarial: deletion guards are recorded and behavior-preserving", ()
     const safeResult = rebuildBundle(safe, {
       transforms: { es6Syntax: false },
     });
+
     expect(squeeze(safeResult.code)).not.toContain("typeof initialized");
+
     expectSameBehavior(safe, safeResult.code, "read/typeof-var-removable");
 
     // 未绑定标识符可能命中 globalThis 上的访问器属性；删除会丢掉 getter 调用。
@@ -332,6 +350,7 @@ describe("adversarial: deletion guards are recorded and behavior-preserving", ()
       '(function () { Object.defineProperty(globalThis, "__cj_typeof_getter", { get: function () { console.log("G"); return 1; }, configurable: true }); function probe() { typeof __cj_typeof_getter; } probe(); delete globalThis.__cj_typeof_getter; return 1; })();';
 
     const riskyResult = rebuildBundle(risky);
+
     expect(squeeze(riskyResult.code)).toContain("typeof __cj_typeof_getter");
 
     const { before, after } = expectSameBehavior(
@@ -364,6 +383,7 @@ describe("adversarial: audit proofs and refusals are complete", () => {
       expect(Number.isInteger(proof.count)).toBe(true);
       expect(Array.isArray(proof.laws)).toBe(true);
       expect(proof.laws.length).toBeGreaterThan(0);
+
       ids.add(proof.id);
     }
 
@@ -374,6 +394,7 @@ describe("adversarial: audit proofs and refusals are complete", () => {
     ]);
 
     const byId = Object.fromEntries(proofs.map((proof) => [proof.id, proof]));
+
     expect(byId["pure-statement-removal"]).toMatchObject({
       guard: "no-observable-effect",
       effect: "none",

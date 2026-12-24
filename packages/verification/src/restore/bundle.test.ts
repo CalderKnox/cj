@@ -45,6 +45,7 @@ describe("restore: real bundle", () => {
     ).not.toThrow();
 
     const squeeze = result.code.replaceAll(/\s+/g, " ").trim();
+
     expect(squeeze.startsWith("(function () {")).toBe(true);
     expect(squeeze.endsWith("})();")).toBe(true);
   }, 60_000);

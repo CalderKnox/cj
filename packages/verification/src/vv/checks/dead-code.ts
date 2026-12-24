@@ -85,8 +85,8 @@ interface ProgramPathState {
 /**
  * 从已解析的 TypeScript / JavaScript Program 收集未使用顶层绑定。
  *
- * @param ast 已解析的 Program 节点。
- * @param relative 文件相对路径，用于 finding。
+ * @param ast - 已解析的 Program 节点。
+ * @param relative - 文件相对路径，用于 finding。
  * @returns 未使用绑定对应的 findings。
  */
 export function collectDeadCodeFindings(ast: t.Node, relative: string) {
@@ -217,7 +217,7 @@ function collectExportedNames(ast: t.Node) {
 /**
  * 收集 TypeScript 类型位置的名称引用；Babel scope 不把这些算入 referencePaths。
  *
- * @param ast 已解析的 Program 节点。
+ * @param ast - 已解析的 Program 节点。
  * @returns 类型位置引用到的名称集合。
  */
 function collectTypeReferences(ast: t.Node) {

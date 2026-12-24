@@ -19,9 +19,11 @@ describe("dead branch folding and script completion values", () => {
 
   it.each(cases)("preserves the completion value of %s", (code) => {
     const input = observe(code);
+
     expect(observe(deobfuscate(code))).toEqual(input);
 
     const rebuilt = rebuildBundle(code);
+
     expect(rebuilt.audit.status).toBe("verified");
     expect(observe(rebuilt.code)).toEqual(input);
   });
@@ -30,6 +32,7 @@ describe("dead branch folding and script completion values", () => {
     const result = await cleanBundle("var a; a = 1; if (false) {}");
 
     expect(result.audit.status).toBe("verified");
+
     // SAFETY: this clean input never reverts, so the merged audit keeps the
     // restore equivalence evidence.
     const audit = result.audit as Extract<

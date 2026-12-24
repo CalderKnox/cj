@@ -1,16 +1,28 @@
 # Changelog
 
-**最新发布版是 [2.1.0]。** 使用发布包时，按版本查阅变更；准备从源码升级时，先看 [未发布变更](#unreleased)及其[完整差异][Unreleased]。
+**最新发布版是 [2.1.1]。** 使用发布包时，按版本查阅变更；准备从源码升级时，先看 [未发布变更](#unreleased)及其[完整差异][Unreleased]。
 
 | 升级路径          | 优先复核                                                |
 | ----------------- | ------------------------------------------------------- |
+| `2.1.0` → `2.1.1` | [npm 分发和来源证明修复](#本轮变更对交付的影响)         |
 | `2.0.1` → `2.1.0` | [自动化参数、改写范围和验收证据](#本轮变更对交付的影响) |
 | `2.0.0` → `2.0.1` | [CLI 参数校验与分析修正](#201---2026-12-16)             |
 | 更早版本          | [2.0.0](#200---2026-12-10) · [1.0.0](#100---2026-12-07) |
 
 ## [Unreleased]
 
-- 修复 GitHub Release 一次传入多个文件导致的来源验证失败，改为逐件验证。新增 [npm 分发流程](.github/GITHUB.md#npm-分发)：从正式 Release 生成 `@calderknox/cj`，安装后的命令仍为 `cj`。
+暂无未发布变更。
+
+## [2.1.1] - 2026-12-24
+
+**从 `2.1.0` 升级到 `2.1.1` 不需要迁移公开 API，CLI 默认输出格式和变换默认开关不变。** 本版本修复 GitHub Release 多文件来源证明验证，并新增从已验证 Release 自动生成、测试和通过 OIDC 发布 `@calderknox/cj` 的流程。
+
+### 本轮变更对交付的影响
+
+| 影响范围 | 可能看到的变化 | 升级时怎么做 |
+| --- | --- | --- |
+| [发布流程](.github/GITHUB.md#npm-分发) | 新版本标签对应的 GitHub Release 成功后，npm 分发工作流会自动校验来源、重打包并发布 `@calderknox/cj` | 首次启用前配置 npm Trusted Publisher；发布前可用 `dry_run` 预演 |
+| [来源证明](docs/verification-validation.md#92-共享-provenance工具边界与发布策略p0-b) | Release 附件逐个验证，不再把多个文件一次传给 `gh attestation verify` | 失败时保留标签和附件，修复后重跑发布流程 |
 
 ## [2.1.0] - 2026-12-23
 
@@ -1258,7 +1270,7 @@
 
 本项目变更日志参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 Conventional Commits 规范编写，基于 `main` / `origin/main` 的完整 Git 历史整理。首个正式版本 `v1.0.0` 覆盖 `3e5337b` 起的全部开发记录（含根提交共 **356** 次提交；下表记录至第 **100** 次推送（`2192203`），`v1.0.0` 发布阶段的第 **75–77** 次推送见 Release workflow 与 CI 记录；第 **79–101** 次推送覆盖引擎去特征、工程审计、混合分析、CJIR v2、CLI、TypeScript monorepo 与 v2.0.0 发布批次，详见 [2.0.0] 与表中各行；第 **100** 次为本日志更新，第 **101** 次为 v2.0.0 发布提交）。
 
-> 说明：计数沿用首版约定（含根提交 `3e5337b`）。发布包 `packages/cj/package.json` 当前为 `2.1.0`；首个正式版本为 `v1.0.0`（2026-12-07），上一正式版本为 `v2.0.1`（2026-12-16），本版本为 `v2.1.0`（2026-12-23）。推送表中的 pull / fetch 快进节点也计作一次远端同步；三个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`、`54eba0f`）不计入。
+> 说明：计数沿用首版约定（含根提交 `3e5337b`）。发布包 `packages/cj/package.json` 当前为 `2.1.1`；首个正式版本为 `v1.0.0`（2026-12-07），上一正式版本为 `v2.1.0`（2026-12-23），本版本为 `v2.1.1`（2026-12-24）。推送表中的 pull / fetch 快进节点也计作一次远端同步；三个被后续历史取代的 force-push 节点（`222f90b`、`38ec9a4`、`54eba0f`）不计入。
 
 以下记录 `origin/main` 截至第 **100** 次推送/远端快进同步节点（至 `2192203`，按时间倒序；`v1.0.0` 发布推送为第 **75–77** 次）：
 
@@ -1362,7 +1374,8 @@
 | 2 | 2026-12-02 19:24:49 | `8fd81d7` | `c75fcc0..8fd81d7`（68） | 迁移 `quickjs-wasi`、MECE 分析引擎、rebuild/restore/clean 平台、全量测试与 V&V 扩展 |
 | 1 | 2026-12-01 21:18:44 | `c75fcc0` | `3e5337b..c75fcc0`（17） | 项目初始化、核心 Babel 去混淆流水线、隔离执行引擎、六阶段 V&V 与 CI 门禁 |
 
-[Unreleased]: https://github.com/CalderKnox/cj/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/CalderKnox/cj/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/CalderKnox/cj/releases/tag/v2.1.1
 [2.1.0]: https://github.com/CalderKnox/cj/releases/tag/v2.1.0
 [2.0.1]: https://github.com/CalderKnox/cj/releases/tag/v2.0.1
 [2.0.0]: https://github.com/CalderKnox/cj/releases/tag/v2.0.0

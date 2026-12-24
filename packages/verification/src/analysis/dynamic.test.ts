@@ -378,6 +378,7 @@ describe("dynamic cross-validation", () => {
 
   it("is deterministic and absent unless observations are provided", () => {
     const plain = analyzeProgram(BRANCH_FIXTURE);
+
     expect(plain.dynamic).toBeNull();
     expect(plain.analyses).not.toContain("dynamic");
 
@@ -389,6 +390,7 @@ describe("dynamic cross-validation", () => {
 
     const first = JSON.stringify(analyzeProgram(BRANCH_FIXTURE, options));
     const second = JSON.stringify(analyzeProgram(BRANCH_FIXTURE, options));
+
     expect(first).toBe(second);
   });
 });

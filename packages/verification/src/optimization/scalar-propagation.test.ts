@@ -38,6 +38,7 @@ describe("scalar propagation · cross-block constants", () => {
     expect(normalize(baseline.code)).toContain("return x + 1;");
     expect(normalize(result.code)).toContain("return 8;");
     expect(result.audit.transforms.scalarReplacement).toBeGreaterThan(0);
+
     const factStats = result.audit.transforms.scalarFactStats;
 
     if (!factStats) {

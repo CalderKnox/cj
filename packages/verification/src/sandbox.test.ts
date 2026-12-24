@@ -202,6 +202,7 @@ describe("QuickJS sandbox decoder execution", () => {
       'function dec() { return (0).constructor === Number ? "a" : "b"; } var out = dec();',
     ]) {
       const output = await transform(code);
+
       expect(output).toContain("dec(");
     }
   });
@@ -247,6 +248,7 @@ describe("QuickJS sandbox decoder execution", () => {
     `;
 
     const output = await transform(code);
+
     expect(output).toContain("dec(");
   });
 
@@ -287,6 +289,7 @@ describe("QuickJS sandbox decoder execution", () => {
 
   it("is equivalent to the sync API when sandbox is off", async () => {
     const code = "var a; a = 1;";
+
     await expect(deobfuscateAsync(code)).resolves.toBe(deobfuscate(code));
   });
 });

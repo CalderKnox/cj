@@ -557,6 +557,7 @@ describe("fetch-real-corpus options, merge and atomic writes", () => {
     ]);
 
     expect(result.status, result.stderr).toBe(0);
+
     const manifest = JSON.parse(
       fs.readFileSync(path.join(root, "corpus/real/manifest.json"), "utf8")
     );
@@ -878,10 +879,12 @@ describe("CLI callback stream forms", () => {
     await expect(
       runCli(["--help"], { stderr: io.stderr, stdout })
     ).resolves.toBe(1);
+
     // oxlint-disable-next-line promise/avoid-new -- allow async writable error events to settle
     await new Promise((resolve) => {
       setImmediate(resolve);
     });
+
     expect(io.stderrText()).toContain("node writable failure");
   });
 });
@@ -921,8 +924,11 @@ describe("CLI explicit write completion protocol", () => {
     });
 
     await nextTurn();
+
     expect(finished).toBe(false);
+
     completion.resolve();
+
     await expect(run).resolves.toBe(0);
     expect(finished).toBe(true);
     expect(io.stderrText()).toBe("");
@@ -982,11 +988,14 @@ describe("CLI explicit write completion protocol", () => {
     });
 
     await nextTurn();
+
     expect(calls).toBe(1);
     expect(chunks).toEqual([HELP]);
     expect(done).toBeTypeOf("function");
     expect(finished).toBe(false);
+
     done?.(null);
+
     await expect(run).resolves.toBe(0);
     expect(finished).toBe(true);
     expect(io.stderrText()).toBe("");
@@ -1015,10 +1024,13 @@ describe("CLI explicit write completion protocol", () => {
     });
 
     await nextTurn();
+
     expect(seenEncoding).toBeUndefined();
     expect(seenCallback).toBeTypeOf("function");
     expect(finished).toBe(false);
+
     seenCallback?.(null);
+
     await expect(run).resolves.toBe(0);
     expect(finished).toBe(true);
   });
@@ -1045,6 +1057,7 @@ describe("CLI explicit write completion protocol", () => {
     });
 
     await nextTurn();
+
     expect(finished).toBe(false);
     await expect(run).resolves.toBe(0);
     expect(finished).toBe(true);

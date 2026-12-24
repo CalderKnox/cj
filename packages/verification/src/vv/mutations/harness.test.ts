@@ -393,6 +393,7 @@ describe("mutation harness classification", () => {
       assertOriginalPassed("wp-test", original);
     } catch (error) {
       expect(error).toBeInstanceOf(InvalidMutationError);
+
       if (error instanceof InvalidMutationError) {
         expect(error.code).toBe("invalid-run");
         expect(error.message).toMatch(/wp-test/);
@@ -425,6 +426,7 @@ describe("mutation harness classification", () => {
       };
 
       applyMutationEdits(workspace, mutation);
+
       expect(fs.readFileSync(target, "utf-8")).toBe("const value = 2;\n");
 
       expect(() => applyMutationEdits(workspace, mutation)).toThrow(
@@ -435,6 +437,7 @@ describe("mutation harness classification", () => {
         applyMutationEdits(workspace, mutation);
       } catch (error) {
         expect(error).toBeInstanceOf(InvalidMutationError);
+
         if (error instanceof InvalidMutationError) {
           expect(error.code).toBe("application");
         }
@@ -496,6 +499,7 @@ describe("mutation harness classification", () => {
       ).toBe(true);
 
       fs.writeFileSync(path.join(workspace, "src", "tracked.ts"), "mutated\n");
+
       expect(
         fs.readFileSync(path.join(repo, "src", "tracked.ts"), "utf-8")
       ).toBe("export const x = 1;\n");

@@ -135,6 +135,7 @@ describe("refine: serialized keys keep string and symbol namespaces distinct", (
       })()`);
 
       expect(result.ok).toBe(true);
+
       const record = recordOf(result.value);
 
       expect(record["\\@symbol:Symbol(x)"]).toBe(1);
@@ -295,6 +296,7 @@ describe("refine: vm async rejection attribution does not trust promise prototyp
         );
 
         expect(first.ok).toBe(true);
+
         await yieldImmediate();
         await yieldImmediate();
 
@@ -486,7 +488,9 @@ describe("fifth audit: stack, timer timeout and function arity boundaries", () =
         healthy.evaluate(
           "setTimeout(function () { globalThis.__cj_done = 1; }, 5); 0"
         );
+
         expect(healthy.advance(5)).toBe(1);
+
         const observed = healthy.evaluate("globalThis.__cj_done");
 
         expect(observed.value).toBe(1);
@@ -503,7 +507,9 @@ describe("fifth audit: stack, timer timeout and function arity boundaries", () =
 
       try {
         starved.evaluate("setTimeout(function () { while (true) {} }, 0); 0");
+
         expect(starved.advance(10)).toBe(0);
+
         const observed = starved.evaluate("0");
 
         expect(observed.truncated).toBe(true);
@@ -519,7 +525,9 @@ describe("fifth audit: stack, timer timeout and function arity boundaries", () =
 
       try {
         drained.evaluate("setTimeout(function () { while (true) {} }, 0); 0");
+
         expect(drained.drain(10, 10).truncated).toBe(true);
+
         const observed = drained.evaluate("0");
 
         expect(observed.truncated).toBe(true);
@@ -677,7 +685,9 @@ describe("refine: post-user-code shim intrinsics resist prototype and global mut
         })()`);
 
         expect(hostile.ok).toBe(true);
+
         const value = recordOf(hostile.value);
+
         expect(value.shim).toBe("function alert() { [native code] }");
         expect(String(value.builtin)).toContain("[native code]");
       } finally {
@@ -724,7 +734,9 @@ describe("refine: post-user-code shim intrinsics resist prototype and global mut
         })()`);
 
         expect(result.ok).toBe(true);
+
         const stack = recordOf(result.value).stack;
+
         expect(stack).toBeTypeOf("string");
         expect(String(stack)).not.toContain("/Users/");
         expect(String(stack)).toContain("https://example.com/app.js");
@@ -736,7 +748,9 @@ describe("refine: post-user-code shim intrinsics resist prototype and global mut
         })()`);
 
         expect(normalized.ok).toBe(true);
+
         const normalizedStack = String(recordOf(normalized.value).stack);
+
         expect(normalizedStack).toContain("Error: normalized");
         expect(normalizedStack).toContain("https://example.com/");
       } finally {

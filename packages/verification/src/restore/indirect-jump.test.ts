@@ -191,6 +191,7 @@ describe("indirect jump resolver: accept", () => {
     `);
 
     expectAccept(result, "selector-table");
+
     expect(result.evidence.tableEntries).toBe(3);
   });
 
@@ -879,14 +880,17 @@ describe("indirect jump resolver: P2-C corpus alignment", () => {
     const transition = resolveVariant("transition-table-linear");
 
     expectAccept(linear, "selector-table");
+
     expect(linear.evidence.entryProjected).toBe(false);
     expect(linear.evidence.checks).not.toContain("entry-projected");
 
     expectAccept(entryThrough, "selector-table");
+
     expect(entryThrough.evidence.entryProjected).toBe(true);
     expect(entryThrough.evidence.checks).toContain("entry-projected");
 
     expectAccept(transition, "transition-table");
+
     expect(transition.evidence.entryProjected).toBe(false);
     expect(transition.evidence.checks).not.toContain("entry-projected");
   });

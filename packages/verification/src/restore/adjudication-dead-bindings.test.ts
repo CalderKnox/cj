@@ -198,6 +198,7 @@ describe("deadBindings adjudication · accept", () => {
       check: ACCEPT_CHECK,
       code: null,
     });
+
     expectOriginalSpan(
       functionEntry,
       code,
@@ -216,6 +217,7 @@ describe("deadBindings adjudication · accept", () => {
       check: ACCEPT_CHECK,
       code: null,
     });
+
     expectOriginalSpan(declaratorEntry, code, spans, "b = 2");
 
     expect(stats.deadBindingRemoval).toBe(2);
@@ -243,7 +245,9 @@ describe("deadBindings adjudication · accept", () => {
     const declaratorEntry = firstOf(declarators);
 
     expect(declaratorEntry.nodeType).toBe("VariableDeclarator");
+
     expectOriginalSpan(declaratorEntry, code, spans, "b = 2");
+
     expect(stats.deadBindingRemoval).toBe(1);
   });
 
@@ -419,6 +423,7 @@ describe("deadBindings adjudication · refuse", () => {
         check: testCase.family,
         code: testCase.refusalCode,
       });
+
       if (testCase.span === false) {
         expect(reject).toMatchObject({
           start: null,
@@ -429,6 +434,7 @@ describe("deadBindings adjudication · refuse", () => {
         expect(Number.isInteger(reject.start)).toBe(true);
         expect(Number.isInteger(reject.end)).toBe(true);
       }
+
       expect(stats.refusals).toContainEqual(
         expect.objectContaining({
           code: testCase.refusalCode,

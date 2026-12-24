@@ -282,14 +282,17 @@ describe("real corpus decision, metric and hash hardening", () => {
     const log = decisionLogOf(result);
 
     Reflect.set(log, "entries", "malformed");
+
     expect(() => decisionEntriesOf(result)).toThrow(/invalid decision log/);
 
     Reflect.set(log, "entries", [{ pass: "p" }]);
+
     expect(() => decisionEntriesOf(result)).toThrow(/malformed/);
 
     Reflect.set(log, "entries", [
       { pass: "p", verdict: "accept", check: "c", code: null },
     ]);
+
     expect(decisionEntriesOf(result)).toHaveLength(1);
   });
 
@@ -317,6 +320,7 @@ describe("real corpus decision, metric and hash hardening", () => {
       unverified: 1,
       error: 1,
     });
+
     const okResult = syntheticResult({ id: "ok" });
     const errorResult = syntheticResult({
       id: "error",
@@ -407,6 +411,7 @@ describe("real corpus decision, metric and hash hardening", () => {
       path.join(root, "corpus/real/bundles/b.js"),
       "var b = 999;"
     );
+
     await expect(runRealBenchmark({ root, limit: 1 })).rejects.toThrow(
       /byte count mismatch/
     );
@@ -416,9 +421,11 @@ describe("real corpus decision, metric and hash hardening", () => {
     const root = temporaryRoot();
 
     writeSimpleCorpus(root);
+
     await expect(runRealBenchmark({ root, limit: 0 })).rejects.toThrow(/limit/);
 
     writeManifest(root, { entries: [] });
+
     await expect(runRealBenchmark({ root })).rejects.toThrow(
       /selected no corpus entries/
     );

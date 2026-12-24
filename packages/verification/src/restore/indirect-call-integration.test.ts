@@ -318,6 +318,7 @@ describe("indirect call pass: deterministic, pure decisions", () => {
       for (const entry of decisions(stats)) {
         expect(() => JSON.stringify(entry)).not.toThrow();
         expect(JSON.parse(JSON.stringify(entry))).toEqual(entry);
+
         assertPureDecision(entry, ["targetPath", "targetNode"]);
       }
     }

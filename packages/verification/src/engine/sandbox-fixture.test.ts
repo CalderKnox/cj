@@ -20,6 +20,7 @@ describe("sandbox fixture guardrails", () => {
     }
 
     const refused = fixtureSandbox.evaluate("1");
+
     expect(refused.ok).toBe(false);
     expect(refused.error?.message).toMatch(/disposed/);
   });
@@ -41,6 +42,7 @@ describe("sandbox fixture guardrails", () => {
     }
 
     const refused = fixtureSandbox.evaluate("1");
+
     expect(refused.ok).toBe(false);
     expect(refused.error?.message).toMatch(/disposed/);
   });
