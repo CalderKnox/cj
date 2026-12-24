@@ -424,6 +424,31 @@ describe("evidence verification separation", () => {
     );
   });
 
+  it("rejects accept evidence without required upstream stages", () => {
+    const partial = writeValidDir();
+
+    for (const stage of [
+      "detect",
+      "test",
+      "verify",
+      "evaluate",
+      "confirm",
+    ] as const) {
+      fs.rmSync(path.join(partial.outDir, stageFile(stage)));
+    }
+
+    const manifestFile = path.join(partial.outDir, "run-manifest.json");
+    const manifest = readJson<EvidenceManifest>(manifestFile);
+    manifest.stages = ["accept"];
+    writeJson(manifestFile, manifest);
+    rewriteChain(partial.outDir, manifest);
+
+    expectVerificationFailure(
+      () => verifyEvidenceDir(partial.outDir, verifyOptions(partial.root)),
+      "missing-stage"
+    );
+  });
+
   it("separates untrusted parsing from payload/chain verification", () => {
     const { root, outDir } = writeValidDir();
     const verifyFile = path.join(outDir, stageFile("verify"));

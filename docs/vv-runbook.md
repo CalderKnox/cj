@@ -62,7 +62,7 @@
 
 - `.vv/reports/<runId>/` 是运行产物，已被 `.gitignore` 忽略；不要提交报告目录，应提交 `packages/verification/src/vv/baselines/` 中有意变更的基线文件。
 - 引用某个 runId 的验收记录、PR 或问题单应保留完整运行目录（`run-manifest.json`、阶段 JSON、`summary.md`）直到被新运行明确取代；不要只保留 `summary.md`，JSON 才是权威证据。失败被中断的本地运行会留下 `aborted.json`，重跑失败时旧证据通过证据目录内部的 `.backup-*` 备份恢复；不要手工删除或编辑这些失败证据。
-- `--out` 必须位于当前工作目录 realpath 内；根路径或任何已存在祖先为符号链接、或目标逃逸 cwd 时失败关闭且不清理 / 写入外部路径。新运行在写出全部阶段与 summary 后执行严格且不降级的 `verifyEvidenceDir` 校验，失败按 aborted 保留旧证据。未签名 SHA-256 链只能检测内部不一致与部分篡改；真实性需要签名或外部 provenance。证据元数据与 summary 会写入该限制说明。
+- `--out` 必须位于当前工作目录 realpath 内；根路径或任何已存在祖先为符号链接、或目标逃逸 cwd 时失败关闭且不清理 / 写入外部路径。新运行在写出全部阶段与 summary 后执行严格且不降级的 `verifyEvidenceDir` 校验，失败按 aborted 保留旧证据；当 `accept` artifact 的状态为 `pass` 时，manifest 必须同时声明并提供 `detect`、`test`、`verify`、`evaluate`、`confirm` 五个上游阶段，即使其余哈希已被一致地重算，accept-only 目录也会被拒绝。部分运行产生的失败 `accept` artifact 仍作为诊断证据保留，并由 CLI 以非通过退出码报告。未签名 SHA-256 链只能检测内部不一致与部分篡改；真实性需要签名或外部 provenance。证据元数据与 summary 会写入该限制说明。
 - 失败、部分失败或被拒绝的运行同样保留，直到失败原因与重跑结果完成归因；不得删除失败样本、改写旧产物或用新结果覆盖旧目录来隐藏回归。
 - CI 工件保留天数由工作流输入 `evidence-retention-days` 控制（默认 14 天）；候选证据另受 24 小时新鲜度窗口约束，陈旧工件不能冒充本次运行。共享脚本 `.github/scripts/verify-evidence-run.mjs` 校验 runId / manifest 时间戳 / 哈希与 worktree 摘要版本，CD 证据窗口与 artifact manifest 由 `.github/scripts/assert-artifact-manifest.mjs` 另行绑定。
 - 只读归档旧证据不会使其变成当前证据；需要当前结论时运行新的完整链。

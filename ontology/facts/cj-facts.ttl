@@ -3772,6 +3772,14 @@ cj:engineReportExternalAnchorInvariant a cj:Invariant ;
     cj:verifiedBy cj:testAcceptanceLane ;
     cj:documentedIn cj:engineVerificationDoc , cj:verificationValidationDoc .
 
+cj:acceptEvidencePrerequisiteInvariant a cj:Invariant ;
+    rdfs:label "passing accept evidence requires all upstream stages"@en ;
+    rdfs:comment "严格证据目录校验仅对状态为 pass 的 accept artifact 认定终端验收声明，并从 manifest 派生 detect、test、verify、evaluate、confirm 五个必需上游阶段；任一阶段未声明或其 artifact 缺失都失败关闭，即使剩余 accept artifact、manifest 与 SHA-256 链已被一致地重算，也不能把 accept-only 目录当作完整六阶段运行。部分运行的失败 accept artifact 仍可保留为诊断证据。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/evidence.ts" ;
+    cj:evidence "packages/verification/src/vv/improvement-p0a-evidence.test.ts covers a passing accept declaration with each required upstream stage removed, a recomputed manifest / chain, and missing-stage refusal" ;
+    cj:verifiedBy cj:testAcceptanceLane ;
+    cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc .
+
 cj:analysisNoUnboundConclusionInvariant a cj:Invariant ;
     rdfs:label "analysis incomplete or unbound evidence cannot prove conclusions"@en ;
     rdfs:comment "任何 limitation、截断、未绑定外部证据或矛盾都不得报告 complete；未绑定 trace / dynamic 不得支持强语义结论或矛盾裁决。trace 仅携带非空且匹配的 sourceHash 才绑定（AST / File / Program 输入须显式 options.sourceHash），预归一化 trace 重新计算绑定并拒绝伪造 bound；dynamic-taint capability 依赖绑定 trace；未绑定 dynamic 不产生 contradiction findings 或计数；矛盾 / opaque 约束阻止全局 deductions。"@zh ;

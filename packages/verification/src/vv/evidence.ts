@@ -18,7 +18,7 @@ import type {
   VvEnvironment,
 } from "./harness/environment.js";
 import { hashJson, sha256 } from "./harness/stable.js";
-import { STAGE_ORDER, stageFile } from "./stage-order.js";
+import { REQUIRED_UPSTREAM, STAGE_ORDER, stageFile } from "./stage-order.js";
 import type { StageName } from "./stage-order.js";
 import type {
   ArtifactEvidence as BaseArtifactEvidence,
@@ -1835,6 +1835,29 @@ function verifyDeclaredStages(
         : null;
 
     if (declared !== null) {
+      // Failed partial runs remain valid diagnostic evidence; only a passing
+      // accept artifact claims a terminal acceptance that needs all upstreams.
+      const accept = artifacts.accept;
+      const acceptancePassed =
+        declared.has("accept") && accept?.status === "pass";
+      const requiredForAccept = acceptancePassed
+        ? [...REQUIRED_UPSTREAM, "confirm"]
+        : [];
+
+      for (const stage of requiredForAccept) {
+        if (declared.has(stage)) {
+          continue;
+        }
+
+        issues.push({
+          stage,
+          field: "manifest.stages",
+          expected: stageFile(stage),
+          actual: null,
+          code: "missing-stage",
+        });
+      }
+
       for (const stage of STAGE_ORDER) {
         if (declared.has(stage) && !artifacts[stage]) {
           issues.push({
