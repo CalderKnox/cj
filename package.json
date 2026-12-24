@@ -42,7 +42,8 @@
     "fix": "ultracite fix",
     "lint": "oxlint -f agent --ignore-pattern 'node_modules' --ignore-pattern 'packages/*/dist/**' packages/*/src scripts",
     "format": "oxfmt packages/*/src scripts package.json tsconfig.json tsconfig.base.json",
-    "format:check": "oxfmt --check packages/*/src scripts package.json tsconfig.json tsconfig.base.json"
+    "format:check": "oxfmt --check packages/*/src scripts package.json tsconfig.json tsconfig.base.json",
+    "docs:check": "vitest run packages/verification/src/docs-sync.test.ts packages/verification/src/improvement-p2h-docs.test.ts"
   },
   "devDependencies": {
     "@babel/cli": "^8.1.8",
