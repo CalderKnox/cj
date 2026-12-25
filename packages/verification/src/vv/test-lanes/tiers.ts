@@ -608,6 +608,16 @@ export function validateTierRun(
       continue;
     }
 
+    if (plan.coverageRequired && telemetry.coverage !== true) {
+      findings.push({
+        severity: "error",
+        code: "tier-coverage-telemetry-invalid",
+        message: `selected lane ${laneId} emitted no passing coverage telemetry`,
+        file: laneId,
+        evidence: { field: "coverage", value: telemetry.coverage },
+      });
+    }
+
     if (!isFiniteNonNegativeNumber(telemetry.durationMs)) {
       findings.push({
         severity: "error",
@@ -850,7 +860,10 @@ function isFiniteNonNegativeNumberValue(
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
-function isValidTierLaneTelemetry(entry: JsonSerializable | undefined) {
+function isValidTierLaneTelemetry(
+  entry: JsonSerializable | undefined,
+  coverageRequired = false
+) {
   if (!isRecordValue(entry)) {
     return false;
   }
@@ -866,7 +879,9 @@ function isValidTierLaneTelemetry(entry: JsonSerializable | undefined) {
     entry.cases > 0 &&
     isNonNegativeIntegerValue(entry.skipped) &&
     (entry.seed === null ? !seedLane : isNonNegativeIntegerValue(entry.seed)) &&
-    (entry.coverage === null || typeof entry.coverage === "boolean") &&
+    (coverageRequired
+      ? entry.coverage === true
+      : entry.coverage === null || typeof entry.coverage === "boolean") &&
     isNonNegativeIntegerValue(entry.rssBytes) &&
     entry.rssBytes > 0
   );
@@ -980,7 +995,9 @@ function evaluateTierGateReport(
 
   if (
     !Array.isArray(raw.lanes) ||
-    !raw.lanes.every((entry) => isValidTierLaneTelemetry(entry))
+    !raw.lanes.every((entry) =>
+      isValidTierLaneTelemetry(entry, definition.coverageRequired)
+    )
   ) {
     pushReportInvalid(
       findings,

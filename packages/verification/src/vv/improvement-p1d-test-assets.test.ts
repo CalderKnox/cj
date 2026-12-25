@@ -1217,6 +1217,37 @@ describe("tier planning and telemetry", () => {
       expect.objectContaining({ code: "tier-coverage-missing" }),
     ]);
 
+    const firstLane = plan.lanes[0];
+
+    if (!firstLane) {
+      throw new Error("full-vv plan has no lanes");
+    }
+
+    for (const coverage of [null, false] as const) {
+      const run = fullRun(plan);
+      const report = validateTierRun(
+        plan,
+        {
+          ...run,
+          telemetry: run.telemetry.map((entry) =>
+            entry.laneId === firstLane ? { ...entry, coverage } : entry
+          ),
+        },
+        { ok: true }
+      );
+
+      expect(report.ok, `coverage=${String(coverage)}`).toBe(false);
+      expect(report.findings, `coverage=${String(coverage)}`).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: "tier-coverage-telemetry-invalid",
+            file: firstLane,
+            evidence: { field: "coverage", value: coverage },
+          }),
+        ])
+      );
+    }
+
     expect(
       validateTierRun(plan, fullRun(plan), {
         ok: false,
@@ -1282,6 +1313,18 @@ describe("tier planning and telemetry", () => {
     };
     const firstLaneId = firstLane.laneId;
     const forged: [string, TierReport][] = [
+      [
+        "lane coverage telemetry missing",
+        withLanes((lanes) => {
+          updateLane(lanes, firstLaneId, { coverage: null });
+        }),
+      ],
+      [
+        "lane coverage telemetry false",
+        withLanes((lanes) => {
+          updateLane(lanes, firstLaneId, { coverage: false });
+        }),
+      ],
       [
         "lane rssBytes null",
         withLanes((lanes) => {

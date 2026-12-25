@@ -13,7 +13,7 @@
 
 ### 本轮变更摘要
 
-**本轮在不改变公开 API、CLI 默认模式或 tier 定义的前提下，收紧 changed-file 测试映射的匹配边界、拒绝原始 tier 结果 / 遥测的重复与未选中记录、拒绝未知 P1-D finding severity 与 full-kill 结论矛盾的 periodic mutation 摘要、让显式 engine 报告 hash 锚点拒绝缺失值，并要求通过的 `accept` 证据目录完整包含五个必需上游阶段；同步更新文档与本体事实。** 文档阅读路径继续采用“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”的金字塔结构；`pnpm docs:check` 仍是 Markdown 变更的固定预检入口。
+**本轮在不改变公开 API、CLI 默认模式或 tier 定义的前提下，收紧 changed-file 测试映射的匹配边界、拒绝原始 tier 结果 / 遥测的重复与未选中记录、要求 coverage-required tier 的每条 lane 明确提供通过的 coverage 遥测、拒绝未知 P1-D finding severity 与 full-kill 结论矛盾的 periodic mutation 摘要、让显式 engine 报告 hash 锚点拒绝缺失值，并要求通过的 `accept` 证据目录完整包含五个必需上游阶段；同步更新文档与本体事实。** 文档阅读路径继续采用“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”的金字塔结构；`pnpm docs:check` 仍是 Markdown 变更的固定预检入口。
 
 ### 交付影响
 
@@ -23,6 +23,7 @@
 | 文档一致性 | `docs:check` 集中运行文档链接、脚本、CLI 示例与状态登记检查 | 修改 Markdown 后运行 `pnpm docs:check` |
 | changed-file 映射 | 测试路径统一裁剪空白、转换 Windows 分隔符并去掉 `./`；精确路径、分隔符明确的主干和有边界的源码 token 才能命中，拒绝 `target` → `targeted` 这类子串误匹配；直接变更的测试文件必须属于发现集合；部分变更无法映射时拒绝整份计划并保留 `unmappedFiles` 证据 | 变更测试选择逻辑时运行 P1-D 定向测试；拒绝后由调用方明确选择 `full-vv`，不会由 selector 静默替换 |
 | tier 原始证据 | `validateTierRun()` 在汇总前拒绝重复或未选中的 lane result / telemetry，并保留首条记录用于诊断，避免后来的成功记录或额外 lane 记录覆盖、污染先前证据 | 发生重复或未选中记录时整份 tier report 失败；排查原始 lane 结果与遥测来源 |
+| coverage-required lane 遥测 | coverage-required tier 的每条选中 lane 必须报告 `coverage: true`；缺失（`null`）或 `false` 均在 live tier validator 与序列化 P1-D gate 拒绝 | 发生 `tier-coverage-telemetry-invalid` 或 `p1d-tier-report-invalid` 时排查 lane summary 的 coverage 生成与报告序列化 |
 | periodic mutation 摘要 | P1-D periodic gate 对通过声明执行 full-kill 一致性校验：拒绝非空 escaped / invalidOriginals / infrastructureFailures / notExecuted、非 1 kill-rate、缺失或矛盾的分类计数 | 发生摘要矛盾时整份 P1-D bundle 失败；排查 mutation 原始运行分类与汇总生成路径 |
 | P1-D finding severity | tier / coverage / periodic 报告只接受 `error` / `warn` / `warning` / `info`；未知 severity 不再被当作非错误 finding 忽略 | 发生未知 finding severity 时整份 P1-D bundle 失败；排查报告序列化与生成边界 |
 | engine 报告锚点 | `verifyEngineReport()` 对显式 `expected*Hash` 锚点拒绝对应顶层 `null`，但无外部锚点的早期失败报告仍可保留缺失 hash | 需要绑定 probe set、配置或环境时传入显式期望值；锚点缺失会失败关闭 |
