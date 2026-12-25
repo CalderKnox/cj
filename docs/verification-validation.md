@@ -1,32 +1,16 @@
 # 严格 Verification & Validation
 
-**验收依据是同一次运行的完整证据链。检测和测试检查实现，验证和评估检查行为与质量，确认和验收核对证据与需求。单独通过测试不能代替最终裁决。**
+**仓库验收要求同一次运行的六个阶段全部通过，且 `accept` 裁决为 `ACCEPTED`。** 测试全绿只回答了其中一个问题。复核结果时，依次检查证据归属、行为覆盖和最终裁决。
 
-```text
-交付目标：同一次运行的完整证据链是唯一验收依据，单独通过测试不能代替最终裁决
-│
-├── 1. 阶段契约  detect → test → verify → evaluate → confirm → accept 顺序不可跳，lane 失败即阶段失败
-├── 2. 证据链    config / corpus / worktree 绑定与哈希链；缺失 / 篡改 / 不一致 fail-closed（未签名 SHA-256 仅证明一致性）
-└── 3. 语义裁决  verify.semantic 不可 waiver；声明的分歧必须实际验证原始 / 变换指纹分歧
-```
+| 要判断什么 | 通过的必要条件 | 复核位置 |
+| --- | --- | --- |
+| 验证的是哪份代码？ | 六阶段按序属于同一 runId，提交、工作树、配置和语料绑定一致，逐阶段哈希可重算 | §2、§4 的 manifest 与阶段产物 |
+| 关键行为真的比较过吗？ | `verify.semantic` 不可豁免。语义样本须实际执行并全部匹配，不能用空样本、跳过或无法判定的结果补足；有意分歧须同时证明差异并满足 `expected` | §5.3 的差分记录、§5.6 的验收条件 |
+| 证据足以支持验收吗？ | `confirm` 核对上游记录和需求覆盖，`accept` 复核五个上游阶段与全部必需判据。单独一份通过的 `accept` 文件不足以证明验收成功 | §5.5–§5.6 的需求、判据和裁决 |
 
-三条主结论：
+**证明范围**：未签名的哈希链能发现内部不一致和部分篡改，不能认证产物来源。托管检查与发布的独立核验见 §9；单份输出的行为边界见[引擎验证](engine-verification.md)。本规范对应 `packages/verification/src/vv/`，不属于发布库 API。
 
-- **语义覆盖是硬条件**：`verify.semantic` 不可 waiver；semantic coverage 必须非空（`executed > 0` 且 `coverage.ok === true`）、`semantic.empty === 0`、semantic kind 的 declared differential skip 为零、`matched === executed`，且 `mismatched` / `inconclusive` 均为零；声明式分歧必须实际验证原始 / 变换指纹分歧并匹配 `expected`。
-- **证据 fail-closed**：缺语料、缺差分样本、缺测试、缺上游证据、证据被篡改、配置 / 语料 / 工作树绑定不一致，一律失败关闭；未签名 SHA-256 链只能检测内部不一致与部分篡改，真实性需要签名或外部 provenance。
-- **计划 1 工作包已逐节落地**：P0-A（严格验证器与原子写入）、P0-B（共享 provenance 与发布策略）、P0-C（运行时边界与探针证明义务）、P1-D（测试资产）、P1-E（分析 / restore 语义）、P1-F（schema 注册表）、P2-G（性能实验）与 P2-H（状态登记与漂移检查）的实现、证据与残余边界分布在 §4.2、§4.3、§9.2 与 §10。
-
-本文件定义 cj 去混淆器的 V&V 流程、阶段契约、证据格式与验收标准。
-实现位于 `packages/verification/src/vv/`；它不属于发布库 API，而是仓库级质量门禁。
-
-运行、证据保留、失败归因与旧链不复用规则见 [V&V 运行手册](vv-runbook.md)；历史残余与重新进入条件见[历史残余](historical-residuals.md)；计划状态见[状态登记表](status-registry.md)。
-
-按目的索引：
-
-- 运行、复现与失败归因：先看 [V&V 运行手册](vv-runbook.md)，命令与选项见 §3；
-- 阶段契约、判据与证据格式：§1–§8；
-- CI 集成、双验证器路径与 provenance：§9；
-- 计划 1 工作包与扩展规则：§4.2、§4.3、§9.2 与 §10。
+运行和排障见[运行手册](vv-runbook.md)与 §3。修改门禁时，先查 §6–§8 的严格模式、语料和基线，再查 §10 的扩展规则。计划 1 各工作包的进度与未完成项见[状态登记表](status-registry.md)和[历史残余](historical-residuals.md)。
 
 ## 1. 目标与原则
 

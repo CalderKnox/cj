@@ -1,18 +1,12 @@
 # @cj/verification
 
-**结论：这是仓库级验收边界，不是发布 API；只有测试、六阶段 V&V 和证据链共同通过，变更才满足完成定义。**
+**`@cj/verification` 验收的是 cj 的实现，不是某份重建结果。** 这个私有工作区包负责测试、六阶段 V&V 和证据校验，不进入 `cj` 的发布产物，也不提供公共 API。
 
-```text
-交付目标：以可复现的证据链证明仓库满足完成定义，而不是提供发布 API
-│
-├── 1. 测试与夹具     单元 / 集成 / 性质 / 对抗测试与共享 fixture
-├── 2. V&V 门禁       六阶段 detect → test → verify → evaluate → confirm → accept
-└── 3. 证据边界       fail-closed 契约、基线理由与阶段 artifact 独立校验
-```
-
-阅读顺序：先确认包的私有边界，再按测试布局定位证据，最后检查 V&V 配置、基线和阶段链。
-
-私有 workspace 包：cj 的单元 / 集成 / 性质 / 对抗测试，以及六阶段 V&V 门禁与证据链。它不属于发布库 API，也不进入 `cj` 的发布产物。
+| 任务 | 从哪里开始 | 何时可以下结论 |
+| --- | --- | --- |
+| 验证一个守卫 | [按变更选择测试](../../AGENTS.md#按变更选择证据) | 合法输入被接受，前提不成立时被拒绝；只能说明该守卫的行为 |
+| 验收一次变更 | [运行手册](../../docs/vv-runbook.md) | 同一 runId 的六个阶段全部通过，且证据绑定到目标提交和工作树 |
+| 复核托管检查 | [CI 契约](../../docs/verification-validation.md#9-ci-集成) | 目标 SHA 在该事件要求的路径和阶段门禁上均通过 |
 
 ## 布局
 
@@ -20,7 +14,7 @@
 
 ## 命令
 
-脚本清单见根 `package.json` 与 `packages/verification/package.json`。
+在仓库根目录执行 `pnpm docs:check` 检查文档，`pnpm test` 运行测试套件，`pnpm vv` 构建并依次运行 `detect → test → verify → evaluate → confirm → accept`。前两项可用于快速反馈，不能代替最后一项。完整脚本见根 `package.json` 与 `packages/verification/package.json`。
 
 ## 边界
 

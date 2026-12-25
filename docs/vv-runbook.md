@@ -1,16 +1,24 @@
 # V&V 运行手册
 
-**只有同一次运行的六个阶段全部通过，才能据此报告验收成功。** 复核时先确认目标提交和工作树，再沿 runId 检查各阶段，最后读取 `accept` 裁决。
+**要报告某个提交验收通过，先确认运行时的工作树干净且提交 SHA 匹配，再核对同一 runId 的六个阶段全部通过，最后确认 `06-accept.json` 的 `verdict` 为 `ACCEPTED`。** runId 标识一次运行，SHA 标识一份提交；同一提交可以有多次运行。
 
-- 找不到完整记录时，按下方步骤重新运行。旧记录可在[计划状态登记表](status-registry.md)中追溯。
-- 记录完整但裁决失败时，按 [V&V 规范](verification-validation.md)核对失败阶段的证据和阈值。
-- 涉及重放时，另查[引擎证明范围](engine-verification.md)，说明哪些行为未被观测。
+## 先看结论
+
+| 看到的证据 | 能得出的结论 | 下一步 |
+| --- | --- | --- |
+| 只有定向测试或单个阶段通过 | 本地预检通过，尚无仓库验收结论 | 按下方步骤运行完整 `pnpm vv` |
+| 阶段缺失、混用 runId，或提交 / 工作树绑定不符 | 无法用这份证据验收目标提交 | 按 §2–§3 保留原目录，固定输入后在新目录重跑 |
+| `accept` 返回 `REJECTED` | 本次验收未通过 | 从失败的 criterion 回查最早失败阶段，按 §5 归因；不要刷新基线来消除错误 |
+| 干净工作树的本地六阶段通过 | 该提交在本次配置、语料和工具链下通过本地验收 | 保留整份目录；另查目标 SHA 的 hosted CI |
+| 目标 SHA 的 hosted CI 成功 | 该次事件要求的检查通过 | 记录 CI 链接；发布前另查 §1.1 的产物来源要求 |
+
+[阶段判据](verification-validation.md)解释为什么通过或拒绝；[引擎验证](engine-verification.md)界定重放能证明哪些行为。历史运行见[计划状态登记表](status-registry.md)，不能替代当前证据。
 
 ## 最短运行路径（3 步）
 
-1. 固定输入：提交目标变更并确认工作树干净；确认 Node（声明支持范围 22.18.0 / 24.11.0 / 24 / 26）、pnpm 与 `open-ontologies` 可用（非 Linux x86_64 需设置 `OPEN_ONTOLOGIES_BIN` 或 `check.ontology.binary`）。
-2. 本地运行完整 `pnpm vv`，记录 runId；hosted CI 的 Trusted 路径运行同一脚本，Candidate 路径直接运行候选构建后的 CLI，并由独立 clean runner 核验候选证据；需要运行时证据时同时运行 `pnpm engine:verify`。
-3. 保留 `.vv/reports/<runId>/` 完整证据目录（成功或失败均保留，含 `aborted.json`），确认六阶段、lane 与 criteria / requirements 结果；引用同一 runId 更新验收记录、[状态登记表](status-registry.md)、文档与本体事实，不回填旧链。
+1. **固定输入。** 用 `git rev-parse HEAD` 记录 SHA，确认 `git status --short` 无输出。按 §1 检查 Node、pnpm 和 `open-ontologies`。不要在运行期间修改工作树。
+2. **完整运行。** 执行 `pnpm vv`，记下输出的证据目录。需要独立的运行时报告时，再执行 `pnpm engine:verify`。两份报告的证明范围不同。
+3. **核对并保存。** 在 `.vv/reports/<runId>/` 中核对 `run-manifest.json` 的提交和工作树、六个阶段的状态、`05-confirm.json` 的需求与 `06-accept.json` 的判据。无论成败都保留完整目录，包括中断时的 `aborted.json`。记录 SHA、runId、裁决及对应的 CI 链接。
 
 细节见 §1–§6；运行前后完整清单见 §8。
 
