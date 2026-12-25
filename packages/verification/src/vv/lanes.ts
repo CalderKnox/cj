@@ -251,8 +251,9 @@ export function sampleRssBytes() {
   }
 }
 
+/** 运行器和分层验证器共享同一套结果与状态一致性规则。 */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane implementations are runtime extensions validated here
-function invalidLaneBodyReason(value: unknown) {
+export function invalidLaneBodyReason(value: unknown) {
   if (!isPlainRecord(value)) {
     return "lane must return a non-null result object";
   }
@@ -271,10 +272,7 @@ function invalidLaneBodyReason(value: unknown) {
 
   const findings: unknown = Reflect.get(value, "findings");
 
-  if (
-    findings !== undefined &&
-    !(Array.isArray(findings) && findings.every(isValidLaneFinding))
-  ) {
+  if (findings !== undefined && !isLaneFindingList(findings)) {
     return "lane findings must be an array of valid findings";
   }
 
@@ -291,13 +289,7 @@ function invalidLaneBodyReason(value: unknown) {
   }
 
   if (status !== "fail") {
-    if (
-      Array.isArray(findings) &&
-      findings.some(
-        (finding) =>
-          isPlainRecord(finding) && Reflect.get(finding, "severity") === "error"
-      )
-    ) {
+    if (findings?.some((finding) => finding.severity === "error")) {
       return `lane returned error findings with status ${String(status)}`;
     }
 
@@ -312,6 +304,22 @@ function invalidLaneBodyReason(value: unknown) {
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane results are runtime values validated here
 function isPlainRecord(value: unknown): value is object {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** 校验运行时 finding 的必需字段；逐项读取，不能让 every 跳过稀疏数组的空位。 */
+export function isLaneFindingList(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- runner extensions and deserialized reports share this runtime boundary
+  value: unknown
+): value is readonly Pick<LaneFinding, "severity" | "code" | "message">[] {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  for (let index = 0; index < value.length; index++) {
+    if (!isValidLaneFinding(value[index])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- finding entries are validated here

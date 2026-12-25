@@ -1289,6 +1289,123 @@ describe("tier planning and telemetry", () => {
     expect(missing.ok).toBe(false);
   });
 
+  const sparseFindings: LaneResult["findings"] = [];
+  Reflect.set(sparseFindings, "length", 1);
+
+  it("accepts non-error diagnostics on passing lanes and required coverage", () => {
+    const { plan, run } = tierRunFixture();
+    const findings = (["info", "warn", "warning"] as const).map((severity) => ({
+      severity,
+      code: "advisory",
+      message: "diagnostic only",
+    }));
+    const lanes = run.lanes.map((lane) => ({ ...lane, findings }));
+    const report = validateTierRun(
+      plan,
+      { ...run, lanes },
+      { ok: true, findings }
+    );
+
+    expect(report.ok).toBe(true);
+    expect(report.summary.coverage).toBe(true);
+    expect(report.findings).toEqual([]);
+  });
+
+  it("rejects direct pass results that the lane executor would refuse", () => {
+    const { plan, run } = tierRunFixture();
+    const lane = run.lanes[0];
+    if (!lane) {
+      throw new Error("missing lane fixture");
+    }
+    const error = { name: "LaneError", message: "failed" };
+    const finding = { code: "failed", message: "failed", severity: "error" };
+    for (const [field, value] of [
+      ["error", error],
+      ["findings", [finding]],
+      ["findings", [{ ...finding, severity: "unknown" }]],
+      ["findings", [null]],
+      ["findings", undefined],
+      ["findings", sparseFindings],
+      ["checks", false],
+      ["summary", null],
+      ["summary", undefined],
+    ] as const) {
+      const changed = { ...lane };
+      Reflect.set(changed, field, value);
+      const lanes = [changed, ...run.lanes.slice(1)];
+      const report = validateTierRun(plan, { ...run, lanes }, { ok: true });
+
+      expect(report.ok, field).toBe(false);
+      expect(report.findings).toContainEqual(
+        expect.objectContaining({
+          code: "tier-lane-result-invalid",
+          file: lane.id,
+        })
+      );
+    }
+  });
+
+  it("does not accept a truthy or contradictory coverage verdict", () => {
+    const { plan, run } = tierRunFixture();
+    const finding = { code: "low", message: "low coverage", severity: "error" };
+    for (const [field, value] of [
+      ["ok", "false"],
+      ["ok", 1],
+      ["findings", [finding]],
+      ["findings", [{ ...finding, severity: "unsupported" }]],
+      ["findings", null],
+      ["findings", {}],
+      ["findings", sparseFindings],
+    ] as const) {
+      const coverage = { ok: true };
+      Reflect.set(coverage, field, value);
+      const report = validateTierRun(plan, run, coverage);
+
+      expect(report.ok, field).toBe(false);
+      expect(report.summary.coverage).toBe(false);
+      expect(report.findings).toContainEqual(
+        expect.objectContaining({ code: "tier-coverage-failed" })
+      );
+    }
+  });
+
+  it("keeps optional smoke coverage distinct from an invalid passing claim", () => {
+    const plan = resolveTierPlan({ tier: "fast-smoke" });
+    const run = fullRun(plan);
+    const findings = [
+      { severity: "error", code: "low", message: "low coverage" },
+    ] as const;
+
+    expect(validateTierRun(plan, run).summary.coverage).toBeNull();
+    expect(validateTierRun(plan, run, { ok: false, findings })).toMatchObject({
+      ok: true,
+      summary: { coverage: false },
+    });
+    expect(validateTierRun(plan, run, { ok: true, findings })).toMatchObject({
+      ok: false,
+      summary: { coverage: false },
+    });
+  });
+
+  it("rejects a sparse finding list in the executor before aggregation", async () => {
+    const run = await runLaneSet(
+      [
+        {
+          id: "test/diagnostics",
+          category: "test",
+          label: "diagnostics",
+          run: () => ({ status: "pass", findings: sparseFindings }),
+        },
+      ],
+      {}
+    );
+
+    expect(run.lanes[0]).toMatchObject({
+      status: "fail",
+      findings: [{ code: "lane-invalid-result" }],
+    });
+  });
+
   it("requires coverage and fuzz/property seeds for full tiers", () => {
     const plan = resolveTierPlan({
       tier: "full-vv",

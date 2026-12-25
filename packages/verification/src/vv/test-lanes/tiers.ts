@@ -7,6 +7,7 @@ import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 
 import { createReportSnapshots } from "../harness/report-snapshots.js";
 import { compareText, stableStringify } from "../harness/stable.js";
+import { invalidLaneBodyReason, isLaneFindingList } from "../lanes.js";
 import type { LaneFinding, LaneResult, LaneTelemetry } from "../lanes.js";
 import { getTrustedPeriodicMutationReportSnapshot } from "../mutations/periodic.js";
 import type { PeriodicMutationReport } from "../mutations/periodic.js";
@@ -605,6 +606,43 @@ function isFiniteNonNegativeInteger(value: number) {
   return isFiniteNonNegativeNumber(value) && Number.isInteger(value);
 }
 
+function validateTierCoverage(
+  plan: TierPlan,
+  coverage: TierCoverageEvidence | null | undefined,
+  findings: LaneFinding[]
+) {
+  if (coverage == null) {
+    if (plan.coverageRequired) {
+      findings.push({
+        severity: "error",
+        code: "tier-coverage-missing",
+        message: `tier ${plan.tier} requires coverage evidence`,
+      });
+    }
+    return null;
+  }
+
+  const { ok, findings: diagnostics = [] } = coverage;
+  const valid = isLaneFindingList(diagnostics);
+  if (ok === true && valid && !hasErrorFinding(diagnostics)) {
+    return true;
+  }
+  // smoke 可以没有覆盖率或明确报告失败，但不能提交矛盾的通过声明。
+  if (plan.coverageRequired || ok !== false || !valid) {
+    findings.push({
+      severity: "error",
+      code: "tier-coverage-failed",
+      message: `tier ${plan.tier} coverage evidence failed or is inconsistent`,
+    });
+    if (valid) {
+      for (const finding of diagnostics) {
+        findings.push({ ...finding, severity: "error" });
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * 校验一次 tier 运行：缺失 lane、失败 / skip lane、零 case、缺失 seed /
  * coverage / RSS 遥测全部 fail-closed。诊断信息只记录，不改变失败判定。
@@ -711,7 +749,23 @@ export function validateTierRun(
       continue;
     }
 
-    if (lane.status !== "pass") {
+    if (lane.status === "pass") {
+      const invalid = invalidLaneBodyReason(lane);
+      if (
+        invalid ||
+        lane.summary === undefined ||
+        lane.findings === undefined
+      ) {
+        findings.push({
+          severity: "error",
+          code: "tier-lane-result-invalid",
+          message:
+            invalid ?? "normalized lane result requires summary and findings",
+          file: laneId,
+        });
+        continue;
+      }
+    } else {
       findings.push({
         severity: "error",
         code: lane.status === "skip" ? "tier-lane-skipped" : "tier-lane-failed",
@@ -808,25 +862,7 @@ export function validateTierRun(
     }
   }
 
-  if (plan.coverageRequired) {
-    if (!coverage) {
-      findings.push({
-        severity: "error",
-        code: "tier-coverage-missing",
-        message: `tier ${plan.tier ?? "unknown"} requires coverage evidence`,
-      });
-    } else if (!coverage.ok) {
-      findings.push({
-        severity: "error",
-        code: "tier-coverage-failed",
-        message: `tier ${plan.tier ?? "unknown"} coverage evidence failed`,
-      });
-
-      for (const finding of coverage.findings ?? []) {
-        findings.push({ ...finding, severity: "error" });
-      }
-    }
-  }
+  const coverageOk = validateTierCoverage(plan, coverage, findings);
 
   const results = plan.lanes
     .map((laneId) => byId.get(laneId))
@@ -861,7 +897,7 @@ export function validateTierRun(
         0
       ),
       seed: seedValues.length === 0 ? null : (seedValues[0] ?? null),
-      coverage: coverage ? coverage.ok : null,
+      coverage: coverageOk,
       rssBytes:
         telemetry.length === 0
           ? null
@@ -938,39 +974,11 @@ function isRecordValue(
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const LANE_SEVERITIES = ["error", "warn", "warning", "info"] as const;
-
-function isLaneSeverity(
-  value: JsonSerializable | undefined
-): value is (typeof LANE_SEVERITIES)[number] {
-  return (
-    typeof value === "string" &&
-    LANE_SEVERITIES.some((severity) => severity === value)
-  );
+function findingCodes(findings: readonly LaneFinding[]) {
+  return findings.map((finding) => finding.code);
 }
 
-function isFindingArray(
-  value: JsonSerializable | undefined
-): value is readonly JsonObject[] {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (item) =>
-        isRecordValue(item) &&
-        typeof item.code === "string" &&
-        typeof item.message === "string" &&
-        isLaneSeverity(item.severity)
-    )
-  );
-}
-
-function findingCodes(findings: readonly JsonObject[]) {
-  return findings.map((finding) =>
-    typeof finding.code === "string" ? finding.code : "unknown"
-  );
-}
-
-function hasErrorFinding(findings: readonly JsonObject[]) {
+function hasErrorFinding(findings: readonly LaneFinding[]) {
   return findings.some((finding) => finding.severity === "error");
 }
 
@@ -1073,7 +1081,7 @@ function evaluateTierGateReport(
 
   if (
     typeof reportOk !== "boolean" ||
-    !isFindingArray(reportFindings) ||
+    !isLaneFindingList(reportFindings) ||
     !Array.isArray(raw.lanes) ||
     !isRecordValue(summary)
   ) {
@@ -1311,7 +1319,7 @@ function evaluateCoverageGateReport(
   const reportOk = raw.ok;
   const reportFindings = raw.findings;
 
-  if (typeof reportOk !== "boolean" || !isFindingArray(reportFindings)) {
+  if (typeof reportOk !== "boolean" || !isLaneFindingList(reportFindings)) {
     pushReportInvalid(
       findings,
       "coverage",
@@ -1446,7 +1454,7 @@ function evaluatePeriodicGateReport(
     intervalDays < 1 ||
     typeof formatted !== "string" ||
     formatted.trim() === "" ||
-    !isFindingArray(reportFindings) ||
+    !isLaneFindingList(reportFindings) ||
     !isRecordValue(summary)
   ) {
     pushReportInvalid(
