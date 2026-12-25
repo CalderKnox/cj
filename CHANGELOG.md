@@ -11,39 +11,36 @@
 
 ## [Unreleased]
 
-### 本轮变更摘要
+**从 `2.1.1` 升级到当前源码，无需迁移公开 API 或更改 CLI 默认模式。** 变化集中在验收：本地分层测试不再接受只覆盖部分变更的计划，CI / CD 也不再接受缺少上游记录的通过声明。两套检查相互独立，原有 tier 定义和 `schemaVersion: 1` 不变。
 
-**验证从执行计划开始，不再只看最终报告。** 本地 P1-D 先按注册定义复核计划，再检查执行证据和报告来源；CI / CD 独立核对 `confirm.chain`。发布包的公开 API、CLI 默认模式、tier 定义和 `schemaVersion: 1` 不变。
+### 谁需要采取行动
 
-**内部调用方**：用 `resolveTierPlan()` 生成计划，不要手改 lane 集合、覆盖率要求或测试选择。调用 `evaluateP1dReports()` 时，在第二个参数中传入相应生产者的原始结果，见[运行手册](docs/vv-runbook.md)。
-
-### 交付影响
-
-| 影响范围 | 变化 | 使用方式 |
+| 读者 | 影响 | 升级时先做什么 |
 | --- | --- | --- |
-| 文档导航 | 新增 [`docs/README.md`](docs/README.md) 作为跨主题目录，并在 README、贡献指南与 GitHub 自动化契约中引用同一入口 | 先读文档总览，再按目标进入 CLI、架构或 V&V 文档 |
-| 文档一致性 | `docs:check` 集中运行文档链接、脚本、CLI 示例与状态登记检查 | 修改 Markdown 后运行 `pnpm docs:check` |
-| changed-file 映射 | 测试路径统一裁剪空白、转换 Windows 分隔符并去掉 `./`；精确路径、分隔符明确的主干和有边界的源码 token 才能命中，拒绝 `target` → `targeted` 这类子串误匹配；直接变更的测试文件必须属于发现集合；部分变更无法映射时拒绝整份计划并保留 `unmappedFiles` 证据 | 变更测试选择逻辑时运行 P1-D 定向测试；拒绝后由调用方明确选择 `full-vv`，不会由 selector 静默替换 |
-| tier 路径边界 | `changed-file` 不再静默丢弃非法变更。变更或测试路径含绝对路径、Windows 盘符或 `..` 时，即使其他文件命中测试，整个计划也不返回可执行列表 | `tier-invalid-changed-selection` 查 `evidence.changedFiles`；`tier-invalid-test-selection` 查发现清单。改用仓库相对路径后重新生成计划 |
-| tier 原始证据 | 每条选中 lane 的结果和遥测须一一对应。耗时、case 数、跳过数、已声明的覆盖标记和内嵌遥测必须一致；额外或重复记录不能覆盖首条证据 | `tier-telemetry-mismatch` 用 `file` 标识 lane，用 `evidence.source` 和 `evidence.field` 指出冲突位置 |
-| coverage-required lane 遥测 | coverage-required tier 的每条选中 lane 必须报告 `coverage: true`；缺失（`null`）或 `false` 均在 live tier validator 与序列化 P1-D gate 拒绝 | 发生 `tier-coverage-telemetry-invalid` 或 `p1d-tier-report-invalid` 时排查 lane summary 的 coverage 生成与报告序列化 |
-| periodic mutation 摘要 | P1-D periodic gate 对通过声明执行 full-kill 一致性校验：拒绝非空 escaped / invalidOriginals / infrastructureFailures / notExecuted、非 1 kill-rate、缺失或矛盾的分类计数 | 发生摘要矛盾时整份 P1-D bundle 失败；排查 mutation 原始运行分类与汇总生成路径 |
-| 通过声明 | 执行器、分层校验和 P1-D 报告共用 finding 规则。`pass` 不能携带异常或错误；覆盖率通过必须是布尔值 `true`，且与诊断一致 | 遇到 `tier-lane-result-invalid` 或 `tier-coverage-failed` 时，核对原始结果，不能只修改状态字段 |
-| 异常安全 | lane 结果验证捕获访问器抛出的异常，并在校验后复用稳定快照，统一返回 `tier-run-invalid` 或 `tier-lane-result-invalid`，不让恶意 / 损坏对象中断汇总 | 看到该 finding 时保留原始对象并重跑生产者；不要把抛异常或换值的访问器当作通过证据 |
-| P1-D 报告来源 | `tier` / `periodic` 必须分别是 `validateTierRun()` / `evaluatePeriodicMutationRun()` 的指定原件，并与生成时的快照一致；`coverage` 仍按内容匹配 `checkCoverageEvidence()` 的结果 | 同一进程中传入 `trustedTierReport`、`trustedPeriodicReport` 与 `coverageEvidence`；见[调用示例](docs/vv-runbook.md) |
-| direct Vitest runner options | `runVitest()` 在生成子进程前独立拒绝无效 `timeoutMs` / `minTests` 和非字符串 `extraArgs`，返回 `invalid-test-options`；低层调用不能让零测试伪装成通过 | 检查 runner 入口的正安全整数与字符串数组约束；修复无效调用方而不是绕过错误 |
-| engine 报告锚点 | `verifyEngineReport()` 对显式 `expected*Hash` 锚点拒绝对应顶层 `null`，但无外部锚点的早期失败报告仍可保留缺失 hash | 需要绑定 probe set、配置或环境时传入显式期望值；锚点缺失会失败关闭 |
-| accept 证据前置条件 | `verifyEvidenceDir()` 对状态为 `pass` 的 `accept` artifact 派生五个必需上游阶段；即使 manifest、artifact 与链哈希自洽，缺少 `detect`、`test`、`verify`、`evaluate` 或 `confirm` 也失败关闭；部分运行的失败 accept 证据仍保留用于诊断 | 只把同一次连续六阶段运行的完整目录提交给验收；不要手工把 accept 产物单独重绑 |
-| CI / CD confirm provenance | 共享 `verify-evidence-run.mjs` 与 `assert-stage.mjs` 在到达 `confirm` 时验证 `05-confirm.json` 的 genesis、四个上游步骤的 payload / chain tuple 与确认前链头；缺失、陈旧、乱序、重复、漏步或错误 hash 即使外层 envelope 被重算也失败关闭 | 运行独立 clean / stage gate 时保留由同一次完整六阶段运行生成的 `confirm.chain`；不要只重算外层 envelope |
-| 计划状态 | 状态登记表明确区分当前 HEAD、历史快照和残余限制，并记录当前 hosted 验证 | 计划复核先读 [`docs/status-registry.md`](docs/status-registry.md) |
-| 运行时依赖 | 远端 `main` 已将 `quickjs-wasi` 统一到 `3.10.0` | 使用锁文件安装依赖，并运行完整构建与 V&V |
-| 当前证据边界 | 本节不把旧 SHA、旧 `runId` 或旧测试计数当作当前 HEAD 证据；本轮提交的本地与 hosted 结果只在目标 SHA 的检查完成后成立 | 交付前按 [`docs/vv-runbook.md`](docs/vv-runbook.md) 记录同一提交的验证结果，不复用历史结论 |
+| 使用发布包或从源码构建 | 已发布的 `2.1.1` 不变；源码更新了运行时和构建依赖 | 从源码升级时按锁文件安装，重建后用代表性输入复核输出与审计 |
+| 调用本地 P1-D 测试工具 | 计划、执行记录和报告来源必须相互吻合 | 用 `resolveTierPlan()` 生成计划，保留生产者原件，按[调用示例](docs/vv-runbook.md#7-分层测试覆盖率与诊断证据p1-d)汇总 |
+| 审查合并或准备发布 | 只有目标提交的完整六阶段证据才能支持验收结论 | 核对提交 SHA、工作树、同一 runId 的六个阶段与 `ACCEPTED` 裁决，再核对[托管检查与发布来源](docs/verification-validation.md#9-ci-集成) |
 
-### 契约与验证边界
+### 仓库验收：为什么旧报告可能被拒绝
 
-- **本地报告**：分层规划、运行结果和变异报告由 `packages/verification/src/vv/test-lanes/tiers.ts` 与 `packages/verification/src/vv/mutations/periodic.ts` 校验。`packages/verification/src/vv/harness/report-snapshots.ts` 为每个生产者单独保存快照，只证明指定对象和内容一致，不证明输入真实或三个报告来自同一批执行。正反样例见 `packages/verification/src/vv/improvement-p1d-test-assets.test.ts`。P1-D 汇总尚未接入 CI 或 `vv`。
-- **验收与发布**：通过的 `accept` 必须具备五个上游阶段，失败的部分运行仍可用于诊断。独立脚本复核确认记录只能证明未签名证据内部一致，不能替代外部来源证明。见 [V&V 规范](docs/verification-validation.md) 与[运行手册](docs/vv-runbook.md)。
-- **维护与历史**：从[文档总览](docs/README.md)按“目标与边界 → 架构与语义契约 → 证据与门禁 → 计划与历史记录”查阅。修改 Markdown 后运行 `pnpm docs:check`，与实现、测试同步维护 `ontology/facts/cj-facts.ttl`。历史结果不代表当前提交。
+- **测试执行**：`runVitest()` 在启动子进程前检查 `timeoutMs` 和 `minTests` 是否为正安全整数、`extraArgs` 是否为字符串数组。无效调用返回 `invalid-test-options`，不能用零次执行证明通过。
+- **引擎报告**：给 `verifyEngineReport()` 指定探针集、配置或环境的 `expected*Hash` 时，对应哈希不能是 `null`。没有指定外部锚点的早期失败报告仍可保留缺失值。
+- **验收依据**：`verifyEvidenceDir()` 要求通过的 `accept` 同时具备 `detect → test → verify → evaluate → confirm` 五个上游阶段。部分运行的失败报告可以保留用于诊断，不能用于验收。
+- **独立复核**：`verify-evidence-run.mjs` 和 `assert-stage.mjs` 重算链起点、前四阶段的载荷与链哈希、确认前的链头，逐项比对 `05-confirm.json` 的 `confirm.chain`。即使外层哈希一致，缺失、过期、乱序或重复的记录仍会被拒绝。未签名的链只能核对内部一致性，不能认证来源。
+
+### 本地 P1-D：从变更清单到报告
+
+**P1-D 汇总尚未接入 `pnpm vv` 或 CI。** 它校验调用方指定的报告，不证明原始输入真实，也不证明三个报告来自同一批执行。详见 [P1-D 契约](docs/verification-validation.md#101-测试资产分层与覆盖策略p1-d)。
+
+1. **计划覆盖全部变更。** `changed-file` 统一处理首尾空白、Windows 分隔符和 `./`，拒绝绝对路径、盘符与 `..` 路径段。`tier-invalid-changed-selection` 指向 `evidence.changedFiles`，`tier-invalid-test-selection` 指向测试清单。只有精确的发现路径、带分隔符的文件名主干或有边界的源码标记才能命中；`target` 不匹配 `targeted`。直接变更的测试必须在发现清单内。部分未命中时保留 `unmappedFiles` 并返回空执行列表，不自动改跑 `full-vv`。
+2. **每条 lane 对应一次执行。** `validateTierRun()` 先核对注册策略，再逐条匹配结果和遥测。缺失、重复、未选中的记录，或与 `pass` 矛盾的错误和诊断都会被拒绝。需要覆盖率时，每条 lane 必须报告 `coverage: true`。遇到 `tier-telemetry-mismatch`，按 `file`、`evidence.source` 和 `evidence.field` 核对耗时、用例数、跳过数、覆盖标记与内嵌遥测。读取异常形成失败记录；汇总复用已校验的快照。
+3. **报告可追溯到生产者。** 调用 `evaluateP1dReports()` 时，`trustedTierReport` 与 `trustedPeriodicReport` 必须是同一进程内保留的原件，内容与生成时快照一致；`coverageEvidence` 按字段匹配 `checkCoverageEvidence()` 的结果。周期变异报告宣称全部检出时，两种检出率都须为 1，分类计数须与非零总数一致，且不能有漏检、无效原版、基础设施失败或未执行项。
+
+### 依赖与文档
+
+- 源码依赖更新包括 `quickjs-wasi` 3.10.0、Babel 8.1 系列补丁和 lint 工具。具体版本见[锁文件](pnpm-lock.yaml)。
+- [文档总览](docs/README.md)区分输出审查与仓库验收；[贡献指南](.github/CONTRIBUTING.md#如何划分原子提交)说明如何把行为、测试、规范与本体事实一起回滚。修改 Markdown 后运行 `pnpm docs:check`，检查链接、命令示例和计划登记。
+- [状态登记表](docs/status-registry.md)保留历史快照。旧提交的 SHA、runId 和测试计数不能作为当前提交的验收结果。
 
 ## [2.1.1] - 2026-12-24
 
