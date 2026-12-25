@@ -1503,6 +1503,75 @@ describe("lane taxonomy", () => {
     });
   });
 
+  it("rejects non-finite numeric finding fields before aggregation", async () => {
+    for (const field of ["line", "expected", "actual"] as const) {
+      const lane = await runLane(
+        {
+          id: `test/non-finite-${field}`,
+          label: field,
+          category: "test",
+          run: () => ({
+            status: "pass",
+            findings: [
+              {
+                severity: "warn" as const,
+                code: "non-finite-finding",
+                message: "malformed numeric evidence",
+                [field]: Number.NaN,
+              },
+            ],
+          }),
+        },
+        {}
+      );
+
+      expect(lane).toMatchObject({
+        status: "fail",
+        findings: [
+          {
+            code: "lane-invalid-result",
+            message: "lane findings must be an array of valid findings",
+          },
+        ],
+      });
+    }
+  });
+
+  it("preserves finite numeric finding fields", async () => {
+    const lane = await runLane(
+      {
+        id: "test/finite-finding",
+        label: "finite finding",
+        category: "test",
+        run: () => ({
+          status: "pass",
+          findings: [
+            {
+              severity: "warn" as const,
+              code: "finite-finding",
+              message: "valid numeric evidence",
+              line: 3,
+              expected: 4,
+              actual: 3.5,
+            },
+          ],
+        }),
+      },
+      {}
+    );
+
+    expect(lane).toMatchObject({
+      status: "pass",
+      findings: [
+        {
+          line: 3,
+          expected: 4,
+          actual: 3.5,
+        },
+      ],
+    });
+  });
+
   it("normalizes a single lane result", async () => {
     const lane = await runLane(
       {

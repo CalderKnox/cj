@@ -331,16 +331,20 @@ function readLaneFindings(value: unknown) {
         finding.file = file;
       }
       if (line !== undefined) {
-        if (line !== null && typeof line !== "number") return null;
+        if (line !== null && !isFiniteNumber(line)) return null;
         finding.line = line;
       }
       if (expected !== undefined) {
-        if (typeof expected !== "number" && typeof expected !== "string")
+        if (
+          (typeof expected !== "number" && typeof expected !== "string") ||
+          (typeof expected === "number" && !isFiniteNumber(expected))
+        ) {
           return null;
+        }
         finding.expected = expected;
       }
       if (actual !== undefined) {
-        if (typeof actual !== "number") return null;
+        if (!isFiniteNumber(actual)) return null;
         finding.actual = actual;
       }
       if (Object.hasOwn(entry, "evidence")) {
@@ -517,6 +521,11 @@ export function laneHasFailures(summary: LaneSummary | null | undefined) {
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- summary fields are read defensively
 function isNonNegativeNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- finding numeric fields are read defensively
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
 }
 
 /** 空 lane 运行结果；用于配置里没有启用任何 lane 的阶段。 */
