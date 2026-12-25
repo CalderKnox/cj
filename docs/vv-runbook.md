@@ -114,6 +114,10 @@
 
 ## 7. 分层测试、覆盖率与诊断证据（P1-D）
 
+**先判断 tier 能否执行，再判断报告能否采信。** 分层汇总只在本地进程内生效，不替代 §1 的托管门禁。保留原始计划、运行记录和报告对象，按最早的失败点排查。
+
+### 7.1 计划与执行
+
 - 分层定义在 `packages/verification/src/vv/test-lanes/tiers.ts`：`fast-smoke`、`changed-file`、`full-vv`、`nightly-real-corpus`。
 - `selectChangedTestFiles()` 统一裁剪空白、转换 Windows 分隔符、去掉 `./` 并拒绝绝对路径 / `..` 逃逸，只接受精确发现路径、分隔符明确的文件名主干（`-` / `_` / `.`）和有边界的源码 token；直接变更的测试文件必须属于发现集合。
 - `resolveTierPlan()` 对 changed-file 计划逐项检查映射：全量未命中报告 `tier-no-changed-tests`，部分未命中报告 `tier-unmapped-changes` 并清空执行列表。候选 helper 不会自动回退或执行 `full-vv`；调用方在拒绝后必须明确选择完整运行。
@@ -121,8 +125,12 @@
 - **再核对计划**：`tier-plan-invalid` 指向与注册定义不符的 `evidence.field` 或未通过的计划。保留原始变更，重新调用 `resolveTierPlan()`，不要手改 lane 列表或关闭覆盖率。计划无效时，不汇总提交的执行记录。
 - **再核对执行**：`validateTierRun()` 要求所选 lane 全部通过且有 case，拒绝重复或未选中的结果和遥测、缺失 / 失败 / skip lane、缺失 seed / RSS、非法数值和不通过的汇总覆盖率。要求覆盖率的 tier 中，每条 lane 的 `coverage` 必须为 `true`。
 - **异常安全**：若出现 `tier-run-invalid` 或 `tier-lane-result-invalid`，先记录 `message` 和原始 finding，再重跑生产者。运行器会在校验后复用稳定快照；常见原因是结果对象的 getter / Proxy 抛异常或换值。finding 的 `line`、数值型 `expected`、`actual` 还必须是有限数字；出现 `NaN` 或 `±Infinity` 时保留原始失败证据，不要依赖 JSON 序列化后的 `null` 继续汇总。不要捕获后把状态改成 `pass`，也不要用序列化副本替代原始运行证据。
-- **区分失败与矛盾**：`tier-lane-failed` 表示 lane 未通过；`tier-lane-result-invalid` 表示它自称通过，但结果结构或诊断不符。按 `file` 定位 lane，核对 `summary`、`findings`、`checks` 和 `error`。`tier-coverage-failed` 时从原始 checker 结果检查 `ok` 是否是布尔值、诊断列表是否完整；字符串 `"false"` 不是通过证据。
+- **区分失败与矛盾**：`tier-lane-failed` 表示 lane 未通过；`tier-lane-result-invalid` 表示它自称通过，但结果结构或诊断不符。按 `file` 定位 lane，核对 `summary`、`findings`、`checks` 和 `error`。
+- **核对覆盖率裁决**：遇到 `tier-coverage-failed`，先按[覆盖率判定表](verification-validation.md#覆盖率如何影响裁决)区分未达标和输入矛盾。再看同一报告中保留的诊断代码与阈值；若诊断列表无效，排查空位、中途删除或抛错的 getter。不要重读动态属性来推翻原结果。`fast-smoke` 通过也可能只表示未要求覆盖率，须另查 `summary.coverage`。
 - **定位遥测分歧**：`tier-telemetry-mismatch` 的 `file` 是 lane ID。先按 ID 找到 `run.telemetry` 中的记录，再看 `evidence.source`：`result` 表示与耗时或摘要冲突，`embedded` 表示与 `lane.telemetry` 冲突。按 `evidence.field` 核对原值。例如 `cases: 0, tests: 2` 仍是零次执行。修复采集逻辑后重跑，不要覆盖旧记录或重新采样 RSS。
+
+### 7.2 汇总与来源核验
+
 - **本地汇总顺序**：保留 `checkCoverageEvidence()` 的结果 `coverage`，执行 `validateTierRun()` 和 `evaluatePeriodicMutationRun()` 得到 `tier` 与 `periodic`。在同一进程、写出 JSON 之前，用下面的方式校验。**尚未接入 CI 或 `vv`**。
 
   ```ts
@@ -137,6 +145,8 @@
   ```
 
   `result.ok` 为 `false` 时按 `result.gates` 和 `result.findings` 归因。来源不匹配时，检查是否复制、替换或修改了 `tier` / `periodic`，以及 `coverage` 是否与 checker 结果一致。丢失原件时重跑对应生产者，不能靠重读 JSON 恢复信任。结构或计数不符时，按 [P1-D 契约](verification-validation.md#101-测试资产分层与覆盖策略p1-d) 核对 severity 和 full-kill 摘要。
+
+### 7.3 复现所需的工具和输入
 
 - 覆盖率策略在 `packages/verification/src/vv/test-lanes/coverage.ts`，要求完整逐包源码清单并结构化校验 `vitest.config.ts` 的 provider / include / glob 阈值；`vitest.config.ts` 默认 `coverage.enabled: false`。**`@vitest/coverage-v8` devDependency 仍缺失**，因此 `--coverage` 不会产生证据，coverage evidence gate 按 fail-closed 拒绝缺失证据；添加依赖并接入 CI 前不要把覆盖率当作已满足。
 - seed matrix 配置在 `packages/verification/src/vv/config.ts`（`test.fuzz.seedMatrix` / `test.property.seedMatrix`）；失败证据由 `packages/verification/src/vv/test-lanes/failure-evidence.ts` 以符号链接安全的原子写入确定性地写入 `.vv/diagnostics/`。

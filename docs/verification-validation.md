@@ -532,6 +532,8 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 
 `tier` 和 `periodic` 必须是 bundle 的自有数据属性。生产者各自保留通过报告的快照；即使内容相同，副本、返回对象的 getter 或另一次调用的结果也不能代替指定原件。无法建立快照、生成后改写遥测或同时改写计数与汇总均失败关闭。这只核对调用方选定的产物，不认证原始输入，也不证明三个生产者使用了同一批输入。
 
+#### 从变更清单到执行证据
+
 - **覆盖率证据门禁**：`packages/verification/src/vv/test-lanes/coverage.ts` 为 `core`、`engine`、`analysis`、`restore`、`cj` 分别定义行 / 分支 / 函数 / 语句阈值，解析 V8 `coverage-summary.json` 与 Istanbul `coverage-final.json`；要求完整的逐包源码清单（inventory），拒绝部分 / 伪造 / 重复文件、越界路径、空清单与篡改总数，缺失、不支持 provider、畸形 / 空报告、关键包缺失、计数矛盾（`covered > total`）或任一指标低于阈值都失败关闭，全局总覆盖率不能掩盖单包分支缺口。`vitest.config.ts` 镜像同一组 glob 阈值并默认关闭 coverage，其 provider / include / thresholds 对象由结构化配置校验拒绝重复、未知、缺失或与策略不一致的声明；**当前 `@vitest/coverage-v8` devDependency 仍缺失**，`--coverage` 配置在依赖添加前不产生证据，coverage evidence gate 保持失败关闭，CI 接入为后续项。通过 `evaluateP1dReports()` 汇总时，coverage report 还必须逐字段匹配同一次 `checkCoverageEvidence()` 返回的受信内存结果；孤立构造的 `ok: true`、伪造 provider / kind / findings 或不存在的 evidence path 均不能通过。
 - **分层与选择规则**：`packages/verification/src/vv/test-lanes/tiers.ts` 定义 `fast-smoke`、`changed-file`、`full-vv` 与 `nightly-real-corpus`。`selectChangedTestFiles()` 先裁剪路径空白、转换 Windows 分隔符、去掉 `./` 并拒绝绝对路径 / `..` 逃逸，再按精确发现路径、分隔符明确的文件名主干（`-` / `_` / `.`）和有边界的源码 token 确定性映射受影响测试，避免 `target.ts` 误匹配 `targeted.test.ts` 或 `targeted` 标识符；直接变更的测试文件只有在发现集合中才会被选中。
 - **计划决定能否执行**：`resolveTierPlan()` 拒绝未知 tier、空 lane 和空选择。它一次读取每个路径，把规范化候选与非法路径分开。发现清单有非法路径时报告 `tier-invalid-test-selection`。只有 `changed-file` 读取变更清单；其中出现绝对路径、盘符、`..` 或 NUL 时，先报告 `tier-invalid-changed-selection` 和排序后的 `evidence.changedFiles`，不读取测试源码。
@@ -539,10 +541,29 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 - **执行前提**：`validateTierRun()` 只汇总通过且无 finding 的计划。它按只读注册表核对 lane 集合（顺序不限）、是否要求覆盖率、真实语料与夜间运行标记、慢测阈值及固定 smoke 文件。测试选择必须非空、无重复，且均为规范化的 `.test.ts` 路径。动态选择的完整性仍由 `resolveTierPlan()` 根据原始变更与发现清单判断；仅有计划不能证明文件已执行。
 - **原始执行证据**：`validateTierRun()` 按 lane ID 配对，不依赖记录顺序或对象身份。每条选中 lane 都须通过且有正数 case；结果和独立遥测必须各有一条。缺失、重复、未选中、失败或 skip 均拒绝。时长允许非负有限小数，计数、seed 和 RSS 按整数校验；RSS 必须为正，fuzz / property 必须有 seed。要求覆盖率时每条 lane 必须有 `coverage === true`，其他 tier 仅接受布尔值或 `null`。
 - **遥测一致性**：独立遥测须与结果的 `durationMs`、case 数、`skipped`（缺省 0）和已声明的 `coverageOk` 一致。执行器和校验器按 `cases` → `programs` → `tests` → `checked` → `executed` 取首个非负有限数；显式 0 不能用后续字段补足。若结果内嵌 `telemetry`，其七个字段须与独立记录逐项相等，不重新采样 RSS 或推断 seed。
-- **通过声明**：`runLane()` 与 `validateTierRun()` 共用结果校验规则。后者接收的规范化 lane 必须带 `summary` 和 `findings`；`pass` 不能包含 `error` 对象或错误级 finding。覆盖率只有在 `ok === true` 且诊断一致时才算通过；`fast-smoke` 可缺省覆盖率或如实报告未通过，不能把失败标成成功。
+
+#### 覆盖率如何影响裁决
+
+**只有 `ok === true` 且诊断完整、无错误时，覆盖率才能记为通过。** `validateTierRun()` 同时保留 tier 裁决和 `summary.coverage`，两者不一定相同。下表假设计划和各条 lane 的执行证据均已通过。
+
+| 覆盖率输入 | `summary.coverage` | 要求覆盖率的 tier | `fast-smoke` |
+| --- | --- | --- | --- |
+| 未提供 | `null` | `tier-coverage-missing` | 通过 |
+| 明确失败，诊断格式有效 | `false` | `tier-coverage-failed` | 通过 |
+| 声称通过，只有提示、警告或无诊断 | `true` | 通过 | 通过 |
+| 声称通过却含错误、`ok` 不是布尔值，或诊断格式无效 | `false` | `tier-coverage-failed` | `tier-coverage-failed` |
+
+`readLaneFindings()` 按初始长度逐项读取自有元素。列表中途缩短导致未读项消失，或用原型上的值填补空位，都视为无效。覆盖率判定与失败报告复用同一份浅快照，避免第二次读取把错误降为警告或丢失诊断代码。嵌套的 `detail` 和 `evidence` 仍由生产者负责。
+
+#### lane 结果与报告要满足什么条件
+
+- **通过声明**：`runLane()` 与 `validateTierRun()` 共用结果校验规则。后者接收的规范化 lane 必须带 `summary` 和 `findings`；`pass` 不能包含 `error` 对象或错误级 finding。
 - **异常安全**：`runLane()` 在同一入口浅快照并校验结果字段，再用该快照生成遥测和汇总，避免 getter / Proxy 在校验后换值或抛异常；`validateTierRun()` 同样先快照规范化结果。异常转为失败 finding，不让验证器把异常传播成未记录的中断。`tier-run-invalid` 表示运行边界访问失败；`tier-lane-result-invalid` 表示某条 lane 不能被安全读取或不满足规范化结果契约。正常对象仍按同一结构校验。
 - **finding 数值稳定性**：finding 的 `line`、数值型 `expected` 和 `actual` 必须是有限数字；`NaN` 与 `±Infinity` 在验证边界直接拒绝，避免先被 JSON 序列化为 `null`、再以不同于已校验值的证据落盘。
 - **汇总结论**：运行器、分层输入和三个报告的 finding 列表均不得有空位，`code` 和 `message` 必须是字符串，severity 仅接受 `error` / `warn` / `warning` / `info`。periodic 声称通过时，`escaped`、`invalidOriginals`、`infrastructureFailures`、`notExecuted` 必须为空，`killRate` 与 `executedKillRate` 必须为 1，且 `counts` 必须与非零的 `total` 一致。
+
+#### 如何复现失败
+
 - **seed matrix 与失败证据**：配置的 `test.fuzz.seedMatrix` / `test.property.seedMatrix` 拒绝非法或重复 seed；`packages/verification/src/vv/test-lanes/failure-evidence.ts` 提供 seed matrix 解析、确定性行级 shrink（记录 shrink path / 最小 corpus）与无时间戳的确定性失败证据，原子写入 `cwd/.vv/diagnostics/<family>-failures/` 并限制路径在 cwd 内，拒绝符号链接目录 / 目标并在 rename 前复核。
 - **mutation kill-rate 与周期策略**：`packages/verification/src/vv/mutations/harness.ts` 的 `evaluateMutationKillRate()` 只把有效运行中的预期断言失败计为 kill，构建 / 转换 / 语法 / 导入失败、零测试执行、无效原版运行以及含 skipped / pending 断言的原版运行均不计 kill 或中止为无效；`packages/verification/src/vv/mutations/periodic.ts` 提供周期到期判断与 escaped-mutant 报告（默认 7 天、`minKillRate: 1`），而 P1-D periodic gate 还拒绝与 full-kill 结论矛盾的残余集合、kill-rate 或分类计数。定向六条变异仍是每次变更的门禁。
 - **清理、并发与诊断重试**：`packages/verification/src/vv/harness/cleanup.ts` 捕获并恢复环境（含已删除键）、生成临时工作区清理证据、并发重复运行并比较结果哈希（保持输入顺序）；并发度大于 1 时使用进程级 env override 或重叠 env override 作用域在修改环境前失败关闭；诊断重试只为记录 slow / flaky，失败 attempt 永远让最终 status 保持 fail。

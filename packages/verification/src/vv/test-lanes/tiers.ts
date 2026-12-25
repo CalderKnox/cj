@@ -8,7 +8,12 @@ import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 import { normalizeRepoRelativePath } from "../config.js";
 import { createReportSnapshots } from "../harness/report-snapshots.js";
 import { compareText, stableStringify } from "../harness/stable.js";
-import { isLaneFindingList, laneCaseCount, readLaneBody } from "../lanes.js";
+import {
+  isLaneFindingList,
+  laneCaseCount,
+  readLaneBody,
+  readLaneFindings,
+} from "../lanes.js";
 import type { LaneFinding, LaneResult, LaneTelemetry } from "../lanes.js";
 import { getTrustedPeriodicMutationReportSnapshot } from "../mutations/periodic.js";
 import type { PeriodicMutationReport } from "../mutations/periodic.js";
@@ -690,22 +695,20 @@ function validateTierCoverage(
     return null;
   }
 
-  const { ok, findings: diagnostics = [] } = coverage;
-  const valid = isLaneFindingList(diagnostics);
-  if (ok === true && valid && !hasErrorFinding(diagnostics)) {
+  const { ok, findings: raw = [] } = coverage;
+  const diagnostics = readLaneFindings(raw);
+  if (ok === true && diagnostics && !hasErrorFinding(diagnostics)) {
     return true;
   }
   // smoke 可以没有覆盖率或明确报告失败，但不能提交矛盾的通过声明。
-  if (plan.coverageRequired || ok !== false || !valid) {
+  if (plan.coverageRequired || ok !== false || !diagnostics) {
     findings.push({
       severity: "error",
       code: "tier-coverage-failed",
       message: `tier ${plan.tier} coverage evidence failed or is inconsistent`,
     });
-    if (valid) {
-      for (const finding of diagnostics) {
-        findings.push({ ...finding, severity: "error" });
-      }
+    for (const finding of diagnostics ?? []) {
+      findings.push({ ...finding, severity: "error" });
     }
   }
   return false;

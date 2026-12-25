@@ -1700,6 +1700,102 @@ describe("tier planning and telemetry", () => {
     }
   });
 
+  it("uses the validated coverage severity for both the verdict and the diagnostic", () => {
+    const { plan, run } = tierRunFixture();
+    for (const first of ["error", "warn"] as const) {
+      let reads = 0;
+      const diagnostic = {
+        get severity() {
+          if (++reads === 1) return first;
+          return first === "error" ? ("warn" as const) : ("error" as const);
+        },
+        code: "threshold",
+        message: "coverage diagnostic",
+      };
+      const report = validateTierRun(plan, run, {
+        ok: true,
+        findings: [diagnostic],
+      });
+
+      expect(report.ok, first).toBe(first === "warn");
+      expect(report.summary.coverage).toBe(report.ok);
+      expect(report.findings.map((entry) => entry.code)).toEqual(
+        first === "error" ? ["tier-coverage-failed", "threshold"] : []
+      );
+      expect(reads).toBe(1);
+    }
+  });
+
+  it("retains the first diagnostic when a failed coverage check promotes a warning", () => {
+    const { plan, run } = tierRunFixture();
+    let reads = 0;
+    const report = validateTierRun(plan, run, {
+      ok: false,
+      findings: [
+        {
+          severity: "warn",
+          get code() {
+            if (++reads > 1) throw new Error("code read twice");
+            return "branch-coverage";
+          },
+          message: "below threshold",
+          expected: 90,
+          actual: 85,
+        },
+      ],
+    });
+
+    expect(report.ok).toBe(false);
+    expect(report.findings).toMatchObject([
+      { code: "tier-coverage-failed" },
+      { severity: "error", code: "branch-coverage", expected: 90, actual: 85 },
+    ]);
+    expect(reads).toBe(1);
+  });
+
+  it("does not drop an unread diagnostic if the list shrinks during validation", () => {
+    const { plan, run } = tierRunFixture();
+    const findings = [
+      { severity: "warn", code: "note", message: "advisory" },
+      { severity: "error", code: "low", message: "below threshold" },
+    ] as const;
+    Object.defineProperty(findings[0], "message", {
+      get() {
+        Reflect.set(findings, "length", 1);
+        return "advisory";
+      },
+    });
+
+    expect(validateTierRun(plan, run, { ok: true, findings })).toMatchObject({
+      ok: false,
+      findings: [{ code: "tier-coverage-failed" }],
+    });
+  });
+
+  it("rejects invalid finding counts and inherited entries rather than accepting an empty list", () => {
+    const { plan, run } = tierRunFixture();
+    const error = {
+      severity: "error",
+      code: "low",
+      message: "below threshold",
+    } as const;
+    const inherited: LaneResult["findings"] = [];
+    Reflect.set(inherited, "length", 1);
+    Object.setPrototypeOf(inherited, [{ ...error, severity: "warn" }]);
+    const invalidLength = new Proxy([error], {
+      get(target, key) {
+        return key === "length" ? Number.NaN : Reflect.get(target, key);
+      },
+    });
+
+    for (const findings of [inherited, invalidLength]) {
+      expect(validateTierRun(plan, run, { ok: true, findings })).toMatchObject({
+        ok: false,
+        findings: [{ code: "tier-coverage-failed" }],
+      });
+    }
+  });
+
   it("keeps optional smoke coverage distinct from an invalid passing claim", () => {
     const plan = resolveTierPlan({ tier: "fast-smoke" });
     const run = fullRun(plan);

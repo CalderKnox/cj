@@ -354,15 +354,19 @@ function isPlainRecord(value: unknown): value is object {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** 按初始长度读取诊断浅快照；返回 null 表示无法完整校验。 */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane findings are untrusted extension values at this boundary
-function readLaneFindings(value: unknown) {
+export function readLaneFindings(value: unknown) {
   try {
     if (!Array.isArray(value)) {
       return null;
     }
+    const count = value.length;
+    if (!Number.isSafeInteger(count) || count < 0) return null;
 
     const findings: LaneFinding[] = [];
-    for (let index = 0; index < value.length; index++) {
+    for (let index = 0; index < count; index++) {
+      if (!Object.hasOwn(value, index)) return null;
       const entry = value[index];
       if (!isPlainRecord(entry)) {
         return null;
@@ -438,7 +442,7 @@ function readLaneError(value: unknown) {
   }
 }
 
-/** 运行时 finding 列表的公开形状校验；访问器异常按无效处理。 */
+/** 仅判断已反序列化的报告形状；消费扩展返回的诊断时请复用 readLaneFindings 的快照。 */
 export function isLaneFindingList(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- runner extensions and deserialized reports share this runtime boundary
   value: unknown
