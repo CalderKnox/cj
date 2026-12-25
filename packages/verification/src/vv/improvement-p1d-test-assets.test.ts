@@ -1376,7 +1376,7 @@ describe("tier planning and telemetry", () => {
     ];
 
     for (const [label, tier] of forged) {
-      const evaluation = evaluateP1dReports({
+      const evaluation = evaluateP1dReportsWithFixture({
         schemaVersion: P1D_REPORT_SCHEMA_VERSION,
         tier,
         coverage: validCoverageReport(),
@@ -1392,7 +1392,7 @@ describe("tier planning and telemetry", () => {
       );
     }
 
-    const accepted = evaluateP1dReports({
+    const accepted = evaluateP1dReportsWithFixture({
       schemaVersion: P1D_REPORT_SCHEMA_VERSION,
       tier: base,
       coverage: validCoverageReport(),
@@ -2323,13 +2323,36 @@ function validTierReport(): TierReport {
 }
 
 function validCoverageReport() {
-  return {
-    ok: true,
-    findings: [],
-    provider: "v8",
-    evidencePath: "coverage/coverage-summary.json",
-    kind: "summary" as const,
-  };
+  const cwd = makeTempDir("cj-p1d-coverage-");
+  const sourceInventory = defaultSourceInventory();
+
+  writeSourceInventory(cwd, sourceInventory);
+  const directory = path.join(cwd, "coverage");
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(
+    path.join(directory, "coverage-summary.json"),
+    JSON.stringify(
+      coverageSummaryFixture(undefined, undefined, sourceInventory)
+    )
+  );
+
+  const result = checkCoverageEvidence(cwd, { sourceInventory });
+
+  if (!result.ok) {
+    throw new Error(
+      "valid coverage fixture failed trusted evidence validation"
+    );
+  }
+
+  return result;
+}
+
+function evaluateP1dReportsWithFixture(
+  bundle: Parameters<typeof evaluateP1dReports>[0]
+) {
+  return evaluateP1dReports(bundle, {
+    coverageEvidence: bundle?.coverage ?? null,
+  });
 }
 
 function validPeriodicReport() {
@@ -2345,7 +2368,7 @@ function validPeriodicReport() {
 
 describe("unified P1-D report gate entry point", () => {
   it("accepts a complete valid tier, coverage and periodic report bundle", () => {
-    const evaluation = evaluateP1dReports({
+    const evaluation = evaluateP1dReportsWithFixture({
       schemaVersion: P1D_REPORT_SCHEMA_VERSION,
       tier: validTierReport(),
       coverage: validCoverageReport(),
@@ -2361,6 +2384,34 @@ describe("unified P1-D report gate entry point", () => {
     expect(evaluation.findings).toEqual([]);
   });
 
+  it("rejects a successful report that points at an unverified artifact", () => {
+    const trustedCoverage = validCoverageReport();
+    const forgedCoverage = {
+      ...trustedCoverage,
+      evidencePath: path.join(
+        path.dirname(trustedCoverage.evidencePath ?? ""),
+        "coverage-does-not-exist.json"
+      ),
+    };
+    const evaluation = evaluateP1dReports(
+      {
+        schemaVersion: P1D_REPORT_SCHEMA_VERSION,
+        tier: validTierReport(),
+        coverage: forgedCoverage,
+        periodic: validPeriodicReport(),
+      },
+      { coverageEvidence: trustedCoverage }
+    );
+
+    expect(evaluation.ok).toBe(false);
+    expect(evaluation.gates.coverage).toBe(false);
+    expect(evaluation.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "p1d-coverage-report-invalid" }),
+      ])
+    );
+  });
+
   it("rejects unknown finding severities in every P1-D report", () => {
     const invalidFinding = {
       severity: "fatal",
@@ -2368,7 +2419,7 @@ describe("unified P1-D report gate entry point", () => {
       message: "unsupported severity must not be ignored",
     };
     const tier = validTierReport();
-    const coverage = validCoverageReport();
+    const coverage = { ...validCoverageReport() };
     const periodic = validPeriodicReport();
 
     Reflect.set(tier, "findings", [invalidFinding]);
@@ -2382,7 +2433,7 @@ describe("unified P1-D report gate entry point", () => {
     ] as const;
 
     for (const [gate, tierReport, coverageReport, periodicReport] of cases) {
-      const evaluation = evaluateP1dReports({
+      const evaluation = evaluateP1dReportsWithFixture({
         schemaVersion: P1D_REPORT_SCHEMA_VERSION,
         tier: tierReport,
         coverage: coverageReport,
@@ -2402,7 +2453,7 @@ describe("unified P1-D report gate entry point", () => {
   });
 
   it("fails closed on missing, unsupported, failed and inconsistent reports", () => {
-    const missing = evaluateP1dReports({
+    const missing = evaluateP1dReportsWithFixture({
       schemaVersion: P1D_REPORT_SCHEMA_VERSION,
     });
 
@@ -2420,11 +2471,11 @@ describe("unified P1-D report gate entry point", () => {
       ])
     );
 
-    expect(evaluateP1dReports(null).findings).toEqual([
+    expect(evaluateP1dReportsWithFixture(null).findings).toEqual([
       expect.objectContaining({ code: "p1d-report-bundle-missing" }),
     ]);
 
-    const unsupported = evaluateP1dReports({
+    const unsupported = evaluateP1dReportsWithFixture({
       schemaVersion: 99,
       tier: validTierReport(),
       coverage: validCoverageReport(),
@@ -2439,7 +2490,7 @@ describe("unified P1-D report gate entry point", () => {
     );
 
     const tier = validTierReport();
-    const forgedTier = evaluateP1dReports({
+    const forgedTier = evaluateP1dReportsWithFixture({
       schemaVersion: P1D_REPORT_SCHEMA_VERSION,
       tier: { ...tier, summary: { ...tier.summary, cases: 0 } },
       coverage: validCoverageReport(),
@@ -2453,7 +2504,7 @@ describe("unified P1-D report gate entry point", () => {
       ])
     );
 
-    const forgedCoverage = evaluateP1dReports({
+    const forgedCoverage = evaluateP1dReportsWithFixture({
       schemaVersion: P1D_REPORT_SCHEMA_VERSION,
       tier: validTierReport(),
       coverage: { ...validCoverageReport(), evidencePath: null },
@@ -2473,7 +2524,7 @@ describe("unified P1-D report gate entry point", () => {
     const escaped = mutationResult("mutant/unified-escaped");
     const failedPeriodic = evaluatePeriodicMutationRun([killed, escaped]);
 
-    const rejectedPeriodic = evaluateP1dReports({
+    const rejectedPeriodic = evaluateP1dReportsWithFixture({
       schemaVersion: P1D_REPORT_SCHEMA_VERSION,
       tier: validTierReport(),
       coverage: validCoverageReport(),
@@ -2521,7 +2572,7 @@ describe("unified P1-D report gate entry point", () => {
     ];
 
     for (const [label, summaryPatch] of contradictory) {
-      const evaluation = evaluateP1dReports({
+      const evaluation = evaluateP1dReportsWithFixture({
         schemaVersion: P1D_REPORT_SCHEMA_VERSION,
         tier: validTierReport(),
         coverage: validCoverageReport(),
@@ -2550,7 +2601,7 @@ describe("unified P1-D report gate entry point", () => {
       ...(definition?.lanes ?? []),
     ]);
 
-    const accepted = evaluateP1dReports({
+    const accepted = evaluateP1dReportsWithFixture({
       schemaVersion: P1D_REPORT_SCHEMA_VERSION,
       tier,
       coverage: validCoverageReport(),
@@ -2610,7 +2661,7 @@ describe("unified P1-D report gate entry point", () => {
     ];
 
     for (const [label, forged] of forgedCases) {
-      const evaluation = evaluateP1dReports({
+      const evaluation = evaluateP1dReportsWithFixture({
         schemaVersion: P1D_REPORT_SCHEMA_VERSION,
         tier: forged,
         coverage: validCoverageReport(),
@@ -2633,7 +2684,7 @@ describe("unified P1-D report gate entry point", () => {
       tier: TierReport,
       schemaVersion = P1D_REPORT_SCHEMA_VERSION
     ) =>
-      evaluateP1dReports({
+      evaluateP1dReportsWithFixture({
         schemaVersion,
         tier,
         coverage: validCoverageReport(),

@@ -209,10 +209,33 @@ export interface CoverageEvidenceInput {
 /** 加载覆盖率证据的结果。 */
 export interface CoverageEvidenceResult {
   readonly ok: boolean;
-  readonly findings: LaneFinding[];
+  readonly findings: readonly LaneFinding[];
   readonly provider: string | null;
   readonly evidencePath: string | null;
   readonly kind: "summary" | "final" | null;
+}
+
+const trustedCoverageEvidence = new WeakSet<object>();
+
+function trustCoverageEvidence(result: CoverageEvidenceResult) {
+  const trusted = Object.freeze({
+    ...result,
+    findings: Object.freeze(
+      result.findings.map((finding) => Object.freeze({ ...finding }))
+    ),
+  });
+
+  trustedCoverageEvidence.add(trusted);
+  return trusted;
+}
+
+/** Only results produced by checkCoverageEvidence may satisfy a report gate. */
+export function isTrustedCoverageEvidence(
+  value: CoverageEvidenceResult | null | undefined
+) {
+  return (
+    value !== null && value !== undefined && trustedCoverageEvidence.has(value)
+  );
 }
 
 const METRIC_KEYS = ["lines", "branches", "functions", "statements"] as const;
@@ -972,7 +995,7 @@ export function checkCoverageEvidence(
         fs.readFileSync(candidate.file, "utf-8")
       ) as JsonSerializable;
     } catch (error) {
-      return {
+      return trustCoverageEvidence({
         ok: false,
         provider,
         evidencePath: candidate.file,
@@ -987,7 +1010,7 @@ export function checkCoverageEvidence(
             }`,
           },
         ],
-      };
+      });
     }
 
     const findings = evaluateCoverageEvidence(
@@ -1000,16 +1023,16 @@ export function checkCoverageEvidence(
       packages
     );
 
-    return {
+    return trustCoverageEvidence({
       ok: findings.length === 0,
       findings,
       provider,
       evidencePath: candidate.file,
       kind: candidate.kind,
-    };
+    });
   }
 
-  return {
+  return trustCoverageEvidence({
     ok: false,
     provider,
     evidencePath: null,
@@ -1022,7 +1045,7 @@ export function checkCoverageEvidence(
         message: `coverage evidence not found under ${directory}`,
       },
     ],
-  };
+  });
 }
 
 /** 检查 `@vitest/coverage-v8` 是否安装；缺失时报告但不伪造覆盖率。 */

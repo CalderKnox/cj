@@ -5,10 +5,10 @@ import path from "node:path";
 
 import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 
-import { compareText } from "../harness/stable.js";
+import { compareText, stableStringify } from "../harness/stable.js";
 import type { LaneFinding, LaneResult, LaneTelemetry } from "../lanes.js";
 import type { PeriodicMutationReport } from "../mutations/periodic.js";
-import { COVERAGE_PROVIDERS } from "./coverage.js";
+import { COVERAGE_PROVIDERS, isTrustedCoverageEvidence } from "./coverage.js";
 import type { CoverageEvidenceResult } from "./coverage.js";
 import { TEST_LANES } from "./index.js";
 
@@ -789,6 +789,11 @@ export interface P1dReportBundle {
   readonly periodic?: PeriodicMutationReport | null;
 }
 
+/** Trusted coverage evidence required to evaluate a serialized P1-D bundle. */
+export interface P1dReportEvaluationOptions {
+  readonly coverageEvidence: CoverageEvidenceResult | null | undefined;
+}
+
 /** 聚合门禁评估结果。 */
 export interface P1dGateEvaluation {
   readonly ok: boolean;
@@ -1129,7 +1134,8 @@ function evaluateTierGateReport(
 
 function evaluateCoverageGateReport(
   raw: JsonSerializable | undefined,
-  findings: LaneFinding[]
+  findings: LaneFinding[],
+  trustedCoverage: CoverageEvidenceResult | null | undefined
 ): boolean {
   if (raw === null || raw === undefined) {
     findings.push({
@@ -1211,6 +1217,33 @@ function evaluateCoverageGateReport(
       findings,
       "coverage",
       "P1-D coverage report kind must be summary or final"
+    );
+    return false;
+  }
+
+  if (!isTrustedCoverageEvidence(trustedCoverage)) {
+    pushReportInvalid(
+      findings,
+      "coverage",
+      "P1-D coverage report is not backed by checkCoverageEvidence()"
+    );
+    return false;
+  }
+
+  let matchesTrustedEvidence = false;
+
+  try {
+    matchesTrustedEvidence =
+      stableStringify(raw) === stableStringify(trustedCoverage);
+  } catch {
+    matchesTrustedEvidence = false;
+  }
+
+  if (!matchesTrustedEvidence) {
+    pushReportInvalid(
+      findings,
+      "coverage",
+      "P1-D coverage report does not match trusted coverage evidence"
     );
     return false;
   }
@@ -1367,7 +1400,8 @@ function evaluatePeriodicGateReport(
  * 缺失、畸形、自相矛盾或失败的报告都拒绝通过。
  */
 export function evaluateP1dReports(
-  bundle: P1dReportBundle | null | undefined
+  bundle: P1dReportBundle | null | undefined,
+  options: P1dReportEvaluationOptions
 ): P1dGateEvaluation {
   const findings: LaneFinding[] = [];
 
@@ -1445,7 +1479,11 @@ export function evaluateP1dReports(
   }
 
   const tierOk = evaluateTierGateReport(raw.tier, findings);
-  const coverageOk = evaluateCoverageGateReport(raw.coverage, findings);
+  const coverageOk = evaluateCoverageGateReport(
+    raw.coverage,
+    findings,
+    options.coverageEvidence
+  );
   const periodicOk = evaluatePeriodicGateReport(raw.periodic, findings);
 
   return {
