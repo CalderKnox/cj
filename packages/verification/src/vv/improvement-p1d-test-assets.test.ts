@@ -1454,6 +1454,77 @@ describe("tier planning and telemetry", () => {
     }
   });
 
+  it("fails closed when a submitted lane result throws during validation", () => {
+    const { plan, run } = tierRunFixture();
+    const lane = run.lanes[0];
+    if (!lane) {
+      throw new Error("missing lane fixture");
+    }
+    const hostile = {
+      ...lane,
+      get summary(): LaneResult["summary"] {
+        throw new Error("summary getter exploded");
+      },
+    };
+
+    expect(() =>
+      validateTierRun(
+        plan,
+        { ...run, lanes: [hostile, ...run.lanes.slice(1)] },
+        { ok: true }
+      )
+    ).not.toThrow();
+
+    const report = validateTierRun(
+      plan,
+      { ...run, lanes: [hostile, ...run.lanes.slice(1)] },
+      { ok: true }
+    );
+
+    expect(report.ok).toBe(false);
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        code: "tier-lane-result-invalid",
+        file: lane.id,
+      })
+    );
+  });
+
+  it("fails closed when a lane identity accessor throws before validation", () => {
+    const { plan, run } = tierRunFixture();
+    const lane = run.lanes[0];
+    if (!lane) {
+      throw new Error("missing lane fixture");
+    }
+    const hostile = {
+      ...lane,
+      get id(): string {
+        throw new Error("lane id getter exploded");
+      },
+    };
+
+    expect(() =>
+      validateTierRun(
+        plan,
+        { ...run, lanes: [hostile, ...run.lanes.slice(1)] },
+        { ok: true }
+      )
+    ).not.toThrow();
+
+    const report = validateTierRun(
+      plan,
+      { ...run, lanes: [hostile, ...run.lanes.slice(1)] },
+      { ok: true }
+    );
+
+    expect(report.ok).toBe(false);
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        code: "tier-run-invalid",
+      })
+    );
+  });
+
   it("does not accept a truthy or contradictory coverage verdict", () => {
     const { plan, run } = tierRunFixture();
     const finding = { code: "low", message: "low coverage", severity: "error" };

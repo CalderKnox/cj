@@ -27,7 +27,7 @@
 | tier 原始证据 | 每条选中 lane 的结果和遥测须一一对应。耗时、case 数、跳过数、已声明的覆盖标记和内嵌遥测必须一致；额外或重复记录不能覆盖首条证据 | `tier-telemetry-mismatch` 用 `file` 标识 lane，用 `evidence.source` 和 `evidence.field` 指出冲突位置 |
 | coverage-required lane 遥测 | coverage-required tier 的每条选中 lane 必须报告 `coverage: true`；缺失（`null`）或 `false` 均在 live tier validator 与序列化 P1-D gate 拒绝 | 发生 `tier-coverage-telemetry-invalid` 或 `p1d-tier-report-invalid` 时排查 lane summary 的 coverage 生成与报告序列化 |
 | periodic mutation 摘要 | P1-D periodic gate 对通过声明执行 full-kill 一致性校验：拒绝非空 escaped / invalidOriginals / infrastructureFailures / notExecuted、非 1 kill-rate、缺失或矛盾的分类计数 | 发生摘要矛盾时整份 P1-D bundle 失败；排查 mutation 原始运行分类与汇总生成路径 |
-| 通过声明 | 执行器、分层校验和 P1-D 报告共用 finding 规则。`pass` 不能携带异常或错误；覆盖率通过必须是布尔值 `true`，且与诊断一致 | 遇到 `tier-lane-result-invalid` 或 `tier-coverage-failed` 时，核对原始结果，不能只修改状态字段 |
+| 异常安全 | lane 结果验证捕获访问器抛出的异常，统一返回 `tier-run-invalid` 或 `tier-lane-result-invalid`，不让恶意 / 损坏对象中断汇总 | 看到该 finding 时保留原始对象并重跑生产者；不要把抛异常的访问器当作通过证据 |
 | P1-D 报告来源 | `tier` / `periodic` 必须分别是 `validateTierRun()` / `evaluatePeriodicMutationRun()` 的指定原件，并与生成时的快照一致；`coverage` 仍按内容匹配 `checkCoverageEvidence()` 的结果 | 同一进程中传入 `trustedTierReport`、`trustedPeriodicReport` 与 `coverageEvidence`；见[调用示例](docs/vv-runbook.md) |
 | direct Vitest runner options | `runVitest()` 在生成子进程前独立拒绝无效 `timeoutMs` / `minTests` 和非字符串 `extraArgs`，返回 `invalid-test-options`；低层调用不能让零测试伪装成通过 | 检查 runner 入口的正安全整数与字符串数组约束；修复无效调用方而不是绕过错误 |
 | engine 报告锚点 | `verifyEngineReport()` 对显式 `expected*Hash` 锚点拒绝对应顶层 `null`，但无外部锚点的早期失败报告仍可保留缺失 hash | 需要绑定 probe set、配置或环境时传入显式期望值；锚点缺失会失败关闭 |

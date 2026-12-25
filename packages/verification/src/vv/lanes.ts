@@ -249,51 +249,55 @@ export function sampleRssBytes() {
 /** 运行器和分层验证器共享同一套结果与状态一致性规则。 */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane implementations are runtime extensions validated here
 export function invalidLaneBodyReason(value: unknown) {
-  if (!isPlainRecord(value)) {
-    return "lane must return a non-null result object";
-  }
-
-  const status: unknown = Reflect.get(value, "status");
-
-  if (status !== "pass" && status !== "fail" && status !== "skip") {
-    return `lane returned an invalid status: ${String(status)}`;
-  }
-
-  const summary: unknown = Reflect.get(value, "summary");
-
-  if (summary !== undefined && !isPlainRecord(summary)) {
-    return "lane summary must be an object";
-  }
-
-  const findings: unknown = Reflect.get(value, "findings");
-
-  if (findings !== undefined && !isLaneFindingList(findings)) {
-    return "lane findings must be an array of valid findings";
-  }
-
-  const checks: unknown = Reflect.get(value, "checks");
-
-  if (checks !== undefined && !Array.isArray(checks)) {
-    return "lane checks must be an array";
-  }
-
-  const error: unknown = Reflect.get(value, "error");
-
-  if (error !== undefined && !isLaneError(error)) {
-    return "lane error must be an object with string name and message";
-  }
-
-  if (status !== "fail") {
-    if (findings?.some((finding) => finding.severity === "error")) {
-      return `lane returned error findings with status ${String(status)}`;
+  try {
+    if (!isPlainRecord(value)) {
+      return "lane must return a non-null result object";
     }
 
-    if (status === "pass" && error !== undefined) {
-      return "lane returned an error with pass status";
-    }
-  }
+    const status: unknown = Reflect.get(value, "status");
 
-  return null;
+    if (status !== "pass" && status !== "fail" && status !== "skip") {
+      return `lane returned an invalid status: ${String(status)}`;
+    }
+
+    const summary: unknown = Reflect.get(value, "summary");
+
+    if (summary !== undefined && !isPlainRecord(summary)) {
+      return "lane summary must be an object";
+    }
+
+    const findings: unknown = Reflect.get(value, "findings");
+
+    if (findings !== undefined && !isLaneFindingList(findings)) {
+      return "lane findings must be an array of valid findings";
+    }
+
+    const checks: unknown = Reflect.get(value, "checks");
+
+    if (checks !== undefined && !Array.isArray(checks)) {
+      return "lane checks must be an array";
+    }
+
+    const error: unknown = Reflect.get(value, "error");
+
+    if (error !== undefined && !isLaneError(error)) {
+      return "lane error must be an object with string name and message";
+    }
+
+    if (status !== "fail") {
+      if (findings?.some((finding) => finding.severity === "error")) {
+        return `lane returned error findings with status ${String(status)}`;
+      }
+
+      if (status === "pass" && error !== undefined) {
+        return "lane returned an error with pass status";
+      }
+    }
+
+    return null;
+  } catch (error) {
+    return `lane result access threw: ${messageOf(error)}`;
+  }
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane results are runtime values validated here

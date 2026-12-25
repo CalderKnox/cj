@@ -695,7 +695,7 @@ function validateTierCoverage(
  * 校验一次 tier 运行：缺失 lane、失败 / skip lane、零 case、缺失 seed /
  * coverage / RSS 遥测全部 fail-closed。诊断信息只记录，不改变失败判定。
  */
-export function validateTierRun(
+function validateTierRunInternal(
   plan: TierPlan,
   run: TierLaneRun,
   coverage?: TierCoverageEvidence | null
@@ -973,6 +973,62 @@ export function validateTierRun(
   };
 
   return tierReports.record(report);
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch values are untrusted JavaScript throwables at this fail-closed boundary
+function invalidTierRunReport(plan: TierPlan, error: unknown): TierReport {
+  let tier: TestTier | null = null;
+  let message = "unknown validation error";
+
+  try {
+    if (isTestTier(plan?.tier ?? "")) {
+      tier = plan.tier;
+    }
+  } catch {
+    // Keep the failure report available even when the plan accessor is hostile.
+  }
+
+  try {
+    message = error instanceof Error ? error.message : String(error);
+  } catch {
+    // Keep the stable fallback message.
+  }
+
+  return {
+    ok: false,
+    tier,
+    findings: [
+      {
+        severity: "error",
+        code: "tier-run-invalid",
+        message: `tier run validation threw: ${message}`,
+      },
+    ],
+    lanes: [],
+    summary: {
+      total: 0,
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      cases: 0,
+      seed: null,
+      coverage: null,
+      rssBytes: null,
+    },
+  };
+}
+
+/** 对调用方提交的运行数据提供最外层 fail-closed 边界。 */
+export function validateTierRun(
+  plan: TierPlan,
+  run: TierLaneRun,
+  coverage?: TierCoverageEvidence | null
+): TierReport {
+  try {
+    return validateTierRunInternal(plan, run, coverage);
+  } catch (error) {
+    return invalidTierRunReport(plan, error);
+  }
 }
 
 /** 渲染分层运行报告，便于 CI / 本地诊断。 */
