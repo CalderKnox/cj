@@ -860,6 +860,101 @@ describe("tier planning and telemetry", () => {
     );
   });
 
+  it("rejects absolute and traversal changed paths instead of silently dropping them", () => {
+    const repoRoot = makeTempDir();
+    const absoluteSource = path.join(repoRoot, "outside.ts");
+    const plan = resolveTierPlan({
+      tier: "changed-file",
+      changedFiles: [
+        "packages/verification/src/a.ts",
+        absoluteSource,
+        "../outside.ts",
+      ],
+      discoveredTestFiles: ["packages/verification/src/a.test.ts"],
+      repoRoot,
+    });
+
+    expect(plan.ok).toBe(false);
+    expect(plan.testFiles).toEqual([]);
+    expect(plan.findings).toContainEqual(
+      expect.objectContaining({
+        code: "tier-invalid-changed-selection",
+        evidence: {
+          changedFiles: expect.arrayContaining([
+            absoluteSource,
+            "../outside.ts",
+          ]),
+        },
+      })
+    );
+  });
+
+  it("rejects drive-qualified paths even after removing dot prefixes", () => {
+    for (const file of ["C:target.test.ts", "./C:/target.test.ts"]) {
+      expect(selectChangedTestFiles([file], [file])).toEqual([]);
+
+      const plan = resolveTierPlan({
+        tier: "changed-file",
+        changedFiles: ["a.ts", file],
+        discoveredTestFiles: [...discovered, file],
+      });
+
+      expect(plan.testFiles).toEqual([]);
+      expect(plan.findings.map(({ code }) => code)).toEqual([
+        "tier-invalid-test-selection",
+        "tier-invalid-changed-selection",
+      ]);
+    }
+  });
+
+  it("keeps unrelated change lists out of fixed and full selections", () => {
+    for (const tier of ["fast-smoke", "full-vv", "nightly-real-corpus"]) {
+      const input = { tier, discoveredTestFiles: discovered };
+
+      expect(
+        resolveTierPlan({ ...input, changedFiles: ["../ignored.ts"] })
+      ).toEqual(resolveTierPlan(input));
+    }
+  });
+
+  it("classifies each changed path once, including Windows aliases", () => {
+    const changedFiles = ["a.ts"];
+    let reads = 0;
+    Object.defineProperty(changedFiles, 0, {
+      get: () => (++reads === 1 ? " .\\src\\a.ts " : "other.ts"),
+    });
+    const plan = resolveTierPlan({
+      tier: "changed-file",
+      changedFiles,
+      discoveredTestFiles: discovered,
+    });
+
+    expect(plan).toMatchObject({ ok: true, testFiles: [discovered[0]] });
+    expect(reads).toBe(1);
+  });
+
+  it("reports invalid changes in stable order before reading test sources", () => {
+    const plan = resolveTierPlan({
+      tier: "changed-file",
+      changedFiles: ["a.ts", "C:\\src\\a.ts", " ../z.ts ", "../b.ts"],
+      discoveredTestFiles: discovered,
+      get repoRoot(): string {
+        throw new Error("invalid changes must stop mapping");
+      },
+    });
+
+    expect(plan).toMatchObject({
+      ok: false,
+      testFiles: [],
+      findings: [
+        {
+          code: "tier-invalid-changed-selection",
+          evidence: { changedFiles: ["../b.ts", "../z.ts", "C:\\src\\a.ts"] },
+        },
+      ],
+    });
+  });
+
   it("matches complete, delimited stems anywhere in a test name", () => {
     const matches = ["a-target-b", "target.case", "target", "vv_target"].map(
       (stem) => `${stem}.test.ts`

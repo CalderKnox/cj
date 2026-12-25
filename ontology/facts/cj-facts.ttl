@@ -3823,9 +3823,9 @@ cj:coverageEvidenceFailClosedInvariant a cj:Invariant ;
 
 cj:tierRunPlanInvariant a cj:Invariant ;
     rdfs:label "Tier runs require a valid plan matching the registered policy"@en ;
-    rdfs:comment "validateTierRun() 仅汇总通过且无 finding 的计划。lane 集合、覆盖率要求、真实语料与夜间标记、慢测阈值和固定 smoke 测试须符合只读注册表；选择须为非空、无重复的规范化、仓库相对 .test.ts 路径，拒绝绝对路径与 .. 逃逸。动态映射仍由 resolveTierPlan() 核对原始输入，不从报告推断执行范围。"@zh ;
+    rdfs:comment "validateTierRun() 仅汇总通过且无 finding 的计划。lane 集合、覆盖率要求、真实语料与夜间标记、慢测阈值和固定 smoke 测试须符合只读注册表；选择须为非空、无重复的规范化、仓库相对 .test.ts 路径，拒绝绝对路径与 .. 逃逸。resolveTierPlan() 仅为 changed-file 读取变更清单，按一次读取区分候选与非法路径；绝对路径、盘符、.. 或 NUL 不能被静默丢弃。计划失败时可执行列表为空。"@zh ;
     cj:sourceFile "packages/verification/src/vv/test-lanes/tiers.ts" ;
-    cj:evidence "packages/verification/src/vv/improvement-p1d-test-assets.test.ts covers equivalent plans for four tiers, isolated lane arrays, invalid policy, substituted smoke tests, non-test selections and absolute / traversal discovered test paths" ;
+    cj:evidence "packages/verification/src/vv/improvement-p1d-test-assets.test.ts covers equivalent plans for four tiers, isolated lane arrays, invalid policy, substituted smoke tests, non-test selections, mixed valid and invalid changes, deterministic rejection before source reads, Windows aliases, drive-qualified and traversal paths" ;
     cj:verifiedBy cj:testUnitLane ;
     cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc .
 

@@ -129,7 +129,9 @@ export function getTierDefinition(tier: string | null | undefined) {
 }
 
 function normalizeRepoPath(value: string) {
-  return normalizeRepoRelativePath(value.trim()) ?? "";
+  const normalized = normalizeRepoRelativePath(value.trim()) ?? "";
+  // 去掉 ./ 后才可能露出盘符；C:relative 也不相对于仓库根目录。
+  return /^[A-Za-z]:/u.test(normalized) ? "" : normalized;
 }
 
 function isTestFile(value: string) {
@@ -235,13 +237,20 @@ function containsToken(text: string, token: string, kind: "stem" | "source") {
   return false;
 }
 
-function normalizedPaths(paths: readonly string[]) {
-  return new Set(
-    paths
-      .filter((file) => typeof file === "string")
-      .map(normalizeRepoPath)
-      .filter(Boolean)
-  );
+/** 同一次读取同时产生候选与拒绝证据，避免两次遍历看到不同的输入。 */
+function classifyRepoPaths(paths: readonly string[]) {
+  const valid = new Set<string>();
+  const invalid: string[] = [];
+  for (const file of paths) {
+    if (typeof file !== "string" || file.trim() === "") continue;
+    const normalized = normalizeRepoPath(file);
+    if (normalized) {
+      valid.add(normalized);
+    } else {
+      invalid.push(file.trim());
+    }
+  }
+  return { valid, invalid: invalid.sort(compareText) };
 }
 
 function mapChangedTests(
@@ -298,8 +307,8 @@ export function selectChangedTestFiles(
   options: { readonly repoRoot?: string } = {}
 ) {
   return mapChangedTests(
-    normalizedPaths(changedFiles),
-    normalizedPaths(discoveredTestFiles),
+    classifyRepoPaths(changedFiles).valid,
+    classifyRepoPaths(discoveredTestFiles).valid,
     options.repoRoot
   ).testFiles;
 }
@@ -396,16 +405,9 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
   }
 
   const findings = validateDefinition(definition);
-  const discoveredInput = input.discoveredTestFiles ?? [];
-  const invalidDiscovered = discoveredInput
-    .filter(
-      (file) =>
-        typeof file === "string" &&
-        file.trim() !== "" &&
-        normalizeRepoPath(file) === ""
-    )
-    .map((file) => String(file).trim())
-    .sort(compareText);
+  const { valid: discovered, invalid: invalidDiscovered } = classifyRepoPaths(
+    input.discoveredTestFiles ?? []
+  );
   if (invalidDiscovered.length > 0) {
     findings.push({
       severity: "error",
@@ -414,7 +416,6 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
       evidence: { testFiles: invalidDiscovered },
     });
   }
-  const discovered = normalizedPaths(discoveredInput);
   let testFiles: readonly string[] = [];
 
   if (definition.testFiles === "all") {
@@ -428,15 +429,23 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
       });
     }
   } else if (definition.testFiles === "changed") {
-    const changedFiles = normalizedPaths(input.changedFiles ?? []);
-
-    if (changedFiles.size === 0) {
+    const { valid: changedFiles, invalid: invalidChanged } = classifyRepoPaths(
+      input.changedFiles ?? []
+    );
+    if (invalidChanged.length > 0) {
+      findings.push({
+        severity: "error",
+        code: "tier-invalid-changed-selection",
+        message: `tier ${definition.tier} received non-repository-relative changed paths`,
+        evidence: { changedFiles: invalidChanged },
+      });
+    } else if (changedFiles.size === 0) {
       findings.push({
         severity: "error",
         code: "tier-empty-changed-files",
         message: `tier ${definition.tier} requires at least one changed file`,
       });
-    } else {
+    } else if (invalidDiscovered.length === 0) {
       const mapping = mapChangedTests(changedFiles, discovered, input.repoRoot);
       testFiles = mapping.testFiles;
 
@@ -454,7 +463,6 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
           message: `tier ${definition.tier} left changed files without verification tests`,
           evidence: { unmappedFiles: mapping.unmappedFiles },
         });
-        testFiles = [];
       }
     }
   } else {
@@ -476,18 +484,13 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
       message: `tier ${definition.tier} selected a non-test file`,
       evidence: { testFiles },
     });
-    testFiles = [];
-  }
-
-  if (invalidDiscovered.length > 0) {
-    testFiles = [];
   }
 
   return {
     ok: findings.length === 0,
     tier: definition.tier,
     lanes: [...definition.lanes],
-    testFiles,
+    testFiles: findings.length === 0 ? testFiles : [],
     coverageRequired: definition.coverageRequired,
     realCorpus: definition.realCorpus,
     nightly: definition.nightly,
