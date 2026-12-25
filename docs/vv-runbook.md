@@ -90,7 +90,8 @@
 
 | 现象 | 首要检查 | 不要做的事 |
 | --- | --- | --- |
-| lane 失败或崩溃 | 阶段产物中的 lane 结果与 finding code | 不把失败改成 `skip`，不关闭或清空 lane 列表 |
+| lane 缺失或 `lane-invalid-metadata` | 先对照[阶段注册表](verification-validation.md#21-阶段内的-lane-如何计入验收)和配置。`missing` 表示找不到对应 ID；注册失败但 ID 有效时按原 ID 查 `label`、`category` 和 `run`。ID 无效时按 `lane/invalid-metadata/<index>` 的零基下标查注册项 | 不把诊断占位符加入配置，也不要因后续 lane 通过就忽略失败项 |
+| `lane-crashed` 或 `lane-invalid-result` | 前者先查执行或遥测采集时的异常，后者检查返回值的状态、摘要和诊断是否一致 | 不把失败改成 `skip`，不关闭或清空 lane 列表 |
 | `check/ontology` 失败 | `open-ontologies` 是否存在、规则 / 事实是否加载、SHACL 或 ASK 不变量结果 | 不删除不变量、不降低 `MIN_INVARIANTS` |
 | `test` 失败或数量不足 | 失败测试、实际 `executed` 与逐文件 / 总下限、测试清单一致性；若 finding code 为 `invalid-test-options`，检查直接 runner 调用的 `timeoutMs`、`minTests` 与 `extraArgs` 类型和值域 | 不跳过 pending / todo，不降低 `minTests`，不绕过低层 runner 校验 |
 | 证据校验失败 | manifest、`payloadHash`、`chainHash`、`configHash` / `corpusHash`、阶段顺序；本批应使用 `verifyEvidenceDir` / `verifyEngineReport` 与共享 `.github/scripts/verify-evidence-run.mjs`，并查看 `aborted.json` 与备份状态；若 finding 或脚本信息指向 `confirm.chain`，核对 `05-confirm.json` 是否存在与重算 genesis、`detect → test → verify → evaluate` 四步及确认前链头完全一致 | 不手工改 JSON 或拼接其他运行产物；不把未签名哈希链当作真实性证明，也不通过重算外层 envelope 隐藏缺失或陈旧的确认链 |

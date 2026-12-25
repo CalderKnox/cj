@@ -60,8 +60,19 @@ flowchart LR
 
 阶段顺序是契约：`confirm` 只消费 `detect → test → verify → evaluate`， `accept` 只消费前五个阶段，不重新做验证。`--skip` 仅用于 `all` 的调试，且不得跳过必选上游或产生可接受的部分运行；非 `all` 命令携带 `--skip` 会被直接拒绝，`accept` 也会因缺少上游证据而拒绝。
 
-每个阶段内部还执行分类 lane：检测的 check、测试的 test、验证的 validate，
-分别登记在 `packages/verification/src/vv/checks/index.ts` 的 `CHECK_LANES`、 `packages/verification/src/vv/test-lanes/index.ts` 的 `TEST_LANES` 与 `packages/verification/src/vv/validate/index.ts` 的 `VALIDATE_LANES`；评估阶段汇总覆盖矩阵。 lane 的缺失、崩溃或失败都会让所属阶段失败。
+### 2.1 阶段内的 lane 如何计入验收
+
+**每条配置要求的 lane 都必须有对应的执行记录。** 缺失、注册无效、崩溃或执行失败都会让所属阶段失败。评估阶段汇总三类记录：
+
+| 阶段 | 注册表 | 结果字段 |
+| --- | --- | --- |
+| `detect` | `packages/verification/src/vv/checks/index.ts` 的 `CHECK_LANES` | `checks` |
+| `test` | `packages/verification/src/vv/test-lanes/index.ts` 的 `TEST_LANES` | `lanes` |
+| `verify` | `packages/verification/src/vv/validate/index.ts` 的 `VALIDATE_LANES` | `validations` |
+
+`runLaneSet()` 只读一次每个注册项的 `id`。选择、缺失统计、结果与遥测都使用这个值。执行第一条 lane 前，运行器固定所有选中项的 `label`、`category` 和 `run`，按注册顺序调用，保留原对象作为 `this`。未选中项只读 ID。
+
+`runLane()` 和 `runLaneSet()` 要求 ID 是非空白字符串，标签和分类是字符串，`run` 是函数。读取失败或类型不符时，运行器记录 `lane-invalid-metadata`，不调用该方法，继续执行其余选中项。有效 ID 仍计为已注册；无法确认 ID 时，即使指定了 `enabled` 也记录失败，诊断占位符不计为已注册。
 
 ## 3. 运行
 

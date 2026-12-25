@@ -21,8 +21,9 @@
 | 调用本地 P1-D 测试工具 | 计划、执行记录和报告来源必须相互吻合 | 用 `resolveTierPlan()` 生成计划，保留生产者原件，按[调用示例](docs/vv-runbook.md#7-分层测试覆盖率与诊断证据p1-d)汇总 |
 | 审查合并或准备发布 | 只有目标提交的完整六阶段证据才能支持验收结论 | 核对提交 SHA、工作树、同一 runId 的六个阶段与 `ACCEPTED` 裁决，再核对[托管检查与发布来源](docs/verification-validation.md#9-ci-集成) |
 
-### 仓库验收：为什么旧报告可能被拒绝
+### 仓库验收：执行记录如何支持通过结论
 
+- **lane 身份**：选择、缺失统计、执行结果和遥测使用同一个注册 ID，避免动态属性换值导致漏跑或误报缺失。注册字段无效时，运行器记录 `lane-invalid-metadata`，不调用该方法，继续执行其余选中项。排查见[运行手册](docs/vv-runbook.md#5-失败归因)。
 - **测试执行**：`runVitest()` 在启动子进程前检查 `timeoutMs` 和 `minTests` 是否为正安全整数、`extraArgs` 是否为字符串数组。无效调用返回 `invalid-test-options`，不能用零次执行证明通过。
 - **引擎报告**：给 `verifyEngineReport()` 指定探针集、配置或环境的 `expected*Hash` 时，对应哈希不能是 `null`。没有指定外部锚点的早期失败报告仍可保留缺失值。
 - **验收依据**：`verifyEvidenceDir()` 要求通过的 `accept` 同时具备 `detect → test → verify → evaluate → confirm` 五个上游阶段。部分运行的失败报告可以保留用于诊断，不能用于验收。

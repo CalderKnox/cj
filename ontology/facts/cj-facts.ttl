@@ -3829,6 +3829,14 @@ cj:tierRunPlanInvariant a cj:Invariant ;
     cj:verifiedBy cj:testUnitLane ;
     cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc .
 
+cj:laneRegistrationInvariant a cj:Invariant ;
+    rdfs:label "Lane selection and execution share one registration snapshot"@en ;
+    rdfs:comment "runLaneSet() 每次只读一次各注册项的 ID，先按 ID 选择，再固定选中项的标签、分类、方法与原接收者。无效注册按 lane-invalid-metadata 失败，不执行原方法，也不阻断后续项。可读的有效 ID 保留；占位符不能抵消缺失项。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/lanes.ts" ;
+    cj:evidence "packages/verification/src/vv.test.ts covers changing IDs, explicit and default selection, disabled getters, method receivers, malformed metadata, missing IDs and telemetry after registration failures" ;
+    cj:verifiedBy cj:testUnitLane ;
+    cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc .
+
 cj:lanePassConsistencyInvariant a cj:Invariant ;
     rdfs:label "Passing lane and coverage claims require consistent diagnostics"@en ;
     rdfs:comment "runLane() 和 validateTierRun() 拒绝附带错误对象或错误 finding 的 pass，并在同一入口浅快照结果字段后把 getter / Proxy 访问异常转换为 tier-run-invalid 或 tier-lane-result-invalid finding，不让异常绕过门禁。运行时与报告的 finding 列表不得有空位，必须有字符串 code / message、已知 severity 和有限的数值型 line / expected / actual。覆盖率通过要求 ok 严格为 true 且无错误；fast-smoke 允许缺省或明确失败，但不接受矛盾的通过声明。"@zh ;

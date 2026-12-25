@@ -84,16 +84,66 @@ export interface Lane<C> {
   run: (ctx: C) => LaneResultBody | Promise<LaneResultBody>;
 }
 
-/**
- * 统一的 lane 执行器。
- *
- * check / test / validate 三类能力都实现为 lane：
- * `{ id, label, category, run(ctx) }`。lane 返回：
- * `{ status: "pass"|"fail"|"skip", summary, findings?, checks? }`。
- *
- * catch 住异常并转成 fail 产物，保证一个 lane 崩溃不会吞掉其他 lane。
- */
+/** 先确定身份；只有选中后才能读取其余字段。诊断占位符不参与注册匹配。 */
+function readRegistration<C>(lanes: readonly Lane<C>[], index: number) {
+  try {
+    const lane = lanes[index];
+    const id = lane?.id;
+    if (lane && typeof id === "string" && id.trim() !== "") {
+      return { id, lane } as const;
+    }
+    return { id: null, message: "lane id must be a non-blank string" } as const;
+  } catch (error) {
+    return {
+      id: null,
+      message: `lane id access threw: ${messageOf(error)}`,
+    } as const;
+  }
+}
+
+/** 固定本次调用的方法及其接收者，不复制扩展对象的其他属性。 */
+function prepareLane<C>(
+  registration: ReturnType<typeof readRegistration<C>>,
+  index?: number
+) {
+  const { id } = registration;
+  if (id === null) {
+    const fallback =
+      index === undefined
+        ? "lane/invalid-metadata"
+        : `lane/invalid-metadata/${index}`;
+    return invalidLaneMetadata(fallback, registration.message);
+  }
+  try {
+    const { lane } = registration;
+    const { label, category, run } = lane;
+    if (
+      typeof label !== "string" ||
+      typeof category !== "string" ||
+      typeof run !== "function"
+    ) {
+      return invalidLaneMetadata(
+        id,
+        "lane requires string label and category and a run function"
+      );
+    }
+    // 方法自身可能遮蔽 bind；绑定时不能让它替换已读取的 run。
+    const invoke: Lane<C>["run"] = Function.prototype.bind.call(run, lane);
+    return { id, label, category, run: invoke };
+  } catch (error) {
+    return invalidLaneMetadata(
+      id,
+      `lane metadata access threw: ${messageOf(error)}`
+    );
+  }
+}
+
+/** check / test / validate 共用的执行器；注册或运行异常只让当前 lane 失败。 */
 export async function runLane<C>(lane: Lane<C>, ctx: C) {
+  return executeLane(prepareLane(readRegistration([lane], 0)), ctx);
+}
+
+async function executeLane<C>(lane: Lane<C>, ctx: C) {
   const started = performance.now();
   const { id, label, category } = lane;
   let body: Pick<
@@ -126,8 +176,19 @@ export async function runLane<C>(lane: Lane<C>, ctx: C) {
   return { id, label, category, durationMs, ...body, telemetry };
 }
 
+/** 复用正常失败路径生成诊断、遥测和汇总，不调用损坏的 lane。 */
+function invalidLaneMetadata(id: string, message: string) {
+  return {
+    id,
+    label: "invalid lane metadata",
+    category: "unknown",
+    run: () =>
+      laneFailure("lane-invalid-metadata", "InvalidLaneMetadata", message),
+  };
+}
+
 function laneFailure(
-  code: "lane-crashed" | "lane-invalid-result",
+  code: "lane-crashed" | "lane-invalid-result" | "lane-invalid-metadata",
   name: string,
   message: string
 ) {
@@ -401,28 +462,27 @@ export async function runLaneSet<C>(
   ctx: C,
   { enabled = null }: { enabled?: readonly string[] | null } = {}
 ) {
-  const expected = enabled == null ? lanes.map((lane) => lane.id) : enabled;
-  const known = new Set(lanes.map((lane) => lane.id));
-  const missing = expected.filter((id) => !known.has(id));
-  const wanted = new Set(expected.filter((id) => known.has(id)));
-  const selected = lanes.filter((lane) => wanted.has(lane.id));
+  const expected = enabled == null ? null : [...enabled];
+  const wanted = expected && new Set(expected);
+  const known = new Set<string>();
+  const selected: Lane<C>[] = [];
+  const count = lanes.length;
+  for (let index = 0; index < count; index++) {
+    const registration = readRegistration(lanes, index);
+    if (registration.id !== null) {
+      if (wanted && !wanted.has(registration.id)) continue;
+      known.add(registration.id);
+    }
+    selected.push(prepareLane(registration, index));
+  }
+  const missing = expected?.filter((id) => !known.has(id)) ?? [];
 
   const results: LaneResult[] = [];
-
-  for (const lane of selected) {
-    results.push(await runLane(lane, ctx));
-  }
-
   const telemetry: LaneTelemetry[] = [];
-
-  for (const result of results) {
-    if (result.telemetry) {
-      telemetry.push(result.telemetry);
-    } else {
-      telemetry.push(
-        createLaneTelemetry(result.id, result.durationMs, result.summary, ctx)
-      );
-    }
+  for (const lane of selected) {
+    const result = await executeLane(lane, ctx);
+    results.push(result);
+    telemetry.push(result.telemetry);
   }
 
   return {

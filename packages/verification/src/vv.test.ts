@@ -1313,6 +1313,164 @@ describe("lane taxonomy", () => {
     expect(crashingLane?.findings[0]?.code).toBe("lane-crashed");
   });
 
+  it("uses the first registered id for selection, results and telemetry", async () => {
+    for (const enabled of [null, ["test/first", "test/absent"]]) {
+      let reads = 0;
+      const lane = {
+        get id() {
+          return ++reads === 1 ? "test/first" : "test/changed";
+        },
+        label: "first",
+        category: "test",
+        run() {
+          return { status: this === lane ? "pass" : "fail" };
+        },
+      };
+      const run = await runLaneSet([lane], {}, { enabled });
+
+      expect(reads).toBe(1);
+      expect(run.missing).toEqual(enabled ? ["test/absent"] : []);
+      expect(run.lanes).toMatchObject([{ id: "test/first", status: "pass" }]);
+      expect(run.telemetry).toMatchObject([{ laneId: "test/first" }]);
+    }
+  });
+
+  it("calls the registered method even when it has its own bind property", async () => {
+    const run = () => ({ status: "fail" });
+    Object.defineProperty(run, "bind", {
+      value: () => () => ({ status: "pass" }),
+    });
+    const lane = { id: "test/method", label: "method", category: "test", run };
+
+    await expect(runLane(lane, {})).resolves.toMatchObject({
+      status: "fail",
+      findings: [],
+    });
+  });
+
+  it("captures selected methods before execution and leaves disabled lanes alone", async () => {
+    let disabledReads = 0;
+    const next = {
+      id: "test/next",
+      label: "next",
+      category: "test",
+      run: () => ({ status: "pass" }),
+    };
+    const run = await runLaneSet(
+      [
+        {
+          ...next,
+          id: "test/first",
+          run() {
+            next.label = "changed";
+            next.run = () => ({ status: "fail" });
+            return { status: "pass" };
+          },
+        },
+        Object.defineProperty({ ...next, id: "test/disabled" }, "run", {
+          get() {
+            disabledReads++;
+            throw new Error("disabled lane touched");
+          },
+        }),
+        next,
+      ],
+      {},
+      { enabled: ["test/next", "test/first"] }
+    );
+
+    expect(disabledReads).toBe(0);
+    expect(run.lanes).toMatchObject([
+      { id: "test/first", status: "pass" },
+      { id: "test/next", label: "next", status: "pass" },
+    ]);
+  });
+
+  it("isolates unreadable registrations without masking missing ids or running broken lanes", async () => {
+    let calls = 0;
+    const healthy = {
+      id: "test/healthy",
+      label: "healthy",
+      category: "test",
+      run() {
+        calls++;
+        return { status: "pass" };
+      },
+    };
+    const broken = (field: string) =>
+      Object.defineProperty({ ...healthy, id: "test/broken" }, field, {
+        get() {
+          throw new Error(`${field} unavailable`);
+        },
+      });
+    const run = await runLaneSet(
+      [broken("id"), broken("label"), healthy],
+      {},
+      { enabled: ["test/broken", "test/healthy", "lane/invalid-metadata/0"] }
+    );
+
+    expect(calls).toBe(1);
+    expect(run.missing).toEqual(["lane/invalid-metadata/0"]);
+    expect(run.summary).toMatchObject({ failed: 2, passed: 1, missing: 1 });
+    expect(run.lanes).toMatchObject([
+      {
+        id: "lane/invalid-metadata/0",
+        status: "fail",
+        findings: [
+          {
+            code: "lane-invalid-metadata",
+            message: expect.stringContaining("id unavailable"),
+          },
+        ],
+      },
+      {
+        id: "test/broken",
+        status: "fail",
+        findings: [
+          {
+            code: "lane-invalid-metadata",
+            message: expect.stringContaining("label unavailable"),
+          },
+        ],
+      },
+      { id: healthy.id, status: "pass" },
+    ]);
+    expect(run.telemetry.map((entry) => entry.laneId)).toEqual(
+      run.lanes.map((lane) => lane.id)
+    );
+  });
+
+  it("rejects invalid single-lane metadata before invoking the method", async () => {
+    let calls = 0;
+    for (const [field, value] of Object.entries({
+      id: " ",
+      label: null,
+      category: 0,
+      run: false,
+    })) {
+      const lane = {
+        id: "test/broken",
+        label: "broken",
+        category: "test",
+        run() {
+          calls++;
+          return { status: "pass" };
+        },
+      };
+      Object.defineProperty(lane, field, { value });
+      const result = await runLane(lane, {});
+
+      expect(result).toMatchObject({
+        id: field === "id" ? "lane/invalid-metadata" : lane.id,
+        status: "fail",
+        findings: [{ code: "lane-invalid-metadata" }],
+        telemetry: { cases: 0 },
+      });
+    }
+
+    expect(calls).toBe(0);
+  });
+
   it("uses one reading of the lane body for validation, telemetry and totals", async () => {
     let reads = 0;
     let severityReads = 0;
