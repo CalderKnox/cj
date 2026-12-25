@@ -980,6 +980,88 @@ describe("tier planning and telemetry", () => {
     };
   }
 
+  it("accepts equivalent plans for all tiers without sharing registry lane arrays", () => {
+    for (const tier of TEST_TIERS) {
+      const plan = resolveTierPlan({
+        tier,
+        discoveredTestFiles: discovered,
+        changedFiles: ["packages/verification/src/a.ts"],
+      });
+
+      const definition = getTierDefinition(tier);
+
+      expect(plan.lanes, tier).not.toBe(definition?.lanes);
+      expect(Object.isFrozen(definition), tier).toBe(true);
+      expect(Object.isFrozen(definition?.lanes), tier).toBe(true);
+
+      const copy = { ...plan, lanes: plan.lanes.toReversed() };
+      const coverage = plan.coverageRequired ? { ok: true } : null;
+
+      expect(validateTierRun(copy, fullRun(plan), coverage).ok, tier).toBe(
+        true
+      );
+    }
+  });
+
+  it("rejects a failed or weakened plan even when all its selected lanes pass", () => {
+    const plan = resolveTierPlan({
+      tier: "nightly-real-corpus",
+      discoveredTestFiles: discovered,
+    });
+    const altered: Partial<TierPlan>[] = [
+      { ok: false },
+      { tier: null },
+      { lanes: plan.lanes.slice(1) },
+      { lanes: [...plan.lanes.slice(1), "test/fuzz"] },
+      { lanes: [...plan.lanes, "test/unregistered"] },
+      { coverageRequired: false },
+      { nightly: false },
+      { realCorpus: false },
+      { slowTestThresholdMs: plan.slowTestThresholdMs + 1 },
+      { testFiles: [] },
+      { testFiles: [" "] },
+      { testFiles: ["a.ts"] },
+      { testFiles: [...discovered, ...discovered] },
+    ];
+
+    for (const patch of altered) {
+      const changed = { ...plan, ...patch };
+      const coverage = changed.coverageRequired ? { ok: true } : null;
+      const report = validateTierRun(changed, fullRun(changed), coverage);
+
+      expect(report.ok, JSON.stringify(patch)).toBe(false);
+      expect(report.findings).toContainEqual(
+        expect.objectContaining({ code: "tier-plan-invalid" })
+      );
+    }
+
+    const smoke = resolveTierPlan({ tier: "fast-smoke" });
+    const substituted = { ...smoke, testFiles: discovered };
+
+    expect(validateTierRun(substituted, fullRun(smoke)).ok).toBe(false);
+  });
+
+  it("rejects non-test selections during planning and keeps the original diagnosis", () => {
+    for (const tier of ["changed-file", "full-vv", "nightly-real-corpus"]) {
+      const plan = resolveTierPlan({
+        tier,
+        discoveredTestFiles: ["a.ts"],
+        changedFiles: ["a.ts"],
+      });
+
+      expect(plan.ok, tier).toBe(false);
+      expect(plan.testFiles).toEqual([]);
+      expect(plan.findings).toEqual([
+        expect.objectContaining({ code: "tier-invalid-test-selection" }),
+      ]);
+
+      const report = validateTierRun(plan, fullRun(plan), { ok: true });
+
+      expect(report.ok).toBe(false);
+      expect(report.findings).toEqual(plan.findings);
+    }
+  });
+
   it("emits per-lane telemetry from runLaneSet", async () => {
     const run = await runLaneSet(
       [

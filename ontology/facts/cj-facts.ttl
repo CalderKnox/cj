@@ -3821,6 +3821,14 @@ cj:coverageEvidenceFailClosedInvariant a cj:Invariant ;
     cj:verifiedBy cj:testUnitLane ;
     cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc , cj:historicalResidualsDoc .
 
+cj:tierRunPlanInvariant a cj:Invariant ;
+    rdfs:label "Tier runs require a valid plan matching the registered policy"@en ;
+    rdfs:comment "validateTierRun() 仅汇总通过且无 finding 的计划。lane 集合、覆盖率要求、真实语料与夜间标记、慢测阈值和固定 smoke 测试须符合只读注册表；选择须为非空、无重复的规范化 .test.ts 路径。动态映射仍由 resolveTierPlan() 核对原始输入，不从报告推断执行范围。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/tiers.ts" ;
+    cj:evidence "packages/verification/src/vv/improvement-p1d-test-assets.test.ts covers equivalent plans for four tiers, isolated lane arrays, invalid policy, substituted smoke tests and non-test selections" ;
+    cj:verifiedBy cj:testUnitLane ;
+    cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc .
+
 cj:tierTelemetryFailClosedInvariant a cj:Invariant ;
     rdfs:label "test tiers fail closed on missing lanes, cases or telemetry"@en ;
     rdfs:comment "分层测试计划与运行报告必须拒绝未知 tier、空 lane / 空 changed file / 未映射变更、缺失或 skip lane、零 case、缺失 seed / coverage / RSS 遥测、coverage-required lane 的 coverage 为 null / false、NaN / Infinity / 小数 / 负数遥测、未选中的 lane result / telemetry、缺失 lane telemetry 聚合与 summary 不一致以及非通过 coverage 证据；P1-D 报告 finding severity 仅允许 error / warn / warning / info；periodic 报告只有在 full-kill 残余集合为空、两个 kill-rate 为 1 且分类 counts 与 total 一致时才可通过；evaluateP1dReports 统一入口失败关闭且当前未接入 CI / vv。"@zh ;

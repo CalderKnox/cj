@@ -102,6 +102,16 @@ export const TEST_TIER_DEFINITIONS: readonly TestTierDefinition[] = [
   },
 ];
 
+// 注册表是计划与报告的共同校验基准；readonly 不能阻止运行时修改。
+for (const definition of TEST_TIER_DEFINITIONS) {
+  Object.freeze(definition.lanes);
+  if (Array.isArray(definition.testFiles)) {
+    Object.freeze(definition.testFiles);
+  }
+  Object.freeze(definition);
+}
+Object.freeze(TEST_TIER_DEFINITIONS);
+
 /** 判断字符串是否为已注册 tier。 */
 export function isTestTier(value: string): value is TestTier {
   return TEST_TIERS.some((entry) => entry === value);
@@ -445,10 +455,20 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
     }
   }
 
+  if (testFiles.length > 0 && !validTestSelection(testFiles)) {
+    findings.push({
+      severity: "error",
+      code: "tier-invalid-test-selection",
+      message: `tier ${definition.tier} selected a non-test file`,
+      evidence: { testFiles },
+    });
+    testFiles = [];
+  }
+
   return {
     ok: findings.length === 0,
     tier: definition.tier,
-    lanes: definition.lanes,
+    lanes: [...definition.lanes],
     testFiles,
     coverageRequired: definition.coverageRequired,
     realCorpus: definition.realCorpus,
@@ -456,6 +476,92 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
     slowTestThresholdMs: definition.slowTestThresholdMs,
     findings,
   };
+}
+
+function validTestSelection(files: readonly string[]) {
+  if (!Array.isArray(files) || files.length === 0) {
+    return false;
+  }
+
+  const selected = new Set(files);
+  return (
+    selected.size === files.length &&
+    [...selected].every(
+      (file) =>
+        typeof file === "string" &&
+        normalizeRepoPath(file) === file &&
+        isTestFile(file)
+    )
+  );
+}
+
+function matchesSelection(
+  actual: readonly string[],
+  expected: readonly string[]
+) {
+  const selected = new Set(actual);
+  return (
+    actual.length === expected.length &&
+    expected.every((entry) => selected.has(entry))
+  );
+}
+
+/** 动态选择只能复核形状；原始变更与发现清单由 resolveTierPlan 负责。 */
+function invalidPlanField(plan: TierPlan) {
+  if (plan.ok !== true) {
+    return "ok";
+  }
+  const definition = getTierDefinition(plan.tier);
+  if (!definition) {
+    return "tier";
+  }
+  if (
+    !Array.isArray(plan.lanes) ||
+    !matchesSelection(plan.lanes, definition.lanes)
+  ) {
+    return "lanes";
+  }
+  for (const field of [
+    "coverageRequired",
+    "realCorpus",
+    "nightly",
+    "slowTestThresholdMs",
+  ] as const) {
+    if (plan[field] !== definition[field]) {
+      return field;
+    }
+  }
+  if (
+    !validTestSelection(plan.testFiles) ||
+    (typeof definition.testFiles !== "string" &&
+      !matchesSelection(plan.testFiles, definition.testFiles))
+  ) {
+    return "testFiles";
+  }
+  return null;
+}
+
+function runPlanFindings(plan: TierPlan): LaneFinding[] {
+  if (Array.isArray(plan.findings) && plan.findings.length > 0) {
+    return [...plan.findings];
+  }
+  const field = Array.isArray(plan.findings)
+    ? invalidPlanField(plan)
+    : "findings";
+  if (!field) {
+    return [];
+  }
+  const empty = field === "lanes" && plan.lanes?.length === 0;
+  return [
+    {
+      severity: "error",
+      code: empty ? "tier-empty-lanes" : "tier-plan-invalid",
+      message: empty
+        ? `tier ${plan.tier ?? "unknown"} selects no lanes`
+        : `tier ${plan.tier ?? "unknown"} has an invalid plan field: ${field}`,
+      evidence: { field },
+    },
+  ];
 }
 
 /** `validateTierRun` 读取的最小 lane 运行形状。 */
@@ -508,7 +614,27 @@ export function validateTierRun(
   run: TierLaneRun,
   coverage?: TierCoverageEvidence | null
 ): TierReport {
-  const findings: LaneFinding[] = [...plan.findings];
+  const findings = runPlanFindings(plan);
+  if (findings.length > 0) {
+    // 计划无效时没有可采信的执行范围，不把提交的记录计入通过数。
+    return {
+      ok: false,
+      tier: plan.tier,
+      findings,
+      lanes: [],
+      summary: {
+        total: 0,
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        cases: 0,
+        seed: null,
+        coverage: null,
+        rssBytes: null,
+      },
+    };
+  }
+
   const expectedLaneIds = new Set(plan.lanes);
   const byId = new Map<string, LaneResult>();
 
@@ -560,14 +686,6 @@ export function validateTierRun(
     }
 
     telemetryById.set(entry.laneId, entry);
-  }
-
-  if (plan.lanes.length === 0) {
-    findings.push({
-      severity: "error",
-      code: "tier-empty-lanes",
-      message: `tier ${plan.tier ?? "unknown"} selects no lanes`,
-    });
   }
 
   for (const missing of run.missing) {

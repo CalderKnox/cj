@@ -13,7 +13,9 @@
 
 ### 本轮变更摘要
 
-**本轮收紧验证证据的来源和完整性要求，不改变发布包的公开 API、CLI 默认模式或 tier 定义。** 本地 P1-D 门禁要求提交指定的原始报告；CI / CD 还会独立核对 `confirm.chain`。已有内部调用方需要更新 `evaluateP1dReports()` 的第二个参数；持久化格式仍为 `schemaVersion: 1`。
+**验证从执行计划开始，不再只看最终报告。** 本地 P1-D 先按注册定义复核计划，再检查执行证据和报告来源；CI / CD 独立核对 `confirm.chain`。发布包的公开 API、CLI 默认模式、tier 定义和 `schemaVersion: 1` 不变。
+
+**内部调用方**：用 `resolveTierPlan()` 生成计划，不要手改 lane 集合、覆盖率要求或测试选择。调用 `evaluateP1dReports()` 时，在第二个参数中传入相应生产者的原始结果，见[运行手册](docs/vv-runbook.md)。
 
 ### 交付影响
 
