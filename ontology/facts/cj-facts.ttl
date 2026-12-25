@@ -3540,6 +3540,13 @@ cj:agentTextAuditComponent a cj:Component ;
     cj:evidence "packages/verification/src/improvement-p0c-agent-text.test.ts checks checkout boundaries and absolute search hits without inferring multiple file matches. packages/verification/src/improvement-p0c-agent-text.test.ts covers malformed transcript per-run structured failures, bounded audit git subprocess output / time / memory limits, symlink write-results destination refusal, removed non-text manipulation detection, relative sibling reads, single-file grep / rg search evidence and canonical run id / child path refusal" ;
     cj:documentedIn cj:engineVerificationDoc .
 
+cj:testRunnerOptionGuardComponent a cj:Component ;
+    rdfs:label "direct Vitest runner option guard"@en ;
+    rdfs:comment "低层 Vitest runner 选项门禁：runVitest() 在启动子进程前独立校验 timeoutMs 与 minTests 必须是正安全整数，extraArgs 必须是字符串数组；零、负数、NaN、Infinity、小数、超出安全整数范围或非字符串参数均返回结构化 invalid-test-options 失败，避免直接 / 注入调用绕过配置层校验并让零测试执行伪装成通过。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/harness/test-runner.ts" ;
+    cj:evidence "packages/verification/src/vv/hardening.test.ts covers direct runner rejection of zero / negative / non-finite / fractional minimums and timeouts plus non-string extraArgs, while existing valid Vitest report coverage preserves accepted execution" ;
+    cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc , cj:historicalResidualsDoc .
+
 cj:coverageEvidenceGateComponent a cj:Component ;
     rdfs:label "V&V coverage evidence gate (P1-D)"@en ;
     rdfs:comment "覆盖率证据门禁（P1-D）：coverage.ts 按 core / engine / analysis / restore / cj 五个关键包定义行 / 分支 / 函数 / 语句独立阈值，解析 V8 coverage-summary.json 与 Istanbul coverage-final.json，要求完整逐包源码清单（拒绝缺失 / 部分 / 伪造 / 重复 / 越界 / 空 inventory 与篡改总数），并对 vitest.config.ts 的 provider / include / glob thresholds 做结构化校验（拒绝重复、未知、缺失或与策略不一致的声明）；缺失 / 不支持 provider / 畸形 / 空报告 / 包缺失 / 计数矛盾（covered > total）或低于阈值均失败关闭；isCoverageProviderInstalled() 检测 @vitest/coverage-v8 但不假定已安装；vitest.config.ts 镜像同一组 glob 阈值并默认关闭 coverage；当前 devDependency 仍缺失，coverage 配置在依赖添加前不产生证据，证据门禁保持失败关闭，CI 接入为后续项。"@zh ;

@@ -81,6 +81,23 @@ export function runVitest(options: RunVitestOptions = {}) {
   const timeoutMs = options.timeoutMs ?? 300_000;
   const minTests = options.minTests ?? 1;
   const extraArgs = options.extraArgs ?? [];
+  const invalidOption = isPositiveSafeInteger(timeoutMs)
+    ? isPositiveSafeInteger(minTests)
+      ? !Array.isArray(extraArgs) ||
+        !extraArgs.every((argument) => typeof argument === "string")
+        ? "extraArgs must be an array of strings"
+        : null
+      : `minTests must be a positive safe integer: ${String(minTests)}`
+    : `timeoutMs must be a positive safe integer: ${String(timeoutMs)}`;
+
+  if (invalidOption !== null) {
+    return failure("invalid-test-options", {
+      message: invalidOption,
+      minTests: isPositiveSafeInteger(minTests) ? minTests : 1,
+      command: null,
+    });
+  }
+
   const vitestEntry = path.join(cwd, "node_modules", "vitest", "vitest.mjs");
 
   if (!fs.existsSync(vitestEntry)) {
@@ -527,6 +544,10 @@ function spawnErrorCode(error: Error | undefined) {
 
 function tail(text: string, limit = 4000) {
   return text.length <= limit ? text : text.slice(-limit);
+}
+
+function isPositiveSafeInteger(value: number) {
+  return Number.isSafeInteger(value) && value > 0;
 }
 
 function roundMs(value: number) {

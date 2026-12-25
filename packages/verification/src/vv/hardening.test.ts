@@ -23,7 +23,7 @@ import {
   stableStringify,
 } from "./harness/stable.js";
 import { runVitest } from "./harness/test-runner.js";
-import type { TestRunner } from "./harness/test-runner.js";
+import type { RunVitestOptions, TestRunner } from "./harness/test-runner.js";
 import {
   DEFAULT_CONFIG,
   STAGE_ORDER,
@@ -1376,9 +1376,43 @@ describe("Vitest execution accounting", () => {
       });
     }
   );
-});
 
-describe("evaluation size gate", () => {
+  it("fails closed on invalid direct test-runner options", () => {
+    const invalidExtraArgs: RunVitestOptions = { extraArgs: [] };
+
+    Reflect.set(invalidExtraArgs, "extraArgs", [42]);
+
+    const invalidOptions: readonly {
+      label: string;
+      options: RunVitestOptions;
+    }[] = [
+      { label: "zero minTests", options: { minTests: 0 } },
+      { label: "negative minTests", options: { minTests: -1 } },
+      { label: "NaN minTests", options: { minTests: Number.NaN } },
+      {
+        label: "infinite minTests",
+        options: { minTests: Number.POSITIVE_INFINITY },
+      },
+      { label: "fractional minTests", options: { minTests: 1.5 } },
+      { label: "zero timeoutMs", options: { timeoutMs: 0 } },
+      { label: "negative timeoutMs", options: { timeoutMs: -1 } },
+      { label: "NaN timeoutMs", options: { timeoutMs: Number.NaN } },
+      { label: "invalid extraArgs", options: invalidExtraArgs },
+    ];
+
+    for (const { label, options } of invalidOptions) {
+      const result = runVitest({
+        cwd: makeTempDir(),
+        ...options,
+      });
+
+      expect(result.status, label).toBe("fail");
+      expect(result.error, label).toMatchObject({
+        code: "invalid-test-options",
+      });
+    }
+  });
+
   it.each([
     { code: "// comment only", actual: null, status: "skip", display: "n/a" },
     { code: "const value = 1;", actual: 0, status: "pass", display: "0%" },

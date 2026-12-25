@@ -84,7 +84,7 @@
 | --- | --- | --- |
 | lane 失败或崩溃 | 阶段产物中的 lane 结果与 finding code | 不把失败改成 `skip`，不关闭或清空 lane 列表 |
 | `check/ontology` 失败 | `open-ontologies` 是否存在、规则 / 事实是否加载、SHACL 或 ASK 不变量结果 | 不删除不变量、不降低 `MIN_INVARIANTS` |
-| `test` 失败或数量不足 | 失败测试、实际 `executed` 与逐文件 / 总下限、测试清单一致性 | 不跳过 pending / todo，不降低 `minTests` |
+| `test` 失败或数量不足 | 失败测试、实际 `executed` 与逐文件 / 总下限、测试清单一致性；若 finding code 为 `invalid-test-options`，检查直接 runner 调用的 `timeoutMs`、`minTests` 与 `extraArgs` 类型和值域 | 不跳过 pending / todo，不降低 `minTests`，不绕过低层 runner 校验 |
 | 证据校验失败 | manifest、`payloadHash`、`chainHash`、`configHash` / `corpusHash`、阶段顺序；本批应使用 `verifyEvidenceDir` / `verifyEngineReport` 与共享 `.github/scripts/verify-evidence-run.mjs`，并查看 `aborted.json` 与备份状态 | 不手工改 JSON 或拼接其他运行产物；不把未签名哈希链当作真实性证明 |
 | 工作树 / git 绑定失败 | 是否 dirty、提交是否变化、`available`、读取问题条目 | 不要把旧证据重绑到新工作树 |
 | 工具或配置错误 | 退出码 `2`、参数、配置文件、二进制版本；非 Linux x86_64 的 `open-ontologies` 需设置 `OPEN_ONTOLOGIES_BIN` | 不猜测成功，不绕过必选阶段 |

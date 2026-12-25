@@ -212,6 +212,8 @@ manifest 的 `contentHash` 是 tracked + untracked（遵守 `.gitignore`）文�
 
 执行数只计明确通过或失败的测试，不能从总数减去 pending / todo 推算：工作进程中断时，未启动的测试可能没有计入 pending。成功报告的总数必须与完成数和逐文件断言数一致。测试阶段在启动 runner 前读取总下限和逐文件基线，运行中修改的下限不会影响本次判定。失败测试的文件、标题、错误信息会写入产物。
 
+低层 `runVitest()` 不依赖调用方是否经过配置校验：它在启动子进程前独立拒绝非正数、非有限数、小数或超出安全整数范围的 `timeoutMs` / `minTests`，以及包含非字符串值的 `extraArgs`，并返回结构化的 `invalid-test-options` 失败。这样直接调用或注入 runner 也不能用无效下限让零测试执行伪装成通过。
+
 测试阶段同时执行分类 lane（`TEST_LANES`，各自内容见 `packages/verification/src/vv/test-lanes/` 下的实现）。
 
 单元 / 模块 / 接口 lane 复用同一次 vitest JSON 结果，不重复启动套件；套件结果不可用时这些 lane 直接失败，不再以 `skip` 放行。 lane 结果写入 `02-test.json` 的顶层 `lanes`。
