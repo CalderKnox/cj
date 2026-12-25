@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { runVvCli } from "./vv/cli.js";
 import { loadConfig } from "./vv/config.js";
-import { createEvidenceWriter } from "./vv/evidence.js";
+import { createEvidenceWriter, genesisHash } from "./vv/evidence.js";
 import type { EvidenceManifest } from "./vv/evidence.js";
 import type { EnvironmentWorktree } from "./vv/harness/environment.js";
 import { STAGE_ORDER } from "./vv/stage-order.js";
@@ -277,15 +277,44 @@ function writeEvidenceRun(
 
   writer.writeManifest(manifest);
 
+  const genesis = genesisHash({
+    configHash: binding.configHash,
+    corpusHash: binding.corpusHash,
+    manifest,
+  });
+  const upstreamSteps: {
+    stage: (typeof STAGE_ORDER)[number];
+    payloadHash: string;
+    chainHash: string;
+  }[] = [];
+
   const meta = { ...binding, schemaVersion: 1, toolVersion: null };
 
   for (const stage of stages) {
-    const artifact =
+    const baseArtifact =
       stage === "accept"
         ? { stage, status: "pass", verdict: "ACCEPTED", meta }
         : { stage, status: "pass", meta };
+    const artifact =
+      stage === "confirm"
+        ? {
+            ...baseArtifact,
+            chain: {
+              genesis,
+              chainHash: writer.chainHash,
+              steps: upstreamSteps.map((step) => ({ ...step })),
+            },
+          }
+        : baseArtifact;
+    const saved = writer.writeStage(stage, artifact);
 
-    writer.writeStage(stage, artifact);
+    if (stage !== "confirm") {
+      upstreamSteps.push({
+        stage,
+        payloadHash: saved.result.evidence?.payloadHash ?? "",
+        chainHash: saved.chainHash,
+      });
+    }
   }
 }
 

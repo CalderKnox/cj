@@ -359,6 +359,42 @@ function payloadHash(artifact) {
   return hashJson(Object.fromEntries(entries));
 }
 
+function verifyConfirmChainRecord(artifact, genesis, chain, steps) {
+  const record = artifact.chain;
+
+  if (!isObject(record)) {
+    fail("Malformed confirm chain record: confirm.chain must be an object");
+  }
+
+  if (record.genesis !== genesis) {
+    fail("Confirm chain genesis mismatch");
+  }
+
+  if (record.chainHash !== chain) {
+    fail("Confirm chain head mismatch");
+  }
+
+  if (!Array.isArray(record.steps) || record.steps.length !== steps.length) {
+    fail("Confirm chain steps do not match the verified upstream prefix");
+  }
+
+  for (let index = 0; index < steps.length; index++) {
+    const actual = record.steps[index];
+    const expected = steps[index];
+
+    if (
+      !isObject(actual) ||
+      actual.stage !== expected.stage ||
+      actual.payloadHash !== expected.payloadHash ||
+      actual.chainHash !== expected.chainHash
+    ) {
+      fail(
+        `Confirm chain step mismatch at index ${index}: expected ${expected.stage}`
+      );
+    }
+  }
+}
+
 function fail(message) {
   console.error(message);
   process.exit(1);
@@ -415,6 +451,7 @@ function verifyChain(runDir, stage) {
     `cj-vv/v1:${manifest.configHash}:${manifest.corpusHash}:${hashJson(manifest)}`
   );
   let chain = genesis;
+  const verifiedSteps = [];
   const targetIndex = STAGE_ORDER.indexOf(stage);
   const requiredPrefix = STAGE_ORDER.slice(0, targetIndex + 1);
 
@@ -496,7 +533,16 @@ function verifyChain(runDir, stage) {
       fail(`Artifact binding mismatch in ${artifactPath}`);
     }
 
+    if (currentStage === "confirm") {
+      verifyConfirmChainRecord(artifact, genesis, chain, verifiedSteps);
+    }
+
     chain = expectedChain;
+    verifiedSteps.push({
+      stage: currentStage,
+      payloadHash: payload,
+      chainHash: chain,
+    });
     artifacts.set(currentStage, artifact);
   }
 

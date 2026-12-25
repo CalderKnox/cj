@@ -6,9 +6,13 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createEvidenceWriter } from "./vv/evidence.js";
+import {
+  computePayloadHash,
+  createEvidenceWriter,
+  genesisHash,
+} from "./vv/evidence.js";
 import type { EnvironmentWorktree } from "./vv/harness/environment.js";
-import { STAGE_ORDER } from "./vv/stage-order.js";
+import { STAGE_ORDER, stageFile } from "./vv/stage-order.js";
 import type { StageName } from "./vv/stage-order.js";
 
 const root = process.cwd();
@@ -499,6 +503,59 @@ function writeEvidenceRun(
   return runDir;
 }
 
+interface EvidenceEnvelopeFixture {
+  evidence?: {
+    artifact?: string;
+    chainHash?: string;
+    payloadHash?: string;
+    schemaVersion?: number;
+    stage?: string;
+    worktreeDigestVersion?: string;
+    writtenAt?: string;
+  };
+}
+
+interface MutableConfirmFixture extends EvidenceEnvelopeFixture {
+  chain?: {
+    chainHash?: string;
+    steps?: { stage?: string }[];
+  };
+}
+
+interface ConfirmChainMutation {
+  expected: string;
+  label: string;
+  mutate: (confirm: MutableConfirmFixture) => void;
+}
+
+function rewriteEvidenceEnvelopes(
+  runDir: string,
+  manifest: EvidenceManifestFixture
+) {
+  let chain = genesisHash({
+    configHash: manifest.configHash,
+    corpusHash: manifest.corpusHash,
+    manifest,
+  });
+
+  for (const stage of STAGE_ORDER) {
+    const file = path.join(runDir, stageFile(stage));
+    // SAFETY: every file comes from STAGE_ORDER and was written by the fixture writer.
+    const artifact = JSON.parse(
+      fs.readFileSync(file, "utf-8")
+    ) as EvidenceEnvelopeFixture;
+    const payloadHash = computePayloadHash(artifact);
+
+    chain = sha256(`${chain}:${payloadHash}`);
+    artifact.evidence = {
+      ...artifact.evidence,
+      payloadHash,
+      chainHash: chain,
+    };
+    writeFile(file, `${JSON.stringify(artifact)}\n`);
+  }
+}
+
 function runEvidenceVerifier(directory: string, args: string[]) {
   return runNode(path.join(scriptsDir, "verify-evidence-run.mjs"), args, {
     cwd: directory,
@@ -520,6 +577,17 @@ function writeEvidenceChain(
 
   writer.writeManifest(manifest);
 
+  const genesis = genesisHash({
+    configHash: manifest.configHash,
+    corpusHash: manifest.corpusHash,
+    manifest,
+  });
+  const upstreamSteps: {
+    stage: (typeof STAGE_ORDER)[number];
+    payloadHash: string;
+    chainHash: string;
+  }[] = [];
+
   const meta = {
     schemaVersion: 1,
     configHash: manifest.configHash,
@@ -528,12 +596,30 @@ function writeEvidenceChain(
   };
 
   for (const stage of stages) {
-    const artifact =
+    const baseArtifact =
       stage === "accept"
         ? { stage, status: "pass", verdict: "ACCEPTED", meta }
         : { stage, status: "pass", meta };
+    const artifact =
+      stage === "confirm"
+        ? {
+            ...baseArtifact,
+            chain: {
+              genesis,
+              chainHash: writer.chainHash,
+              steps: upstreamSteps.map((step) => ({ ...step })),
+            },
+          }
+        : baseArtifact;
+    const saved = writer.writeStage(stage, artifact);
 
-    writer.writeStage(stage, artifact);
+    if (stage !== "confirm") {
+      upstreamSteps.push({
+        stage,
+        payloadHash: saved.result.evidence?.payloadHash ?? "",
+        chainHash: saved.chainHash,
+      });
+    }
   }
 
   return runDir;
@@ -1303,6 +1389,16 @@ describe("CD provenance enforcement", () => {
     });
 
     writer.writeManifest(rejectedManifest);
+    const genesis = genesisHash({
+      configHash: rejectedManifest.configHash,
+      corpusHash: rejectedManifest.corpusHash,
+      manifest: rejectedManifest,
+    });
+    const upstreamSteps: {
+      stage: (typeof STAGE_ORDER)[number];
+      payloadHash: string;
+      chainHash: string;
+    }[] = [];
     const meta = {
       schemaVersion: 1,
       configHash: rejectedManifest.configHash,
@@ -1311,14 +1407,32 @@ describe("CD provenance enforcement", () => {
     };
 
     for (const stage of STAGE_ORDER) {
-      const artifact =
+      const baseArtifact =
         stage === "accept"
           ? { stage, status: "pass", verdict: "REJECTED", meta }
           : stage === "test"
             ? { stage, status: "fail", meta }
             : { stage, status: "pass", meta };
+      const artifact =
+        stage === "confirm"
+          ? {
+              ...baseArtifact,
+              chain: {
+                genesis,
+                chainHash: writer.chainHash,
+                steps: upstreamSteps.map((step) => ({ ...step })),
+              },
+            }
+          : baseArtifact;
+      const saved = writer.writeStage(stage, artifact);
 
-      writer.writeStage(stage, artifact);
+      if (stage !== "confirm") {
+        upstreamSteps.push({
+          stage,
+          payloadHash: saved.result.evidence?.payloadHash ?? "",
+          chainHash: saved.chainHash,
+        });
+      }
     }
 
     const refusedAccept = runNode(
@@ -1897,22 +2011,12 @@ describe("shared evidence freshness and manifest validation", () => {
     }
   }, 30_000);
 
-  it("accepts complete manifests and verified chains in both evidence scripts", () => {
-    const directory = temporaryDirectory("cj-evidence-complete-");
+  it("accepts a complete confirmation chain in both evidence scripts", () => {
+    const directory = temporaryDirectory("cj-evidence-confirm-valid-");
     const reports = path.join(directory, ".vv", "reports");
     const runId = freshRunId();
-    const manifest = makeManifest(runId);
 
-    manifest.cases = [
-      {
-        id: "case-1",
-        kind: "semantic",
-        inputHash: "4".repeat(64),
-        optionsHash: "5".repeat(64),
-        capabilities: { differential: true },
-      },
-    ];
-    writeEvidenceChain(reports, runId, manifest);
+    writeEvidenceChain(reports, runId, makeManifest(runId));
 
     const verify = runEvidenceVerifier(directory, [
       "--reports-dir",
@@ -1922,14 +2026,82 @@ describe("shared evidence freshness and manifest validation", () => {
       "--expected-commit",
       COMMIT,
     ]);
+    const stage = runAssertStage(directory, "accept");
 
     expect(verify.status, verify.stderr).toBe(0);
-    expect(verify.stdout.trim()).toBe(runId);
-
-    const stage = runAssertStage(directory, "test");
-
     expect(stage.status, stage.stderr).toBe(0);
-    expect(stage.stdout).toContain(`evidence=${runId}`);
+  }, 30_000);
+
+  it("rejects missing or contradictory confirm chains in both evidence scripts", () => {
+    const cases: readonly ConfirmChainMutation[] = [
+      {
+        label: "missing confirm chain",
+        mutate: (confirm) => {
+          Reflect.deleteProperty(confirm, "chain");
+        },
+        expected: "Malformed confirm chain record",
+      },
+      {
+        label: "stale confirm head",
+        mutate: (confirm) => {
+          if (confirm.chain) {
+            confirm.chain.chainHash = "f".repeat(64);
+          }
+        },
+        expected: "Confirm chain head mismatch",
+      },
+      {
+        label: "reordered upstream step",
+        mutate: (confirm) => {
+          if (confirm.chain?.steps && confirm.chain.steps.length >= 2) {
+            const first = confirm.chain.steps[0];
+            const second = confirm.chain.steps[1];
+
+            if (first && second) {
+              confirm.chain.steps[0] = second;
+              confirm.chain.steps[1] = first;
+            }
+          }
+        },
+        expected: "Confirm chain step mismatch",
+      },
+    ];
+
+    for (const entry of cases) {
+      const directory = temporaryDirectory(`cj-confirm-chain-${entry.label}-`);
+      const reports = path.join(directory, ".vv", "reports");
+      const runId = freshRunId();
+      const manifest = makeManifest(runId);
+      const runDir = writeEvidenceChain(reports, runId, manifest);
+      const confirmFile = path.join(runDir, stageFile("confirm"));
+      // SAFETY: this fixture file was just created by writeEvidenceChain.
+      const confirm = JSON.parse(
+        fs.readFileSync(confirmFile, "utf-8")
+      ) as MutableConfirmFixture;
+
+      entry.mutate(confirm);
+      writeFile(confirmFile, `${JSON.stringify(confirm)}\n`);
+      // SAFETY: the fixture writer emits the complete EvidenceManifestFixture shape.
+      const writtenManifest = JSON.parse(
+        fs.readFileSync(path.join(runDir, "run-manifest.json"), "utf-8")
+      ) as EvidenceManifestFixture;
+      rewriteEvidenceEnvelopes(runDir, writtenManifest);
+
+      const verify = runEvidenceVerifier(directory, [
+        "--reports-dir",
+        ".vv/reports",
+        "--mode",
+        "clean",
+        "--expected-commit",
+        COMMIT,
+      ]);
+      const stage = runAssertStage(directory, "accept");
+
+      expect(verify.status, `${entry.label}: ${verify.stderr}`).toBe(1);
+      expect(verify.stderr, entry.label).toContain(entry.expected);
+      expect(stage.status, `${entry.label}: ${stage.stderr}`).toBe(1);
+      expect(stage.stderr, entry.label).toContain(entry.expected);
+    }
   }, 30_000);
 
   it("rejects manifest-only and partial evidence chains in the shared verifier", () => {

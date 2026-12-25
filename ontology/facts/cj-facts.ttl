@@ -3787,6 +3787,15 @@ cj:acceptEvidencePrerequisiteInvariant a cj:Invariant ;
     cj:verifiedBy cj:testAcceptanceLane ;
     cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc .
 
+cj:ciConfirmChainProvenanceInvariant a cj:Invariant ;
+    rdfs:label "CI and CD gates require the recorded confirmation chain"@en ;
+    rdfs:comment "独立的 CI freshness verifier 与 CD stage verifier 在累计证据链到达 confirm 时，必须要求 05-confirm.json 的 chain 存在，并与重算的 manifest genesis、detect → test → verify → evaluate 四个上游阶段的 payloadHash / chainHash tuple 以及确认前链头逐项一致；缺失、陈旧、乱序、重复、漏步或错误 hash 即使外层 evidence envelope 被重新计算也失败关闭。该规则只证明未签名证据的内部一致性，不提供真实性或外部 provenance。"@zh ;
+    cj:sourceFile ".github/scripts/verify-evidence-run.mjs" ;
+    cj:evidence ".github/scripts/assert-stage.mjs checks the same confirmation prefix for stage assertions" ;
+    cj:evidence "packages/verification/src/improvement-p0b-provenance.test.ts covers acceptance plus missing, stale-head and reordered-step rejection in both scripts after recomputing outer hashes; packages/verification/src/ci-workflow-contract.test.ts exercises the complete workflow fixture" ;
+    cj:verifiedBy cj:testAcceptanceLane ;
+    cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc .
+
 cj:analysisNoUnboundConclusionInvariant a cj:Invariant ;
     rdfs:label "analysis incomplete or unbound evidence cannot prove conclusions"@en ;
     rdfs:comment "任何 limitation、截断、未绑定外部证据或矛盾都不得报告 complete；未绑定 trace / dynamic 不得支持强语义结论或矛盾裁决。trace 仅携带非空且匹配的 sourceHash 才绑定（AST / File / Program 输入须显式 options.sourceHash），预归一化 trace 重新计算绑定并拒绝伪造 bound；dynamic-taint capability 依赖绑定 trace；未绑定 dynamic 不产生 contradiction findings 或计数；矛盾 / opaque 约束阻止全局 deductions。"@zh ;
