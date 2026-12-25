@@ -797,6 +797,17 @@ function isRecordValue(
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const LANE_SEVERITIES = ["error", "warn", "warning", "info"] as const;
+
+function isLaneSeverity(
+  value: JsonSerializable | undefined
+): value is (typeof LANE_SEVERITIES)[number] {
+  return (
+    typeof value === "string" &&
+    LANE_SEVERITIES.some((severity) => severity === value)
+  );
+}
+
 function isFindingArray(
   value: JsonSerializable | undefined
 ): value is readonly JsonObject[] {
@@ -807,7 +818,7 @@ function isFindingArray(
         isRecordValue(item) &&
         typeof item.code === "string" &&
         typeof item.message === "string" &&
-        typeof item.severity === "string"
+        isLaneSeverity(item.severity)
     )
   );
 }

@@ -2318,6 +2318,46 @@ describe("unified P1-D report gate entry point", () => {
     expect(evaluation.findings).toEqual([]);
   });
 
+  it("rejects unknown finding severities in every P1-D report", () => {
+    const invalidFinding = {
+      severity: "fatal",
+      code: "forged-severity",
+      message: "unsupported severity must not be ignored",
+    };
+    const tier = validTierReport();
+    const coverage = validCoverageReport();
+    const periodic = validPeriodicReport();
+
+    Reflect.set(tier, "findings", [invalidFinding]);
+    Reflect.set(coverage, "findings", [invalidFinding]);
+    Reflect.set(periodic, "findings", [invalidFinding]);
+
+    const cases = [
+      ["tier", tier, coverage, periodic],
+      ["coverage", validTierReport(), coverage, validPeriodicReport()],
+      ["periodic", validTierReport(), validCoverageReport(), periodic],
+    ] as const;
+
+    for (const [gate, tierReport, coverageReport, periodicReport] of cases) {
+      const evaluation = evaluateP1dReports({
+        schemaVersion: P1D_REPORT_SCHEMA_VERSION,
+        tier: tierReport,
+        coverage: coverageReport,
+        periodic: periodicReport,
+      });
+
+      expect(evaluation.ok, gate).toBe(false);
+      expect(evaluation.gates[gate], gate).toBe(false);
+      expect(evaluation.findings, gate).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: `p1d-${gate}-report-invalid`,
+          }),
+        ])
+      );
+    }
+  });
+
   it("fails closed on missing, unsupported, failed and inconsistent reports", () => {
     const missing = evaluateP1dReports({
       schemaVersion: P1D_REPORT_SCHEMA_VERSION,
