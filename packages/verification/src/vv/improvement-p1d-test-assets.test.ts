@@ -1454,6 +1454,36 @@ describe("tier planning and telemetry", () => {
     }
   });
 
+  it("checks telemetry against the same summary that passed lane validation", () => {
+    const { plan, run } = tierRunFixture();
+    const first = run.lanes[0];
+    if (!first) {
+      throw new Error("missing lane fixture");
+    }
+    let reads = 0;
+    const lane = {
+      ...first,
+      get summary() {
+        return ++reads === 1 ? { cases: 0 } : first.summary;
+      },
+    };
+    const report = validateTierRun(
+      plan,
+      { ...run, lanes: [lane, ...run.lanes.slice(1)] },
+      { ok: true }
+    );
+
+    expect(report.ok).toBe(false);
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        code: "tier-telemetry-mismatch",
+        file: first.id,
+        evidence: { source: "result", field: "cases" },
+      })
+    );
+    expect(reads).toBe(1);
+  });
+
   it("fails closed when a submitted lane result throws during validation", () => {
     const { plan, run } = tierRunFixture();
     const lane = run.lanes[0];

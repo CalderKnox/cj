@@ -7,11 +7,7 @@ import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 
 import { createReportSnapshots } from "../harness/report-snapshots.js";
 import { compareText, stableStringify } from "../harness/stable.js";
-import {
-  invalidLaneBodyReason,
-  isLaneFindingList,
-  laneCaseCount,
-} from "../lanes.js";
+import { isLaneFindingList, laneCaseCount, readLaneBody } from "../lanes.js";
 import type { LaneFinding, LaneResult, LaneTelemetry } from "../lanes.js";
 import { getTrustedPeriodicMutationReportSnapshot } from "../mutations/periodic.js";
 import type { PeriodicMutationReport } from "../mutations/periodic.js";
@@ -628,8 +624,12 @@ const TELEMETRY_FIELDS = [
 ] as const;
 
 /** 只比较本次运行已记录的值，不重新采样 RSS 或从当前环境推断 seed。 */
-function telemetryMismatch(lane: LaneResult, telemetry: LaneTelemetry) {
-  const { summary, telemetry: embedded } = lane;
+function telemetryMismatch(
+  lane: Pick<LaneResult, "durationMs" | "telemetry">,
+  summary: LaneResult["summary"],
+  telemetry: LaneTelemetry
+) {
+  const embedded = lane.telemetry;
   const expected = {
     durationMs: lane.durationMs,
     cases: laneCaseCount(summary),
@@ -798,20 +798,28 @@ function validateTierRunInternal(
     }
 
     if (lane.status === "pass") {
-      const invalid = invalidLaneBodyReason(lane);
-      if (
-        invalid ||
-        lane.summary === undefined ||
-        lane.findings === undefined
-      ) {
+      const normalized = readLaneBody(lane, "normalized");
+      if (typeof normalized === "string") {
         findings.push({
           severity: "error",
           code: "tier-lane-result-invalid",
-          message:
-            invalid ?? "normalized lane result requires summary and findings",
+          message: normalized,
           file: laneId,
         });
         continue;
+      }
+
+      const mismatch = telemetry
+        ? telemetryMismatch(lane, normalized.summary, telemetry)
+        : null;
+      if (mismatch) {
+        findings.push({
+          severity: "error",
+          code: "tier-telemetry-mismatch",
+          message: `selected lane ${laneId} disagrees with ${mismatch.source} telemetry for ${mismatch.field}`,
+          file: laneId,
+          evidence: mismatch,
+        });
       }
     } else {
       findings.push({
@@ -830,18 +838,6 @@ function validateTierRunInternal(
         file: laneId,
       });
       continue;
-    }
-
-    const mismatch =
-      lane.status === "pass" ? telemetryMismatch(lane, telemetry) : null;
-    if (mismatch) {
-      findings.push({
-        severity: "error",
-        code: "tier-telemetry-mismatch",
-        message: `selected lane ${laneId} disagrees with ${mismatch.source} telemetry for ${mismatch.field}`,
-        file: laneId,
-        evidence: mismatch,
-      });
     }
 
     if (!validLaneCoverage(telemetry.coverage, plan.coverageRequired)) {

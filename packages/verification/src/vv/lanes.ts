@@ -95,71 +95,48 @@ export interface Lane<C> {
  */
 export async function runLane<C>(lane: Lane<C>, ctx: C) {
   const started = performance.now();
-  let body: LaneResultBody;
+  const { id, label, category } = lane;
+  let body: Pick<
+    LaneResult,
+    "status" | "summary" | "findings" | "checks" | "error"
+  >;
 
   try {
-    const raw: unknown = await lane.run(ctx);
-    const invalid = invalidLaneBodyReason(raw);
-
-    if (invalid === null) {
-      // SAFETY: invalidLaneBodyReason() validated the object shape, status,
-      // summary, findings, checks and error before this cast.
-      body = raw as LaneResultBody;
-    } else {
-      body = {
-        status: "fail",
-        summary: {},
-        findings: [
-          {
-            severity: "error",
-            code: "lane-invalid-result",
-            message: invalid,
-          },
-        ],
-        error: {
-          name: "InvalidLaneResult",
-          message: invalid,
-        },
-      };
-    }
+    const parsed = readLaneBody(await lane.run(ctx), "raw");
+    body =
+      typeof parsed === "string"
+        ? laneFailure("lane-invalid-result", "InvalidLaneResult", parsed)
+        : parsed;
   } catch (error) {
-    const name = error instanceof Error ? error.name : "Error";
-    const message = error instanceof Error ? error.message : String(error);
-
-    body = {
-      status: "fail",
-      summary: {},
-      findings: [
-        {
-          severity: "error",
-          code: "lane-crashed",
-          message,
-        },
-      ],
-      error: {
-        name,
-        message,
-      },
-    };
+    body = laneFailure("lane-crashed", errorName(error), messageOf(error));
   }
 
   const durationMs = roundNumber(performance.now() - started, 3);
-  const status = normalizeStatus(body.status);
-  const summary = body.summary ?? {};
-  const telemetry = createLaneTelemetry(lane.id, durationMs, summary, ctx);
+  let telemetry: LaneTelemetry;
+  try {
+    telemetry = createLaneTelemetry(id, durationMs, body.summary, ctx);
+  } catch (error) {
+    // 不重读异常上下文；若执行本身已失败，保留原始诊断。
+    if (body.status !== "fail") {
+      body = laneFailure("lane-crashed", errorName(error), messageOf(error));
+    }
+    telemetry = createLaneTelemetry(id, durationMs, body.summary);
+  }
 
+  return { id, label, category, durationMs, ...body, telemetry };
+}
+
+function laneFailure(
+  code: "lane-crashed" | "lane-invalid-result",
+  name: string,
+  message: string
+) {
   return {
-    id: lane.id,
-    label: lane.label,
-    category: lane.category,
-    status,
-    durationMs,
-    summary,
-    findings: Array.isArray(body.findings) ? body.findings : [],
-    ...(body.checks ? { checks: body.checks } : {}),
-    ...(body.error ? { error: body.error } : {}),
-    telemetry,
-  };
+    status: "fail",
+    summary: {},
+    findings: [{ severity: "error", code, message }],
+    error: { name, message },
+  } as const;
 }
 
 const CASE_KEYS = [
@@ -246,55 +223,66 @@ export function sampleRssBytes() {
   }
 }
 
-/** 运行器和分层验证器共享同一套结果与状态一致性规则。 */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane implementations are runtime extensions validated here
-export function invalidLaneBodyReason(value: unknown) {
+/** 校验与消费同一份浅快照，不再回读扩展提供的结果。嵌套 evidence 仍由生产者负责。 */
+export function readLaneBody(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane implementations are runtime extensions validated here
+  value: unknown,
+  source: "raw" | "normalized"
+) {
   try {
     if (!isPlainRecord(value)) {
       return "lane must return a non-null result object";
     }
 
     const status: unknown = Reflect.get(value, "status");
-
     if (status !== "pass" && status !== "fail" && status !== "skip") {
       return `lane returned an invalid status: ${String(status)}`;
     }
 
     const summary: unknown = Reflect.get(value, "summary");
-
+    const diagnostics: unknown = Reflect.get(value, "findings");
+    if (
+      source === "normalized" &&
+      (summary === undefined || diagnostics === undefined)
+    ) {
+      return "normalized lane result requires summary and findings";
+    }
     if (summary !== undefined && !isPlainRecord(summary)) {
       return "lane summary must be an object";
     }
-
-    const findings: unknown = Reflect.get(value, "findings");
-
-    if (findings !== undefined && !isLaneFindingList(findings)) {
+    const findings =
+      diagnostics === undefined ? [] : readLaneFindings(diagnostics);
+    if (!findings) {
       return "lane findings must be an array of valid findings";
     }
 
     const checks: unknown = Reflect.get(value, "checks");
-
     if (checks !== undefined && !Array.isArray(checks)) {
       return "lane checks must be an array";
     }
-
-    const error: unknown = Reflect.get(value, "error");
-
-    if (error !== undefined && !isLaneError(error)) {
+    const rawError: unknown = Reflect.get(value, "error");
+    const error = rawError === undefined ? undefined : readLaneError(rawError);
+    if (error === null) {
       return "lane error must be an object with string name and message";
     }
 
-    if (status !== "fail") {
-      if (findings?.some((finding) => finding.severity === "error")) {
-        return `lane returned error findings with status ${String(status)}`;
-      }
-
-      if (status === "pass" && error !== undefined) {
-        return "lane returned an error with pass status";
-      }
+    if (
+      status !== "fail" &&
+      findings.some((finding) => finding.severity === "error")
+    ) {
+      return `lane returned error findings with status ${status}`;
+    }
+    if (status === "pass" && error !== undefined) {
+      return "lane returned an error with pass status";
     }
 
-    return null;
+    return {
+      status,
+      summary: { ...summary },
+      findings,
+      ...(checks ? { checks: [...checks] } : {}),
+      ...(error ? { error } : {}),
+    } as const;
   } catch (error) {
     return `lane result access threw: ${messageOf(error)}`;
   }
@@ -305,49 +293,99 @@ function isPlainRecord(value: unknown): value is object {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** 校验运行时 finding 的必需字段；逐项读取，不能让 every 跳过稀疏数组的空位。 */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane findings are untrusted extension values at this boundary
+function readLaneFindings(value: unknown) {
+  try {
+    if (!Array.isArray(value)) {
+      return null;
+    }
+
+    const findings: LaneFinding[] = [];
+    for (let index = 0; index < value.length; index++) {
+      const entry = value[index];
+      if (!isPlainRecord(entry)) {
+        return null;
+      }
+
+      const severity = Reflect.get(entry, "severity");
+      const code = Reflect.get(entry, "code");
+      const message = Reflect.get(entry, "message");
+      if (
+        (severity !== "error" &&
+          severity !== "warn" &&
+          severity !== "warning" &&
+          severity !== "info") ||
+        typeof code !== "string" ||
+        typeof message !== "string"
+      ) {
+        return null;
+      }
+
+      const finding: LaneFinding = { severity, code, message };
+      const file = Reflect.get(entry, "file");
+      const line = Reflect.get(entry, "line");
+      const expected = Reflect.get(entry, "expected");
+      const actual = Reflect.get(entry, "actual");
+      if (file !== undefined) {
+        if (file !== null && typeof file !== "string") return null;
+        finding.file = file;
+      }
+      if (line !== undefined) {
+        if (line !== null && typeof line !== "number") return null;
+        finding.line = line;
+      }
+      if (expected !== undefined) {
+        if (typeof expected !== "number" && typeof expected !== "string")
+          return null;
+        finding.expected = expected;
+      }
+      if (actual !== undefined) {
+        if (typeof actual !== "number") return null;
+        finding.actual = actual;
+      }
+      if (Object.hasOwn(entry, "evidence")) {
+        finding.evidence = Reflect.get(entry, "evidence");
+      }
+      if (Object.hasOwn(entry, "detail")) {
+        finding.detail = Reflect.get(entry, "detail");
+      }
+      findings.push(finding);
+    }
+    return findings;
+  } catch {
+    return null;
+  }
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane errors are untrusted extension values at this boundary
+function readLaneError(value: unknown) {
+  try {
+    if (!isPlainRecord(value)) {
+      return null;
+    }
+    const name = Reflect.get(value, "name");
+    const message = Reflect.get(value, "message");
+    return typeof name === "string" && typeof message === "string"
+      ? { name, message }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 运行时 finding 列表的公开形状校验；访问器异常按无效处理。 */
 export function isLaneFindingList(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- runner extensions and deserialized reports share this runtime boundary
   value: unknown
 ): value is readonly Pick<LaneFinding, "severity" | "code" | "message">[] {
-  if (!Array.isArray(value)) {
-    return false;
-  }
-  for (let index = 0; index < value.length; index++) {
-    if (!isValidLaneFinding(value[index])) {
-      return false;
-    }
-  }
-  return true;
+  return readLaneFindings(value) !== null;
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- finding entries are validated here
-function isValidLaneFinding(value: unknown) {
-  if (!isPlainRecord(value)) {
-    return false;
-  }
-
-  const severity: unknown = Reflect.get(value, "severity");
-  const code: unknown = Reflect.get(value, "code");
-  const message: unknown = Reflect.get(value, "message");
-
-  return (
-    (severity === "error" ||
-      severity === "warn" ||
-      severity === "warning" ||
-      severity === "info") &&
-    typeof code === "string" &&
-    typeof message === "string"
-  );
-}
-
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane errors are validated here
-function isLaneError(value: unknown) {
-  return (
-    isPlainRecord(value) &&
-    typeof Reflect.get(value, "name") === "string" &&
-    typeof Reflect.get(value, "message") === "string"
-  );
+/** 保留兼容的原因查询 API；runLane 使用 readLaneBody 返回的稳定快照。 */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane results are runtime values validated here
+export function invalidLaneBodyReason(value: unknown) {
+  const parsed = readLaneBody(value, "raw");
+  return typeof parsed === "string" ? parsed : null;
 }
 
 /**
@@ -501,24 +539,23 @@ export function emptyLaneRun() {
   };
 }
 
-function normalizeStatus(status: string) {
-  const normalized: LaneStatus =
-    status === "pass" || status === "fail" || status === "skip"
-      ? status
-      : "fail";
-
-  return normalized;
+function errorName<T>(error: T) {
+  try {
+    const name = error instanceof Error ? error.name : null;
+    return typeof name === "string" ? name : "Error";
+  } catch {
+    return "Error";
+  }
 }
 
-/** 读取验证异常的消息，兼容非 Error 抛出值。 */
+/** 诊断不能因异常对象的属性访问或字符串转换而再次抛出。 */
 export function messageOf<T>(error: T) {
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = error.message;
-
-    if (message !== undefined && message !== null) {
-      return String(message);
+  try {
+    if (typeof error === "object" && error !== null && "message" in error) {
+      return String(error.message ?? error);
     }
+    return String(error);
+  } catch {
+    return "unreadable error";
   }
-
-  return String(error);
 }

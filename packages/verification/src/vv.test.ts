@@ -1313,6 +1313,196 @@ describe("lane taxonomy", () => {
     expect(crashingLane?.findings[0]?.code).toBe("lane-crashed");
   });
 
+  it("uses one reading of the lane body for validation, telemetry and totals", async () => {
+    let reads = 0;
+    let severityReads = 0;
+    const run = await runLaneSet(
+      [
+        {
+          id: "test/once",
+          label: "once",
+          category: "test",
+          run: () => ({
+            status: "pass",
+            get summary() {
+              if (++reads > 1) {
+                throw new Error("summary read twice");
+              }
+              return { cases: 3, skipped: 1, coverageOk: true };
+            },
+            findings: [
+              {
+                get severity() {
+                  return ++severityReads === 1
+                    ? ("warn" as const)
+                    : ("error" as const);
+                },
+                code: "advisory",
+                message: "note",
+                file: "input.ts",
+              },
+            ],
+          }),
+        },
+      ],
+      { config: { test: { fuzz: { seed: 17 } } } }
+    );
+
+    expect(run.lanes[0]).toMatchObject({
+      status: "pass",
+      summary: { cases: 3, skipped: 1, coverageOk: true },
+      findings: [{ severity: "warn", file: "input.ts" }],
+    });
+    expect(run.telemetry[0]).toMatchObject({
+      cases: 3,
+      skipped: 1,
+      coverage: true,
+      seed: 17,
+    });
+    expect(run.summary.findings).toEqual({ error: 0, warn: 1, info: 0 });
+    expect([reads, severityReads]).toEqual([1, 1]);
+  });
+
+  it("does not promote a failing status on a later read", async () => {
+    let reads = 0;
+    const result = await runLane(
+      {
+        id: "test/unstable",
+        label: "unstable",
+        category: "test",
+        run: () => ({
+          get status() {
+            return ++reads === 1 ? "fail" : "pass";
+          },
+        }),
+      },
+      {}
+    );
+
+    expect(result.status).toBe("fail");
+    expect(reads).toBe(1);
+  });
+
+  it("isolates unreadable summary fields and still runs the next lane", async () => {
+    const healthy = {
+      id: "test/healthy",
+      label: "healthy",
+      category: "test",
+      run: () => ({ status: "pass", summary: { cases: 2 } }),
+    };
+    const broken = ["cases", "skipped", "coverageOk"].map((field) => ({
+      ...healthy,
+      id: `test/${field}`,
+      run: () => ({
+        status: "pass",
+        summary: Object.defineProperty({}, field, {
+          enumerable: true,
+          get() {
+            throw new Error(`cannot read ${field}`);
+          },
+        }),
+      }),
+    }));
+    const run = await runLaneSet([...broken, healthy], {});
+
+    expect(run.summary).toMatchObject({ failed: 3, passed: 1 });
+
+    for (const lane of run.lanes.slice(0, 3)) {
+      expect(lane).toMatchObject({
+        status: "fail",
+        findings: [
+          {
+            code: "lane-invalid-result",
+            message: expect.stringContaining("cannot read"),
+          },
+        ],
+        telemetry: { cases: 0, coverage: null },
+      });
+    }
+
+    expect(run.telemetry[3]).toMatchObject({ laneId: healthy.id, cases: 2 });
+  });
+
+  it("records a seed read failure without retrying it or losing the next lane", async () => {
+    let reads = 0;
+    const ctx = {
+      config: {
+        test: {
+          fuzz: {
+            get seed() {
+              if (++reads === 1) {
+                throw new Error("seed unavailable");
+              }
+              return 19;
+            },
+          },
+        },
+      },
+    };
+    const run = await runLaneSet(
+      ["first", "next"].map((id) => ({
+        id,
+        label: id,
+        category: "test",
+        run: () => ({ status: "pass", summary: { cases: 2 } }),
+      })),
+      ctx
+    );
+
+    expect(run.lanes[0]).toMatchObject({
+      status: "fail",
+      findings: [{ code: "lane-crashed", message: "seed unavailable" }],
+      telemetry: { seed: null, cases: 0 },
+    });
+    expect(run.lanes[1]).toMatchObject({
+      status: "pass",
+      telemetry: { seed: 19, cases: 2 },
+    });
+    expect(reads).toBe(2);
+  });
+
+  it("keeps crash and invalid-result diagnostics when the thrown error is unreadable", async () => {
+    const unreadable = new Error("original");
+    Object.defineProperty(unreadable, "message", {
+      get() {
+        throw new Error("message unavailable");
+      },
+    });
+    const crash = {
+      id: "test/crash",
+      label: "crash",
+      category: "test",
+      run: () => {
+        throw unreadable;
+      },
+    };
+    const run = await runLaneSet(
+      [
+        crash,
+        {
+          ...crash,
+          id: "test/result",
+          run: () =>
+            Object.defineProperty({ status: "pass" }, "status", {
+              get: crash.run,
+            }),
+        },
+        { ...crash, id: "test/healthy", run: () => ({ status: "pass" }) },
+      ],
+      {}
+    );
+
+    expect(run.summary).toMatchObject({ failed: 2, passed: 1 });
+    expect(run.lanes[0]).toMatchObject({
+      findings: [{ code: "lane-crashed", message: "unreadable error" }],
+      error: { name: "Error", message: "unreadable error" },
+    });
+    expect(run.lanes[1]?.findings[0]).toMatchObject({
+      code: "lane-invalid-result",
+      message: "lane result access threw: unreadable error",
+    });
+  });
+
   it("normalizes a single lane result", async () => {
     const lane = await runLane(
       {
