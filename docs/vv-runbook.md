@@ -111,6 +111,7 @@
 - **先排查计划**：`tier-invalid-test-selection` 表示选择中混入非测试文件；检查发现清单。`tier-plan-invalid` 指向与注册定义不符的 `evidence.field` 或未通过的计划。保留原始变更，重新调用 `resolveTierPlan()`，不要手改 lane 列表或关闭覆盖率。计划无效时，不汇总提交的执行记录。
 - **再核对执行**：`validateTierRun()` 要求所选 lane 全部通过且有 case，拒绝重复或未选中的结果和遥测、缺失 / 失败 / skip lane、缺失 seed / RSS、非法数值和不通过的汇总覆盖率。要求覆盖率的 tier 中，每条 lane 的 `coverage` 必须为 `true`。
 - **区分失败与矛盾**：`tier-lane-failed` 表示 lane 未通过；`tier-lane-result-invalid` 表示它自称通过，但结果结构或诊断不符。按 `file` 定位 lane，核对 `summary`、`findings`、`checks` 和 `error`。`tier-coverage-failed` 时从原始 checker 结果检查 `ok` 是否是布尔值、诊断列表是否完整；字符串 `"false"` 不是通过证据。
+- **定位遥测分歧**：`tier-telemetry-mismatch` 的 `file` 是 lane ID。先按 ID 找到 `run.telemetry` 中的记录，再看 `evidence.source`：`result` 表示与耗时或摘要冲突，`embedded` 表示与 `lane.telemetry` 冲突。按 `evidence.field` 核对原值。例如 `cases: 0, tests: 2` 仍是零次执行。修复采集逻辑后重跑，不要覆盖旧记录或重新采样 RSS。
 - **本地汇总顺序**：保留 `checkCoverageEvidence()` 的结果 `coverage`，执行 `validateTierRun()` 和 `evaluatePeriodicMutationRun()` 得到 `tier` 与 `periodic`。在同一进程、写出 JSON 之前，用下面的方式校验。**尚未接入 CI 或 `vv`**。
 
   ```ts

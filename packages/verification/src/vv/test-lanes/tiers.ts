@@ -7,7 +7,11 @@ import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 
 import { createReportSnapshots } from "../harness/report-snapshots.js";
 import { compareText, stableStringify } from "../harness/stable.js";
-import { invalidLaneBodyReason, isLaneFindingList } from "../lanes.js";
+import {
+  invalidLaneBodyReason,
+  isLaneFindingList,
+  laneCaseCount,
+} from "../lanes.js";
 import type { LaneFinding, LaneResult, LaneTelemetry } from "../lanes.js";
 import { getTrustedPeriodicMutationReportSnapshot } from "../mutations/periodic.js";
 import type { PeriodicMutationReport } from "../mutations/periodic.js";
@@ -606,6 +610,50 @@ function isFiniteNonNegativeInteger(value: number) {
   return isFiniteNonNegativeNumber(value) && Number.isInteger(value);
 }
 
+function validLaneCoverage(
+  value: JsonSerializable | undefined,
+  required: boolean
+) {
+  return required
+    ? value === true
+    : value === null || typeof value === "boolean";
+}
+
+const RESULT_FIELDS = ["durationMs", "cases", "skipped", "coverage"] as const;
+const TELEMETRY_FIELDS = [
+  "laneId",
+  ...RESULT_FIELDS,
+  "seed",
+  "rssBytes",
+] as const;
+
+/** 只比较本次运行已记录的值，不重新采样 RSS 或从当前环境推断 seed。 */
+function telemetryMismatch(lane: LaneResult, telemetry: LaneTelemetry) {
+  const { summary, telemetry: embedded } = lane;
+  const expected = {
+    durationMs: lane.durationMs,
+    cases: laneCaseCount(summary),
+    skipped: summary.skipped === undefined ? 0 : summary.skipped,
+    coverage: summary.coverageOk,
+  };
+  for (const field of RESULT_FIELDS) {
+    if (field === "coverage" && expected.coverage === undefined) {
+      continue;
+    }
+    if (expected[field] !== telemetry[field]) {
+      return { source: "result", field };
+    }
+  }
+  if (embedded !== undefined && embedded !== telemetry) {
+    for (const field of TELEMETRY_FIELDS) {
+      if (embedded?.[field] !== telemetry[field]) {
+        return { source: "embedded", field };
+      }
+    }
+  }
+  return null;
+}
+
 function validateTierCoverage(
   plan: TierPlan,
   coverage: TierCoverageEvidence | null | undefined,
@@ -784,11 +832,23 @@ export function validateTierRun(
       continue;
     }
 
-    if (plan.coverageRequired && telemetry.coverage !== true) {
+    const mismatch =
+      lane.status === "pass" ? telemetryMismatch(lane, telemetry) : null;
+    if (mismatch) {
+      findings.push({
+        severity: "error",
+        code: "tier-telemetry-mismatch",
+        message: `selected lane ${laneId} disagrees with ${mismatch.source} telemetry for ${mismatch.field}`,
+        file: laneId,
+        evidence: mismatch,
+      });
+    }
+
+    if (!validLaneCoverage(telemetry.coverage, plan.coverageRequired)) {
       findings.push({
         severity: "error",
         code: "tier-coverage-telemetry-invalid",
-        message: `selected lane ${laneId} emitted no passing coverage telemetry`,
+        message: `selected lane ${laneId} emitted invalid coverage telemetry`,
         file: laneId,
         evidence: { field: "coverage", value: telemetry.coverage },
       });
@@ -1018,9 +1078,7 @@ function isValidTierLaneTelemetry(
     entry.cases > 0 &&
     isNonNegativeIntegerValue(entry.skipped) &&
     (entry.seed === null ? !seedLane : isNonNegativeIntegerValue(entry.seed)) &&
-    (coverageRequired
-      ? entry.coverage === true
-      : entry.coverage === null || typeof entry.coverage === "boolean") &&
+    validLaneCoverage(entry.coverage, coverageRequired) &&
     isNonNegativeIntegerValue(entry.rssBytes) &&
     entry.rssBytes > 0
   );

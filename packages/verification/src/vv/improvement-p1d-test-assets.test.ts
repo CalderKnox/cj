@@ -1234,6 +1234,115 @@ describe("tier planning and telemetry", () => {
     );
   });
 
+  it("matches runner counts by priority and accepts reordered, copied telemetry", async () => {
+    const plan = resolveTierPlan({ tier: "fast-smoke" });
+    for (const key of ["cases", "programs", "tests", "checked", "executed"]) {
+      const run = await runLaneSet(
+        plan.lanes.map((id) => ({
+          id,
+          label: id,
+          category: "test",
+          run: () => ({
+            status: "pass",
+            summary: { executed: 9, [key]: 3, skipped: 1, coverageOk: false },
+          }),
+        })),
+        {}
+      );
+      const telemetry = run.telemetry
+        .toReversed()
+        .map((entry) => ({ ...entry }));
+      const report = validateTierRun(plan, { ...run, telemetry });
+
+      expect(report.ok, key).toBe(true);
+      expect(report.summary.cases, key).toBe(plan.lanes.length * 3);
+    }
+  });
+
+  it("rejects independent telemetry contradicting lane timing or summary", () => {
+    const plan = resolveTierPlan({ tier: "fast-smoke" });
+    const run = fullRun(plan);
+    const first = run.lanes[0];
+    if (!first) {
+      throw new Error("missing smoke lane");
+    }
+    for (const [field, patch] of [
+      ["durationMs", { durationMs: 1.25 }],
+      ["cases", { summary: { cases: 0, tests: 2 } }],
+      ["cases", { summary: { programs: 3 } }],
+      ["cases", { summary: {} }],
+      ["skipped", { summary: { cases: 2, skipped: 1 } }],
+      ["coverage", { summary: { cases: 2, coverageOk: false } }],
+    ] as const) {
+      const lanes = [{ ...first, ...patch }, ...run.lanes.slice(1)];
+      const report = validateTierRun(plan, { ...run, lanes });
+
+      expect(report.ok, field).toBe(false);
+      expect(report.findings).toContainEqual(
+        expect.objectContaining({
+          code: "tier-telemetry-mismatch",
+          file: first.id,
+          evidence: { source: "result", field },
+        })
+      );
+    }
+  });
+
+  it("checks every embedded telemetry field without requiring object identity", () => {
+    const plan = resolveTierPlan({ tier: "fast-smoke" });
+    const run = fullRun(plan);
+    const first = run.lanes[0];
+    if (!first) {
+      throw new Error("missing smoke lane");
+    }
+    const changes: LaneTelemetry = {
+      laneId: "test/other",
+      durationMs: 1.5,
+      cases: 3,
+      skipped: 1,
+      coverage: false,
+      seed: 8,
+      rssBytes: 2048,
+    };
+    for (const [field, value] of Object.entries(changes)) {
+      const telemetry = { ...telemetryFor(first.id), [field]: value };
+      const lanes = [{ ...first, telemetry }, ...run.lanes.slice(1)];
+      const report = validateTierRun(plan, { ...run, lanes });
+
+      expect(report.ok, field).toBe(false);
+      expect(report.findings).toContainEqual(
+        expect.objectContaining({
+          code: "tier-telemetry-mismatch",
+          file: first.id,
+          evidence: { source: "embedded", field },
+        })
+      );
+    }
+  });
+
+  it("accepts fractional timings but not non-boolean smoke coverage", () => {
+    const plan = resolveTierPlan({ tier: "fast-smoke" });
+    const run = fullRun(plan);
+    const lanes = run.lanes.map((lane) => ({ ...lane, durationMs: 0.125 }));
+    const telemetry = run.telemetry.map((entry) => ({
+      ...entry,
+      durationMs: 0.125,
+      coverage: null,
+    }));
+
+    expect(validateTierRun(plan, { ...run, lanes, telemetry }).ok).toBe(true);
+
+    for (const entry of telemetry) {
+      Reflect.set(entry, "coverage", "true");
+    }
+    const report = validateTierRun(plan, { ...run, lanes, telemetry });
+
+    expect(report.ok).toBe(false);
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({ code: "tier-coverage-telemetry-invalid" })
+    );
+  });
+
   it("rejects NaN, infinite, fractional and negative tier telemetry", () => {
     const plan = resolveTierPlan({ tier: "fast-smoke" });
     const targetLane = plan.lanes[0] ?? "";

@@ -24,7 +24,7 @@
 | 文档导航 | 新增 [`docs/README.md`](docs/README.md) 作为跨主题目录，并在 README、贡献指南与 GitHub 自动化契约中引用同一入口 | 先读文档总览，再按目标进入 CLI、架构或 V&V 文档 |
 | 文档一致性 | `docs:check` 集中运行文档链接、脚本、CLI 示例与状态登记检查 | 修改 Markdown 后运行 `pnpm docs:check` |
 | changed-file 映射 | 测试路径统一裁剪空白、转换 Windows 分隔符并去掉 `./`；精确路径、分隔符明确的主干和有边界的源码 token 才能命中，拒绝 `target` → `targeted` 这类子串误匹配；直接变更的测试文件必须属于发现集合；部分变更无法映射时拒绝整份计划并保留 `unmappedFiles` 证据 | 变更测试选择逻辑时运行 P1-D 定向测试；拒绝后由调用方明确选择 `full-vv`，不会由 selector 静默替换 |
-| tier 原始证据 | `validateTierRun()` 在汇总前拒绝重复或未选中的 lane result / telemetry，并保留首条记录用于诊断，避免后来的成功记录或额外 lane 记录覆盖、污染先前证据 | 发生重复或未选中记录时整份 tier report 失败；排查原始 lane 结果与遥测来源 |
+| tier 原始证据 | 每条选中 lane 的结果和遥测须一一对应。耗时、case 数、跳过数、已声明的覆盖标记和内嵌遥测必须一致；额外或重复记录不能覆盖首条证据 | `tier-telemetry-mismatch` 用 `file` 标识 lane，用 `evidence.source` 和 `evidence.field` 指出冲突位置 |
 | coverage-required lane 遥测 | coverage-required tier 的每条选中 lane 必须报告 `coverage: true`；缺失（`null`）或 `false` 均在 live tier validator 与序列化 P1-D gate 拒绝 | 发生 `tier-coverage-telemetry-invalid` 或 `p1d-tier-report-invalid` 时排查 lane summary 的 coverage 生成与报告序列化 |
 | periodic mutation 摘要 | P1-D periodic gate 对通过声明执行 full-kill 一致性校验：拒绝非空 escaped / invalidOriginals / infrastructureFailures / notExecuted、非 1 kill-rate、缺失或矛盾的分类计数 | 发生摘要矛盾时整份 P1-D bundle 失败；排查 mutation 原始运行分类与汇总生成路径 |
 | 通过声明 | 执行器、分层校验和 P1-D 报告共用 finding 规则。`pass` 不能携带异常或错误；覆盖率通过必须是布尔值 `true`，且与诊断一致 | 遇到 `tier-lane-result-invalid` 或 `tier-coverage-failed` 时，核对原始结果，不能只修改状态字段 |

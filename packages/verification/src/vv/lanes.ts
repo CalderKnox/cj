@@ -170,6 +170,17 @@ const CASE_KEYS = [
   "executed",
 ] as const;
 
+/** 运行器与分层校验共享计数优先级；显式零次执行不能回退到其他计数。 */
+export function laneCaseCount(summary: LaneSummary) {
+  for (const key of CASE_KEYS) {
+    const value = summary[key];
+    if (isNonNegativeNumber(value)) {
+      return value;
+    }
+  }
+  return 0;
+}
+
 /** 为一条 lane 结果收集统一遥测；缺失的 seed / coverage 记录为 null。 */
 export function createLaneTelemetry(
   laneId: string,
@@ -178,30 +189,14 @@ export function createLaneTelemetry(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- lane contexts are heterogeneous; only optional config seed is read
   ctx?: unknown
 ) {
-  let cases = 0;
-
-  for (const key of CASE_KEYS) {
-    const value = summary[key];
-
-    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
-      cases = value;
-      break;
-    }
-  }
-
   const skippedValue = summary.skipped;
   const coverageValue = summary.coverageOk;
   const telemetry: LaneTelemetry = {
     laneId,
     durationMs,
     seed: extractContextSeed(ctx),
-    cases,
-    skipped:
-      typeof skippedValue === "number" &&
-      Number.isFinite(skippedValue) &&
-      skippedValue >= 0
-        ? skippedValue
-        : 0,
+    cases: laneCaseCount(summary),
+    skipped: isNonNegativeNumber(skippedValue) ? skippedValue : 0,
     coverage: typeof coverageValue === "boolean" ? coverageValue : null,
     rssBytes: sampleRssBytes(),
   };
