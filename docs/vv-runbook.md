@@ -118,10 +118,17 @@
 
 ### 7.1 计划与执行
 
-- 分层定义在 `packages/verification/src/vv/test-lanes/tiers.ts`：`fast-smoke`、`changed-file`、`full-vv`、`nightly-real-corpus`。
-- `selectChangedTestFiles()` 统一裁剪空白、转换 Windows 分隔符、去掉 `./` 并拒绝绝对路径 / `..` 逃逸，只接受精确发现路径、分隔符明确的文件名主干（`-` / `_` / `.`）和有边界的源码 token；直接变更的测试文件必须属于发现集合。
-- `resolveTierPlan()` 对 changed-file 计划逐项检查映射：全量未命中报告 `tier-no-changed-tests`，部分未命中报告 `tier-unmapped-changes` 并清空执行列表。候选 helper 不会自动回退或执行 `full-vv`；调用方在拒绝后必须明确选择完整运行。
-- **先排查路径**：`tier-invalid-changed-selection` 查 `evidence.changedFiles`，`tier-invalid-test-selection` 查 `evidence.testFiles`。从仓库根目录重新生成相对路径，排除绝对路径、盘符和 `..`；测试文件还须以 `.test.ts` 结尾。不要只删掉报错的变更再运行：其他文件命中测试不能证明这项变更已覆盖。
+**先查输入清单，不要用候选测试的数量判断覆盖是否完整。** 按[分层选择规则](verification-validation.md#从变更清单到执行证据)选择 tier，使用 `resolveTierPlan()` 生成可执行计划。`selectChangedTestFiles()` 只能帮助排查候选匹配。
+
+| 首个诊断 | 检查什么 | 如何恢复 |
+| --- | --- | --- |
+| `tier-invalid-test-selection` | `evidence.testFiles`，包括未命中的非测试文件 | 重新生成只含仓库相对 `.test.ts` 路径的发现清单 |
+| `tier-invalid-changed-selection` | `evidence.changedFiles`，包括空白、绝对路径、盘符或 `..` | 从仓库根目录重新生成完整变更清单，不要只删掉报错项 |
+| `tier-empty-changed-files` / `tier-no-changed-tests` | 变更范围是否为空，路径或源码标记能否命中测试 | 复核变更来源、发现路径和匹配边界 |
+| `tier-unmapped-changes` | `evidence.unmappedFiles` 中每个遗漏项 | 补齐映射，或显式选择 `full-vv`；失败计划没有可执行测试 |
+
+前两类诊断中的路径列表会排序。`""` 表示路径裁剪后为空；`null` 表示清单本身无法完整读取。此时应检查缺项、非字符串值或读取时抛错的属性，不能把已读前缀当成全部输入。
+
 - **再核对计划**：`tier-plan-invalid` 的 `evidence.field` 指向不合规字段。先查原始计划的 `findings`，再核对注册策略和列表是否缺项。保留原始变更，重新调用 `resolveTierPlan()`。计划被拒时 `summary.total` 为 0，不表示没有必跑项。校验通过后改写原计划也不会改变[本次验收范围](verification-validation.md#哪份计划决定验收范围)。
 - **再核对执行**：`validateTierRun()` 要求所选 lane 全部通过且有 case，拒绝重复或未选中的结果和遥测、缺失 / 失败 / skip lane、缺失 seed / RSS、非法数值和不通过的汇总覆盖率。要求覆盖率的 tier 中，每条 lane 的 `coverage` 必须为 `true`。
 - **解释计数**：先看 `report.ok`，再按 `file` 定位 lane。`tier-lane-failed` 和 `tier-lane-skipped` 分别表示有效的失败和跳过记录。`tier-lane-result-invalid` 表示结果体无法读取或不符合契约，即使自报 `pass` 或 `skip` 也计入 `failed`。检查 `status`、`summary`、`findings`、`checks` 和 `error`。若三项计数之和小于 `total`，先查 `tier-lane-not-run`。

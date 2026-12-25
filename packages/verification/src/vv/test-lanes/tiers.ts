@@ -243,20 +243,29 @@ function containsToken(text: string, token: string, kind: "stem" | "source") {
   return false;
 }
 
-/** 同一次读取同时产生候选与拒绝证据，避免两次遍历看到不同的输入。 */
-function classifyRepoPaths(paths: readonly string[]) {
+/** 变更清单允许任意仓库文件；只有测试文件才能参与候选匹配或被读取。 */
+function classifyRepoPaths(
+  kind: "change" | "test",
+  paths: readonly string[] = []
+) {
   const valid = new Set<string>();
+  const files = readSelection(paths);
+  if (!files) return { ok: false, valid, invalid: null };
+
   const invalid: string[] = [];
-  for (const file of paths) {
-    if (typeof file !== "string" || file.trim() === "") continue;
+  for (const file of files) {
     const normalized = normalizeRepoPath(file);
-    if (normalized) {
+    if (normalized && (kind === "change" || isTestFile(normalized))) {
       valid.add(normalized);
     } else {
       invalid.push(file.trim());
     }
   }
-  return { valid, invalid: invalid.sort(compareText) };
+  return {
+    ok: invalid.length === 0,
+    valid,
+    invalid: invalid.sort(compareText),
+  };
 }
 
 function mapChangedTests(
@@ -313,8 +322,8 @@ export function selectChangedTestFiles(
   options: { readonly repoRoot?: string } = {}
 ) {
   return mapChangedTests(
-    classifyRepoPaths(changedFiles).valid,
-    classifyRepoPaths(discoveredTestFiles).valid,
+    classifyRepoPaths("change", changedFiles).valid,
+    classifyRepoPaths("test", discoveredTestFiles).valid,
     options.repoRoot
   ).testFiles;
 }
@@ -411,23 +420,21 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
   }
 
   const findings = validateDefinition(definition);
-  const { valid: discovered, invalid: invalidDiscovered } = classifyRepoPaths(
-    input.discoveredTestFiles ?? []
-  );
-  if (invalidDiscovered.length > 0) {
+  const discovery = classifyRepoPaths("test", input.discoveredTestFiles);
+  if (!discovery.ok) {
     findings.push({
       severity: "error",
       code: "tier-invalid-test-selection",
-      message: `tier ${definition.tier} received non-repository-relative test paths`,
-      evidence: { testFiles: invalidDiscovered },
+      message: `tier ${definition.tier} requires a complete list of repository-relative .test.ts paths`,
+      evidence: { testFiles: discovery.invalid },
     });
   }
   let testFiles: readonly string[] = [];
 
   if (definition.testFiles === "all") {
-    testFiles = [...discovered].sort(compareText);
+    testFiles = [...discovery.valid].sort(compareText);
 
-    if (testFiles.length === 0) {
+    if (discovery.ok && testFiles.length === 0) {
       findings.push({
         severity: "error",
         code: "tier-empty-test-selection",
@@ -435,24 +442,26 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
       });
     }
   } else if (definition.testFiles === "changed") {
-    const { valid: changedFiles, invalid: invalidChanged } = classifyRepoPaths(
-      input.changedFiles ?? []
-    );
-    if (invalidChanged.length > 0) {
+    const changes = classifyRepoPaths("change", input.changedFiles);
+    if (!changes.ok) {
       findings.push({
         severity: "error",
         code: "tier-invalid-changed-selection",
-        message: `tier ${definition.tier} received non-repository-relative changed paths`,
-        evidence: { changedFiles: invalidChanged },
+        message: `tier ${definition.tier} requires a complete list of repository-relative changed paths`,
+        evidence: { changedFiles: changes.invalid },
       });
-    } else if (changedFiles.size === 0) {
+    } else if (changes.valid.size === 0) {
       findings.push({
         severity: "error",
         code: "tier-empty-changed-files",
         message: `tier ${definition.tier} requires at least one changed file`,
       });
-    } else if (invalidDiscovered.length === 0) {
-      const mapping = mapChangedTests(changedFiles, discovered, input.repoRoot);
+    } else if (discovery.ok) {
+      const mapping = mapChangedTests(
+        changes.valid,
+        discovery.valid,
+        input.repoRoot
+      );
       testFiles = mapping.testFiles;
 
       if (testFiles.length === 0) {
@@ -460,7 +469,7 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
           severity: "error",
           code: "tier-no-changed-tests",
           message: `tier ${definition.tier} mapped changed files to no verification tests`,
-          evidence: { changedFiles: [...changedFiles].sort(compareText) },
+          evidence: { changedFiles: [...changes.valid].sort(compareText) },
         });
       } else if (mapping.unmappedFiles.length > 0) {
         findings.push({
@@ -535,17 +544,22 @@ function matchesSelection(
 
 /** 按初始长度复制自有元素，不允许缺项由原型或自定义迭代器补齐。 */
 function readSelection(values: readonly string[]) {
-  if (!Array.isArray(values)) return null;
-  const count = values.length;
-  if (!Number.isSafeInteger(count) || count < 0) return null;
-  const entries: string[] = [];
-  for (let index = 0; index < count; index++) {
-    if (!Object.hasOwn(values, index)) return null;
-    const entry = values[index];
-    if (typeof entry !== "string") return null;
-    entries.push(entry);
+  try {
+    if (!Array.isArray(values)) return null;
+    const count = values.length;
+    if (!Number.isSafeInteger(count) || count < 0) return null;
+    const entries: string[] = [];
+    for (let index = 0; index < count; index++) {
+      if (!Object.hasOwn(values, index)) return null;
+      const entry = values[index];
+      if (typeof entry !== "string") return null;
+      entries.push(entry);
+    }
+    return entries;
+  } catch {
+    // 不把读取异常前的前缀当作完整清单。
+    return null;
   }
-  return entries;
 }
 
 type TierRunPolicy = Pick<

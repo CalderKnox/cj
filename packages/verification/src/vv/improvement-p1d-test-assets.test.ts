@@ -834,6 +834,109 @@ describe("tier planning and telemetry", () => {
     );
   });
 
+  it("limits candidate matching to discovered test files", () => {
+    const repoRoot = makeTempDir();
+    fs.writeFileSync(path.join(repoRoot, "notes.md"), "target\n");
+    const changes = ["target.ts"];
+    const files = ["target.ts", "notes.md", "target.test.ts"];
+
+    expect(selectChangedTestFiles(changes, files, { repoRoot })).toEqual([
+      "target.test.ts",
+    ]);
+    expect(
+      resolveTierPlan({
+        tier: "changed-file",
+        changedFiles: changes,
+        discoveredTestFiles: ["target.test.ts"],
+        repoRoot,
+      })
+    ).toMatchObject({ ok: true, testFiles: ["target.test.ts"] });
+  });
+
+  it("rejects even unrelated non-tests before opening the repository", () => {
+    let reads = 0;
+    const plan = resolveTierPlan({
+      tier: "changed-file",
+      changedFiles: ["a.ts"],
+      discoveredTestFiles: ["z.md", ...discovered, " ./other.ts "],
+      get repoRoot() {
+        reads++;
+        return ".";
+      },
+    });
+
+    expect(plan).toMatchObject({
+      ok: false,
+      testFiles: [],
+      findings: [
+        {
+          code: "tier-invalid-test-selection",
+          evidence: { testFiles: ["./other.ts", "z.md"] },
+        },
+      ],
+    });
+    expect(reads).toBe(0);
+  });
+
+  it("does not drop blank or missing entries from otherwise matching path lists", () => {
+    for (const field of ["changedFiles", "discoveredTestFiles"] as const) {
+      const initial = field === "changedFiles" ? "a.ts" : "a.test.ts";
+      const code =
+        field === "changedFiles"
+          ? "tier-invalid-changed-selection"
+          : "tier-invalid-test-selection";
+      const sparse = [initial];
+      sparse.length = 2;
+      const shrinking = [initial, "unmapped.ts"];
+      Object.defineProperty(shrinking, 0, {
+        get() {
+          shrinking.length = 1;
+          return initial;
+        },
+      });
+      for (const paths of [[initial, "  "], sparse, shrinking]) {
+        const plan = resolveTierPlan({
+          tier: "changed-file",
+          changedFiles: ["a.ts"],
+          discoveredTestFiles: ["a.test.ts"],
+          [field]: paths,
+        });
+
+        expect(plan, field).toMatchObject({
+          ok: false,
+          testFiles: [],
+          findings: [{ code }],
+        });
+      }
+    }
+  });
+
+  it("marks a discovery list as unreadable rather than reporting a partial path", () => {
+    const unreadable = [...discovered];
+    Object.defineProperty(unreadable, 1, {
+      get() {
+        throw new Error("unavailable entry");
+      },
+    });
+    const malformed = [...discovered];
+    Reflect.set(malformed, 1, null);
+
+    for (const discoveredTestFiles of [unreadable, malformed]) {
+      expect(
+        resolveTierPlan({ tier: "full-vv", discoveredTestFiles })
+      ).toMatchObject({
+        ok: false,
+        testFiles: [],
+        findings: [
+          {
+            code: "tier-invalid-test-selection",
+            evidence: { testFiles: null },
+          },
+        ],
+      });
+    }
+  });
+
   it("rejects absolute and traversal test paths before repository reads", () => {
     const repoRoot = makeTempDir();
     const absoluteTest = path.join(repoRoot, "absolute.test.ts");

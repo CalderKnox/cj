@@ -534,10 +534,18 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 
 #### 从变更清单到执行证据
 
-- **覆盖率证据门禁**：`packages/verification/src/vv/test-lanes/coverage.ts` 为 `core`、`engine`、`analysis`、`restore`、`cj` 分别定义行 / 分支 / 函数 / 语句阈值，解析 V8 `coverage-summary.json` 与 Istanbul `coverage-final.json`；要求完整的逐包源码清单（inventory），拒绝部分 / 伪造 / 重复文件、越界路径、空清单与篡改总数，缺失、不支持 provider、畸形 / 空报告、关键包缺失、计数矛盾（`covered > total`）或任一指标低于阈值都失败关闭，全局总覆盖率不能掩盖单包分支缺口。`vitest.config.ts` 镜像同一组 glob 阈值并默认关闭 coverage，其 provider / include / thresholds 对象由结构化配置校验拒绝重复、未知、缺失或与策略不一致的声明；**当前 `@vitest/coverage-v8` devDependency 仍缺失**，`--coverage` 配置在依赖添加前不产生证据，coverage evidence gate 保持失败关闭，CI 接入为后续项。通过 `evaluateP1dReports()` 汇总时，coverage report 还必须逐字段匹配同一次 `checkCoverageEvidence()` 返回的受信内存结果；孤立构造的 `ok: true`、伪造 provider / kind / findings 或不存在的 evidence path 均不能通过。
-- **分层与选择规则**：`packages/verification/src/vv/test-lanes/tiers.ts` 定义 `fast-smoke`、`changed-file`、`full-vv` 与 `nightly-real-corpus`。`selectChangedTestFiles()` 先裁剪路径空白、转换 Windows 分隔符、去掉 `./` 并拒绝绝对路径 / `..` 逃逸，再按精确发现路径、分隔符明确的文件名主干（`-` / `_` / `.`）和有边界的源码 token 确定性映射受影响测试，避免 `target.ts` 误匹配 `targeted.test.ts` 或 `targeted` 标识符；直接变更的测试文件只有在发现集合中才会被选中。
-- **计划决定能否执行**：`resolveTierPlan()` 拒绝未知 tier、空 lane 和空选择。它一次读取每个路径，把规范化候选与非法路径分开。发现清单有非法路径时报告 `tier-invalid-test-selection`。只有 `changed-file` 读取变更清单；其中出现绝对路径、盘符、`..` 或 NUL 时，先报告 `tier-invalid-changed-selection` 和排序后的 `evidence.changedFiles`，不读取测试源码。
-- **映射不完整时不执行**：变更清单为空、全部未命中、部分未命中分别报告 `tier-empty-changed-files`、`tier-no-changed-tests`、`tier-unmapped-changes`，部分未命中时保留排序后的 `unmappedFiles`。任何失败计划均返回空 `testFiles`。`selectChangedTestFiles()` 只返回候选并集；需要 `full-vv` 时由调用方明确选择。
+**先验证整份清单，再匹配测试。** `resolveTierPlan()` 决定计划能否执行，`selectChangedTestFiles()` 只返回候选并集。候选非空不能证明每项变更都有对应测试。`packages/verification/src/vv/test-lanes/tiers.ts` 定义以下四种范围：
+
+| tier                  | 选择依据                           | 覆盖率要求 |
+| --------------------- | ---------------------------------- | ---------- |
+| `fast-smoke`          | 注册表中的固定测试                 | 可选       |
+| `changed-file`        | 发现清单中覆盖全部变更的测试       | 必需       |
+| `full-vv`             | 发现清单中的全部测试               | 必需       |
+| `nightly-real-corpus` | 全部测试，并要求真实语料和夜间标记 | 必需       |
+
+1. **检查输入。** 发现清单只接受仓库相对的 `.test.ts` 文件；只有 `changed-file` 读取变更清单，其中可包含源码等非测试文件。两类路径都裁剪首尾空白、统一分隔符并去掉 `./`，拒绝空白、绝对路径、盘符、`..` 路径段与 NUL。任一清单缺项或含无效路径时，计划在读取测试源码前失败，分别报告 `tier-invalid-test-selection` 或 `tier-invalid-changed-selection`。
+2. **匹配候选。** 直接变更的测试必须精确命中发现路径。其他变更按有分隔符（`-` / `_` / `.`）的文件名主干或有边界的源码 token 匹配，`target.ts` 不匹配 `targeted.test.ts` 或 `targeted` 标识符。候选匹配不读取非测试文件。
+3. **核对完整性。** 变更清单为空、全部未命中、部分未命中分别报告 `tier-empty-changed-files`、`tier-no-changed-tests`、`tier-unmapped-changes`。部分未命中时保留排序后的 `unmappedFiles`。任何失败计划均返回空 `testFiles`，不自动回退到 `full-vv`。
 
 #### 哪份计划决定验收范围
 
@@ -562,6 +570,14 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 | 声称通过却含错误、`ok` 不是布尔值，或诊断格式无效 | `false` | `tier-coverage-failed` | `tier-coverage-failed` |
 
 `readLaneFindings()` 按初始长度逐项读取自有元素。列表中途缩短导致未读项消失，或用原型上的值填补空位，都视为无效。覆盖率判定与失败报告复用同一份浅快照，避免第二次读取把错误降为警告或丢失诊断代码。嵌套的 `detail` 和 `evidence` 仍由生产者负责。
+
+**从原始覆盖率到受信报告，还须通过三项检查：**
+
+- **完整性。** `packages/verification/src/vv/test-lanes/coverage.ts` 对照逐包源码清单解析 V8 `coverage-summary.json` 或 Istanbul `coverage-final.json`。缺失或不支持的 provider、空报告、缺包、伪造或重复文件、越界路径、错误总数及 `covered > total` 均不通过。
+- **逐包达标。** `core`、`engine`、`analysis`、`restore`、`cj` 分别检查行、分支、函数和语句阈值。全局平均值不能抵消单包缺口。`vitest.config.ts` 镜像同一组 glob 阈值；配置校验拒绝 provider / include / thresholds 中重复、未知、缺失或不符合策略的声明。
+- **来源一致。** `evaluateP1dReports()` 逐字段核对同次 `checkCoverageEvidence()` 返回的受信结果。仅有 `ok: true`、伪造的 provider / kind / findings 或不存在的证据路径均不足以通过。
+
+**当前限制：** 覆盖率默认关闭，仍缺少 `@vitest/coverage-v8` 开发依赖。仅设置 `--coverage` 不能产生所需证据，要求覆盖率的 tier 仍会拒绝缺失证据。该汇总尚未接入 CI。
 
 #### lane 结果与报告要满足什么条件
 

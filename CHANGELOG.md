@@ -33,7 +33,7 @@
 
 **先确定必跑范围，再判断运行证据是否足够。** `validateTierRun()` 按[已核对的计划](docs/verification-validation.md#哪份计划决定验收范围)验收，避免读取运行记录时清空 lane 列表、取消必需的覆盖率或丢失原始计划诊断。P1-D 汇总只校验调用方指定的报告，尚未接入 `pnpm vv` 或 CI；它不证明原始输入真实或三份报告来自同一批执行。
 
-1. **计划覆盖全部变更。** `changed-file` 统一处理首尾空白、Windows 分隔符和 `./`，拒绝绝对路径、盘符与 `..` 路径段。`tier-invalid-changed-selection` 指向 `evidence.changedFiles`，`tier-invalid-test-selection` 指向测试清单。只有精确的发现路径、带分隔符的文件名主干或有边界的源码标记才能命中；`target` 不匹配 `targeted`。直接变更的测试必须在发现清单内。部分未命中时保留 `unmappedFiles` 并返回空执行列表，不自动改跑 `full-vv`。
+1. **先验证清单，再选择测试。** 发现清单只接受仓库相对的 `.test.ts` 文件。非测试文件不再参与候选匹配，即使未命中，也会让计划在读取源码前失败。变更和测试清单中的空白路径、缺项或不可读项不再被静默跳过。`changed-file` 仍要求每项变更都有对应测试；失败时清空执行列表，不自动改跑 `full-vv`。见[诊断与恢复步骤](docs/vv-runbook.md#71-计划与执行)。
 2. **lane 裁决与计数使用同一份结果。** `validateTierRun()` 按首次读取的结果 ID 配对，按已校验的状态计数。无效结果计入 `failed`，不再把自报的 `pass` 或 `skip` 计入通过或跳过。缺失、重复、未选中的记录和遥测不一致仍会让 tier 失败。需要覆盖率时，每条 lane 必须报告 `coverage: true`。排查见[计划与执行](docs/vv-runbook.md#71-计划与执行)。
 3. **报告可追溯到生产者。** 调用 `evaluateP1dReports()` 时，`trustedTierReport` 与 `trustedPeriodicReport` 必须是同一进程内保留的原件，内容与生成时快照一致；`coverageEvidence` 按字段匹配 `checkCoverageEvidence()` 的结果。周期变异报告宣称全部检出时，两种检出率都须为 1，分类计数须与非零总数一致，且不能有漏检、无效原版、基础设施失败或未执行项。
 4. **覆盖率裁决与失败原因取自同一份诊断。** `validateTierRun()` 不再回读原始 finding，避免把错误降为警告或丢失诊断代码。列表缺项或读取中途丢失未读项时拒绝通过。`fast-smoke` 仍可在未要求覆盖率时通过，详见[判定表](docs/verification-validation.md#覆盖率如何影响裁决)。
