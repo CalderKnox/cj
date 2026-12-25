@@ -88,7 +88,8 @@
 | 证据校验失败 | manifest、`payloadHash`、`chainHash`、`configHash` / `corpusHash`、阶段顺序；本批应使用 `verifyEvidenceDir` / `verifyEngineReport` 与共享 `.github/scripts/verify-evidence-run.mjs`，并查看 `aborted.json` 与备份状态；若 finding 或脚本信息指向 `confirm.chain`，核对 `05-confirm.json` 是否存在与重算 genesis、`detect → test → verify → evaluate` 四步及确认前链头完全一致 | 不手工改 JSON 或拼接其他运行产物；不把未签名哈希链当作真实性证明，也不通过重算外层 envelope 隐藏缺失或陈旧的确认链 |
 | 工作树 / git 绑定失败 | 是否 dirty、提交是否变化、`available`、读取问题条目 | 不要把旧证据重绑到新工作树 |
 | 工具或配置错误 | 退出码 `2`、参数、配置文件、二进制版本；非 Linux x86_64 的 `open-ontologies` 需设置 `OPEN_ONTOLOGIES_BIN` | 不猜测成功，不绕过必选阶段 |
-| 覆盖率 / 分层 / 遥测失败 | `coverage-evidence-missing`、`coverage-threshold`、`tier-*`、缺失 seed / RSS / lane coverage；coverage-required tier 的 lane coverage 必须为 `true`；P1-D unified evaluator 还要求 coverage report 与同一次 `checkCoverageEvidence()` 受信结果完全一致；确认 `@vitest/coverage-v8` 是否安装 | 不伪造覆盖率、不删除 seed matrix、不把孤立的 `ok: true` report 或失败重试改成通过 |
+| 覆盖率 / 分层 / 遥测失败 | `coverage-evidence-missing`、`coverage-threshold`、`tier-*`、缺失 seed / RSS / lane coverage；coverage-required tier 的 lane coverage 必须为 `true`；确认 `@vitest/coverage-v8` 是否安装 | 不伪造覆盖率、不删除 seed matrix、不将失败重试改为通过 |
+| 本地 P1-D 报告被拒绝 | 遇到 `p1d-tier-report-invalid`、`p1d-coverage-report-invalid` 或 `p1d-periodic-report-invalid`，先按 message 检查结构和计数，再按 §7 核对原件和快照 | 不用复制、从 JSON 还原或手工修改的 tier / periodic 报告代替原件 |
 | CD / release provenance 拒绝 | 请求 SHA / CI run id、main tip、checkout HEAD、`vv-evidence-trusted` 是否过期、artifact manifest 绑定 | 不回退 `github.sha`、不提升未绑定 manifest 的产物 |
 | 语义 / 评估 / 确认 / 验收拒绝 | `verify.semantic`（受保护不可 waiver）、阈值、criteria、requirements、waiver 边界 | 不放宽阈值、不扩大 waiver、不删除失败语料 |
 
@@ -107,7 +108,22 @@
 - 分层定义在 `packages/verification/src/vv/test-lanes/tiers.ts`：`fast-smoke`、`changed-file`、`full-vv`、`nightly-real-corpus`。
 - `selectChangedTestFiles()` 统一裁剪空白、转换 Windows 分隔符并去掉 `./`，只接受精确发现路径、分隔符明确的文件名主干（`-` / `_` / `.`）和有边界的源码 token；直接变更的测试文件必须属于发现集合。
 - `resolveTierPlan()` 对 changed-file 计划逐项检查映射：全量未命中报告 `tier-no-changed-tests`，部分未命中报告 `tier-unmapped-changes` 并清空执行列表。候选 helper 不会自动回退或执行 `full-vv`；调用方在拒绝后必须明确选择完整运行。
-- `validateTierRun()` 要求所选 lane 全部通过、有 case，并提供符合规则的 seed / lane coverage / RSS 遥测；coverage-required tier 的每条 lane 必须明确报告 `coverage === true`，`null` 或 `false` 均失败关闭；在汇总前拒绝重复或未选中的 lane result / telemetry，并拒绝缺失 / 失败 / skip lane、零 case、缺失遥测、NaN / Infinity / 小数 / 负数遥测和非通过 aggregate coverage 证据。`evaluateP1dReports()` 提供 tier / coverage / periodic 报告的统一本地校验入口；coverage gate 必须接收同一次 `checkCoverageEvidence()` 返回的受信结果，并逐字段核对序列化 coverage report，不能只信任 evidencePath；报告 findings 的 severity 仅接受 `error` / `warn` / `warning` / `info`，未知级别失败关闭；periodic 报告声称通过时还必须证明完整 full-kill 摘要自洽：`escaped`、`invalidOriginals`、`infrastructureFailures`、`notExecuted` 为空，`killRate` / `executedKillRate` 为 1，且 `counts` 与 `total` 一致。当前这些是本地计划 / 校验能力，**尚未接入 CI 或 `vv`**。
+- `validateTierRun()` 要求所选 lane 全部通过且有 case，拒绝重复或未选中的结果和遥测、缺失 / 失败 / skip lane、缺失 seed / RSS、非法数值和不通过的汇总覆盖率。要求覆盖率的 tier 中，每条 lane 的 `coverage` 必须为 `true`。
+- **本地汇总顺序**：保留 `checkCoverageEvidence()` 的结果 `coverage`，执行 `validateTierRun()` 和 `evaluatePeriodicMutationRun()` 得到 `tier` 与 `periodic`。在同一进程、写出 JSON 之前，用下面的方式校验。**尚未接入 CI 或 `vv`**。
+
+  ```ts
+  const result = evaluateP1dReports(
+    { schemaVersion: P1D_REPORT_SCHEMA_VERSION, tier, coverage, periodic },
+    {
+      trustedTierReport: tier,
+      coverageEvidence: coverage,
+      trustedPeriodicReport: periodic,
+    }
+  );
+  ```
+
+  `result.ok` 为 `false` 时按 `result.gates` 和 `result.findings` 归因。来源不匹配时，检查是否复制、替换或修改了 `tier` / `periodic`，以及 `coverage` 是否与 checker 结果一致。丢失原件时重跑对应生产者，不能靠重读 JSON 恢复信任。结构或计数不符时，按 [P1-D 契约](verification-validation.md#101-测试资产分层与覆盖策略p1-d) 核对 severity 和 full-kill 摘要。
+
 - 覆盖率策略在 `packages/verification/src/vv/test-lanes/coverage.ts`，要求完整逐包源码清单并结构化校验 `vitest.config.ts` 的 provider / include / glob 阈值；`vitest.config.ts` 默认 `coverage.enabled: false`。**`@vitest/coverage-v8` devDependency 仍缺失**，因此 `--coverage` 不会产生证据，coverage evidence gate 按 fail-closed 拒绝缺失证据；添加依赖并接入 CI 前不要把覆盖率当作已满足。
 - seed matrix 配置在 `packages/verification/src/vv/config.ts`（`test.fuzz.seedMatrix` / `test.property.seedMatrix`）；失败证据由 `packages/verification/src/vv/test-lanes/failure-evidence.ts` 以符号链接安全的原子写入确定性地写入 `.vv/diagnostics/`。
 - mutation kill-rate 与周期策略见 `packages/verification/src/vv/mutations/harness.ts` 与 `packages/verification/src/vv/mutations/periodic.ts`；只有有效运行中的预期断言失败计为 kill，原版运行出现 skipped / pending 断言时无效。

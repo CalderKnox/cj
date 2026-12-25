@@ -5,8 +5,10 @@ import path from "node:path";
 
 import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 
+import { createReportSnapshots } from "../harness/report-snapshots.js";
 import { compareText, stableStringify } from "../harness/stable.js";
 import type { LaneFinding, LaneResult, LaneTelemetry } from "../lanes.js";
+import { getTrustedPeriodicMutationReportSnapshot } from "../mutations/periodic.js";
 import type { PeriodicMutationReport } from "../mutations/periodic.js";
 import { COVERAGE_PROVIDERS, isTrustedCoverageEvidence } from "./coverage.js";
 import type { CoverageEvidenceResult } from "./coverage.js";
@@ -487,6 +489,8 @@ export interface TierReport {
   };
 }
 
+const tierReports = createReportSnapshots<TierReport>();
+
 function isFiniteNonNegativeNumber(value: number) {
   return Number.isFinite(value) && value >= 0;
 }
@@ -723,7 +727,7 @@ export function validateTierRun(
     ),
   ];
 
-  return {
+  const report: TierReport = {
     ok: findings.length === 0,
     tier: plan.tier,
     findings,
@@ -753,6 +757,8 @@ export function validateTierRun(
             ),
     },
   };
+
+  return tierReports.record(report);
 }
 
 /** 渲染分层运行报告，便于 CI / 本地诊断。 */
@@ -789,9 +795,11 @@ export interface P1dReportBundle {
   readonly periodic?: PeriodicMutationReport | null;
 }
 
-/** Trusted coverage evidence required to evaluate a serialized P1-D bundle. */
+/** 评估时单独传入原始返回值；序列化后的 tier / periodic 不能用作原件。 */
 export interface P1dReportEvaluationOptions {
   readonly coverageEvidence: CoverageEvidenceResult | null | undefined;
+  readonly trustedTierReport: TierReport | null | undefined;
+  readonly trustedPeriodicReport: PeriodicMutationReport | null | undefined;
 }
 
 /** 聚合门禁评估结果。 */
@@ -905,9 +913,25 @@ function pushReportInvalid(
   });
 }
 
+function matchesTrustedReportSnapshot(
+  raw: JsonSerializable | undefined,
+  snapshot: string | undefined
+) {
+  if (snapshot === undefined) {
+    return false;
+  }
+
+  try {
+    return stableStringify(raw) === snapshot;
+  } catch {
+    return false;
+  }
+}
+
 function evaluateTierGateReport(
   raw: JsonSerializable | undefined,
-  findings: LaneFinding[]
+  findings: LaneFinding[],
+  snapshot: string | undefined
 ): boolean {
   if (raw === null || raw === undefined) {
     findings.push({
@@ -1129,6 +1153,15 @@ function evaluateTierGateReport(
     return false;
   }
 
+  if (!matchesTrustedReportSnapshot(raw, snapshot)) {
+    pushReportInvalid(
+      findings,
+      "tier",
+      "P1-D tier report is not the exact output of validateTierRun()"
+    );
+    return false;
+  }
+
   return true;
 }
 
@@ -1253,7 +1286,8 @@ function evaluateCoverageGateReport(
 
 function evaluatePeriodicGateReport(
   raw: JsonSerializable | undefined,
-  findings: LaneFinding[]
+  findings: LaneFinding[],
+  snapshot: string | undefined
 ): boolean {
   if (raw === null || raw === undefined) {
     findings.push({
@@ -1392,12 +1426,21 @@ function evaluatePeriodicGateReport(
     return false;
   }
 
+  if (!matchesTrustedReportSnapshot(raw, snapshot)) {
+    pushReportInvalid(
+      findings,
+      "periodic",
+      "P1-D periodic mutation report is not the exact output of evaluatePeriodicMutationRun()"
+    );
+    return false;
+  }
+
   return true;
 }
 
 /**
- * P1-D 单一 fail-closed 聚合评估入口：tier / coverage / periodic 报告全部必需，
- * 缺失、畸形、自相矛盾或失败的报告都拒绝通过。
+ * P1-D 进程内聚合门禁。tier / periodic 须为选定生产者的原件且与快照一致；
+ * coverage 须与受信 checker 结果一致。仅凭持久化的 bundle 不能证明来源。
  */
 export function evaluateP1dReports(
   bundle: P1dReportBundle | null | undefined,
@@ -1421,8 +1464,20 @@ export function evaluateP1dReports(
   }
 
   let raw: JsonSerializable;
+  let tierSnapshot: string | undefined;
+  let periodicSnapshot: string | undefined;
+  let coverageEvidence: CoverageEvidenceResult | null | undefined;
 
   try {
+    // 在序列化前绑定自有数据属性，不二次读取可能返回不同对象的 getter。
+    const { tier, periodic } = Object.getOwnPropertyDescriptors(bundle);
+    tierSnapshot = tierReports.lookup(tier?.value, options?.trustedTierReport);
+    periodicSnapshot = getTrustedPeriodicMutationReportSnapshot(
+      periodic?.value,
+      options?.trustedPeriodicReport
+    );
+    coverageEvidence = options?.coverageEvidence;
+
     // SAFETY: JSON serialization produces JSON values; validators re-check shape.
     // Non-finite numbers (NaN/Infinity) are replaced with an object sentinel so
     // JSON does not silently coerce them to null and they fail validation closed.
@@ -1478,13 +1533,17 @@ export function evaluateP1dReports(
     });
   }
 
-  const tierOk = evaluateTierGateReport(raw.tier, findings);
+  const tierOk = evaluateTierGateReport(raw.tier, findings, tierSnapshot);
   const coverageOk = evaluateCoverageGateReport(
     raw.coverage,
     findings,
-    options.coverageEvidence
+    coverageEvidence
   );
-  const periodicOk = evaluatePeriodicGateReport(raw.periodic, findings);
+  const periodicOk = evaluatePeriodicGateReport(
+    raw.periodic,
+    findings,
+    periodicSnapshot
+  );
 
   return {
     ok: schemaOk && tierOk && coverageOk && periodicOk && findings.length === 0,

@@ -13,7 +13,7 @@
 
 ### 本轮变更摘要
 
-**本轮在不改变公开 API、CLI 默认模式或 tier 定义的前提下，收紧 changed-file 测试映射的匹配边界、拒绝原始 tier 结果 / 遥测的重复与未选中记录、要求 coverage-required tier 的每条 lane 明确提供通过的 coverage 遥测、拒绝未知 P1-D finding severity 与 full-kill 结论矛盾的 periodic mutation 摘要、让 P1-D coverage report 必须绑定实际 `checkCoverageEvidence()` 结果、让直接 `runVitest()` 调用独立拒绝无效选项、让显式 engine 报告 hash 锚点拒绝缺失值、要求通过的 `accept` 证据目录完整包含五个必需上游阶段，并让独立 CI / CD 证据脚本校验 `confirm.chain` 与四个上游阶段的重算 tuple 一致；同步更新文档与本体事实。** 文档阅读路径继续采用“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”的金字塔结构；`pnpm docs:check` 仍是 Markdown 变更的固定预检入口。
+**本轮收紧验证证据的来源和完整性要求，不改变发布包的公开 API、CLI 默认模式或 tier 定义。** 本地 P1-D 门禁要求提交指定的原始报告；CI / CD 还会独立核对 `confirm.chain`。已有内部调用方需要更新 `evaluateP1dReports()` 的第二个参数；持久化格式仍为 `schemaVersion: 1`。
 
 ### 交付影响
 
@@ -26,7 +26,7 @@
 | coverage-required lane 遥测 | coverage-required tier 的每条选中 lane 必须报告 `coverage: true`；缺失（`null`）或 `false` 均在 live tier validator 与序列化 P1-D gate 拒绝 | 发生 `tier-coverage-telemetry-invalid` 或 `p1d-tier-report-invalid` 时排查 lane summary 的 coverage 生成与报告序列化 |
 | periodic mutation 摘要 | P1-D periodic gate 对通过声明执行 full-kill 一致性校验：拒绝非空 escaped / invalidOriginals / infrastructureFailures / notExecuted、非 1 kill-rate、缺失或矛盾的分类计数 | 发生摘要矛盾时整份 P1-D bundle 失败；排查 mutation 原始运行分类与汇总生成路径 |
 | P1-D finding severity | tier / coverage / periodic 报告只接受 `error` / `warn` / `warning` / `info`；未知 severity 不再被当作非错误 finding 忽略 | 发生未知 finding severity 时整份 P1-D bundle 失败；排查报告序列化与生成边界 |
-| P1-D coverage provenance | 通过的 coverage report 必须与 `checkCoverageEvidence()` 返回的受信结果逐字段一致；伪造成功状态、provider、kind、finding 或 evidence path 均失败 | 运行 unified P1-D gate 时同时传入 checker 返回的 coverage result；不要手工构造成功 coverage report |
+| P1-D 报告来源 | `tier` / `periodic` 必须分别是 `validateTierRun()` / `evaluatePeriodicMutationRun()` 的指定原件，并与生成时的快照一致；`coverage` 仍按内容匹配 `checkCoverageEvidence()` 的结果 | 同一进程中传入 `trustedTierReport`、`trustedPeriodicReport` 与 `coverageEvidence`；见[调用示例](docs/vv-runbook.md) |
 | direct Vitest runner options | `runVitest()` 在生成子进程前独立拒绝无效 `timeoutMs` / `minTests` 和非字符串 `extraArgs`，返回 `invalid-test-options`；低层调用不能让零测试伪装成通过 | 检查 runner 入口的正安全整数与字符串数组约束；修复无效调用方而不是绕过错误 |
 | engine 报告锚点 | `verifyEngineReport()` 对显式 `expected*Hash` 锚点拒绝对应顶层 `null`，但无外部锚点的早期失败报告仍可保留缺失 hash | 需要绑定 probe set、配置或环境时传入显式期望值；锚点缺失会失败关闭 |
 | accept 证据前置条件 | `verifyEvidenceDir()` 对状态为 `pass` 的 `accept` artifact 派生五个必需上游阶段；即使 manifest、artifact 与链哈希自洽，缺少 `detect`、`test`、`verify`、`evaluate` 或 `confirm` 也失败关闭；部分运行的失败 accept 证据仍保留用于诊断 | 只把同一次连续六阶段运行的完整目录提交给验收；不要手工把 accept 产物单独重绑 |
@@ -37,16 +37,9 @@
 
 ### 契约与验证边界
 
-- 责任归属是 verification test-lane 规划、coverage provenance、低层 test-runner、engine 报告验证、CI / CD 证据链验证与文档维护层；changed-file 映射收紧为有边界的路径、主干和 token 匹配，部分映射计划失败关闭；原始 tier 结果 / 遥测拒绝重复或未选中记录，P1-D 报告拒绝未知 finding severity，periodic mutation 通过声明拒绝与 full-kill 摘要矛盾的残余集合、kill-rate 或 counts；coverage gate 不再信任孤立的成功对象，必须绑定 checker 产生的不可伪造内存结果；直接 `runVitest()` 调用拒绝无效执行选项；显式 engine hash 锚点拒绝 `null`，不改变无锚点失败报告的缺失值契约；证据目录的 `accept` artifact 只有在状态为 `pass` 时才触发五个上游阶段的严格完整性要求，失败的部分运行仍保留为诊断证据；共享 CI / CD 脚本还要求 confirm 记录与重算的四步上游链一致。
-- 代码证据是 `packages/verification/src/vv/test-lanes/tiers.ts`、`packages/verification/src/engine/report.ts`、对应 improvement tests 和根 `package.json` 的 `docs:check` 脚本；本体事实同步登记在 `ontology/facts/cj-facts.ttl`。
-- 本节不预先宣称当前提交的本地套件、六阶段 V&V、兼容矩阵或 CodeQL 结果；这些结论必须绑定目标 SHA，并以实际检查结果为准。
-
-### 变更边界
-
-- `docs:check` 是独立的维护者入口，负责文档链接、脚本、CLI 示例和状态登记的一致性。
-- 文档总览是跨主题导航的唯一入口；README、贡献指南、GitHub 契约和 V&V 手册只引用它，不复制第二份目录。
-- 状态登记和历史残余分别承担当前计划索引与未闭合边界说明；hosted run 只证明绑定的提交，不回填后续 HEAD。
-- 本轮按三个责任单元审查：changed-file 映射与接受 / 拒绝测试、P1-D 本体事实同步、文档与证据登记；每个单元均可独立回滚。
+- **本地报告**：分层规划、运行结果和变异报告由 `packages/verification/src/vv/test-lanes/tiers.ts` 与 `packages/verification/src/vv/mutations/periodic.ts` 校验。`packages/verification/src/vv/harness/report-snapshots.ts` 为每个生产者单独保存快照，只证明指定对象和内容一致，不证明输入真实或三个报告来自同一批执行。正反样例见 `packages/verification/src/vv/improvement-p1d-test-assets.test.ts`。P1-D 汇总尚未接入 CI 或 `vv`。
+- **验收与发布**：通过的 `accept` 必须具备五个上游阶段，失败的部分运行仍可用于诊断。独立脚本复核确认记录只能证明未签名证据内部一致，不能替代外部来源证明。见 [V&V 规范](docs/verification-validation.md) 与[运行手册](docs/vv-runbook.md)。
+- **维护与历史**：从[文档总览](docs/README.md)按“目标与边界 → 架构与语义契约 → 证据与门禁 → 计划与历史记录”查阅。修改 Markdown 后运行 `pnpm docs:check`，与实现、测试同步维护 `ontology/facts/cj-facts.ttl`。历史结果不代表当前提交。
 
 ## [2.1.1] - 2026-12-24
 

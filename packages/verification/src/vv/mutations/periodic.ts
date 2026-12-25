@@ -1,4 +1,5 @@
 import { DEFAULT_CONFIG } from "../config.js";
+import { createReportSnapshots } from "../harness/report-snapshots.js";
 import type { LaneFinding } from "../lanes.js";
 import {
   evaluateMutationKillRate,
@@ -22,6 +23,11 @@ export const PERIODIC_MUTATION_POLICY = {
   intervalDays: DEFAULT_CONFIG.test.mutation.periodicIntervalDays,
   minKillRate: DEFAULT_CONFIG.test.mutation.minKillRate,
 } as const;
+
+const periodicReports = createReportSnapshots<PeriodicMutationReport>();
+
+/** 仅当提交对象是指定的周期性变异报告原件时，返回生成时的快照。 */
+export const getTrustedPeriodicMutationReportSnapshot = periodicReports.lookup;
 
 /** 判断上次运行时间是否已过周期性间隔（缺失 / 非法时间视为到期）。 */
 export function isPeriodicMutationDue(options: {
@@ -107,5 +113,5 @@ export function evaluatePeriodicMutationRun(
     formatted: formatMutationKillRateReport(evaluation.summary),
   };
 
-  return report;
+  return periodicReports.record(report);
 }

@@ -3829,6 +3829,15 @@ cj:tierTelemetryFailClosedInvariant a cj:Invariant ;
     cj:verifiedBy cj:testUnitLane ;
     cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc .
 
+cj:p1dReportProducerBindingInvariant a cj:Invariant ;
+    rdfs:label "Local P1-D gates bind passing reports to producer outputs"@en ;
+    rdfs:comment "evaluateP1dReports() 要求 tier / periodic 分别是调用方指定的 validateTierRun() / evaluatePeriodicMutationRun() 原件，且规范化内容与生成时的快照一致。缺失受信输入、复制、替换为同内容的另一实例、无法建立快照或事后改写均不能通过。coverage 按内容匹配 checkCoverageEvidence() 的受信结果。绑定只在进程内有效，不证明原始输入真实性或跨进程来源。"@zh ;
+    cj:sourceFile "packages/verification/src/vv/test-lanes/tiers.ts" ;
+    cj:evidence "packages/verification/src/vv/harness/report-snapshots.ts keeps producer-local snapshots; packages/verification/src/vv/mutations/periodic.ts registers periodic results; packages/verification/src/vv/test-lanes/coverage.ts identifies trusted checker outputs" ;
+    cj:evidence "packages/verification/src/vv/improvement-p1d-test-assets.test.ts covers original outputs, missing inputs, self-endorsed copies, identical reports from other calls, in-place edits, unavailable snapshots, getter substitution and coverage mismatch" ;
+    cj:verifiedBy cj:testUnitLane ;
+    cj:documentedIn cj:verificationValidationDoc , cj:vvRunbookDoc .
+
 cj:mutationKillRateInvariant a cj:Invariant ;
     rdfs:label "only valid assertion failures count as mutation kills"@en ;
     rdfs:comment "构建 / 转换 / 语法 / 导入失败、零测试执行、无效原版运行以及原版含 skipped / pending 断言都不计为 kill 或中止为无效；kill-rate 与 escaped-mutant 报告按完整有效运行计算。"@zh ;

@@ -2291,7 +2291,7 @@ describe("mutation kill-rate and escaped-mutant reporting", () => {
   });
 });
 
-function validTierReport(): TierReport {
+function tierRunFixture() {
   const plan = resolveTierPlan({
     tier: "full-vv",
     discoveredTestFiles: ["packages/verification/src/a.test.ts"],
@@ -2315,11 +2315,12 @@ function validTierReport(): TierReport {
     rssBytes: 1024,
   }));
 
-  return validateTierRun(
-    plan,
-    { lanes, missing: [], telemetry },
-    { ok: true, findings: [] }
-  );
+  return { plan, run: { lanes, missing: [], telemetry } };
+}
+
+function validTierReport(): TierReport {
+  const { plan, run } = tierRunFixture();
+  return validateTierRun(plan, run, { ok: true, findings: [] });
 }
 
 function validCoverageReport() {
@@ -2352,6 +2353,8 @@ function evaluateP1dReportsWithFixture(
 ) {
   return evaluateP1dReports(bundle, {
     coverageEvidence: bundle?.coverage ?? null,
+    trustedTierReport: bundle?.tier ?? null,
+    trustedPeriodicReport: bundle?.periodic ?? null,
   });
 }
 
@@ -2366,14 +2369,30 @@ function validPeriodicReport() {
   });
 }
 
+function p1dFixture() {
+  const tier = validTierReport();
+  const coverage = validCoverageReport();
+  const periodic = validPeriodicReport();
+
+  return {
+    bundle: {
+      schemaVersion: P1D_REPORT_SCHEMA_VERSION,
+      tier,
+      coverage,
+      periodic,
+    },
+    options: {
+      trustedTierReport: tier,
+      coverageEvidence: coverage,
+      trustedPeriodicReport: periodic,
+    },
+  };
+}
+
 describe("unified P1-D report gate entry point", () => {
   it("accepts a complete valid tier, coverage and periodic report bundle", () => {
-    const evaluation = evaluateP1dReportsWithFixture({
-      schemaVersion: P1D_REPORT_SCHEMA_VERSION,
-      tier: validTierReport(),
-      coverage: validCoverageReport(),
-      periodic: validPeriodicReport(),
-    });
+    const { bundle, options } = p1dFixture();
+    const evaluation = evaluateP1dReports(bundle, options);
 
     expect(evaluation.ok).toBe(true);
     expect(evaluation.gates).toEqual({
@@ -2384,23 +2403,181 @@ describe("unified P1-D report gate entry point", () => {
     expect(evaluation.findings).toEqual([]);
   });
 
+  it("rejects each missing producer input without failing unrelated gates", () => {
+    const { bundle, options } = p1dFixture();
+
+    for (const [gate, missing] of [
+      ["tier", { trustedTierReport: null }],
+      ["coverage", { coverageEvidence: undefined }],
+      ["periodic", { trustedPeriodicReport: undefined }],
+    ] as const) {
+      const result = evaluateP1dReports(bundle, { ...options, ...missing });
+
+      expect(result.ok, gate).toBe(false);
+      expect(result.gates, gate).toEqual({
+        tier: gate !== "tier",
+        coverage: gate !== "coverage",
+        periodic: gate !== "periodic",
+      });
+      expect(result.findings, gate).toEqual([
+        expect.objectContaining({ code: `p1d-${gate}-report-invalid` }),
+      ]);
+    }
+  });
+
+  it("rejects coherent copies even when supplied as their own evidence", () => {
+    const { bundle } = p1dFixture();
+    const result = evaluateP1dReportsWithFixture({
+      ...bundle,
+      tier: { ...bundle.tier },
+      periodic: { ...bundle.periodic },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.gates).toEqual({
+      tier: false,
+      coverage: true,
+      periodic: false,
+    });
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        code: "p1d-tier-report-invalid",
+        message: expect.stringContaining("validateTierRun()"),
+      }),
+      expect.objectContaining({
+        code: "p1d-periodic-report-invalid",
+        message: expect.stringContaining("evaluatePeriodicMutationRun()"),
+      }),
+    ]);
+  });
+
+  it("rejects other producer instances even with identical JSON", () => {
+    const { bundle, options } = p1dFixture();
+    const other = {
+      ...bundle,
+      tier: validTierReport(),
+      periodic: validPeriodicReport(),
+    };
+
+    expect(other).toEqual(bundle);
+    expect(evaluateP1dReportsWithFixture(other).ok).toBe(true);
+
+    const result = evaluateP1dReports(other, options);
+
+    expect(result.ok).toBe(false);
+    expect(result.gates).toEqual({
+      tier: false,
+      coverage: true,
+      periodic: false,
+    });
+  });
+
+  it("rejects in-place changes even when telemetry and full-kill totals still agree", () => {
+    const { bundle, options } = p1dFixture();
+    const { tier, periodic } = bundle;
+    const lane = tier.lanes[0];
+    if (!lane) {
+      throw new Error("missing tier fixture lane");
+    }
+
+    Reflect.set(lane, "cases", lane.cases + 1);
+    Reflect.set(tier.summary, "cases", tier.summary.cases + 1);
+    Reflect.set(periodic.summary, "killed", 2);
+    Reflect.set(periodic.summary, "total", 2);
+    Reflect.set(periodic.summary.counts, "detected", 2);
+    Reflect.set(
+      periodic,
+      "formatted",
+      formatMutationKillRateReport(periodic.summary)
+    );
+
+    const result = evaluateP1dReports(bundle, options);
+
+    expect(result.ok).toBe(false);
+    expect(result.gates).toEqual({
+      tier: false,
+      coverage: true,
+      periodic: false,
+    });
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining("validateTierRun()"),
+      }),
+      expect.objectContaining({
+        message: expect.stringContaining("evaluatePeriodicMutationRun()"),
+      }),
+    ]);
+  });
+
+  it("does not grant trust retroactively when a report becomes serializable", () => {
+    const { bundle, options } = p1dFixture();
+    const { plan, run } = tierRunFixture();
+    const first = run.telemetry[0];
+    if (!first) {
+      throw new Error("missing tier fixture lane");
+    }
+    Reflect.set(first, "circular", first);
+    const tier = validateTierRun(plan, run, { ok: true });
+
+    expect(tier.ok).toBe(true);
+
+    Reflect.deleteProperty(first, "circular");
+
+    expect(tier).toEqual(bundle.tier);
+
+    const result = evaluateP1dReports(
+      { ...bundle, tier },
+      { ...options, trustedTierReport: tier }
+    );
+
+    expect(result.gates).toEqual({
+      tier: false,
+      coverage: true,
+      periodic: true,
+    });
+    expect(result.findings).toEqual([
+      expect.objectContaining({ code: "p1d-tier-report-invalid" }),
+    ]);
+  });
+
+  it("does not accept a getter that swaps a copy for the expected instance on reread", () => {
+    const { bundle, options } = p1dFixture();
+    let reads = 0;
+    const result = evaluateP1dReports(
+      {
+        ...bundle,
+        get tier() {
+          reads += 1;
+          return reads === 1 ? { ...bundle.tier } : bundle.tier;
+        },
+      },
+      options
+    );
+
+    expect(reads).toBe(1);
+    expect(result.ok).toBe(false);
+    expect(result.gates).toEqual({
+      tier: false,
+      coverage: true,
+      periodic: true,
+    });
+    expect(result.findings).toEqual([
+      expect.objectContaining({ code: "p1d-tier-report-invalid" }),
+    ]);
+  });
+
   it("rejects a successful report that points at an unverified artifact", () => {
-    const trustedCoverage = validCoverageReport();
+    const { bundle, options } = p1dFixture();
     const forgedCoverage = {
-      ...trustedCoverage,
+      ...bundle.coverage,
       evidencePath: path.join(
-        path.dirname(trustedCoverage.evidencePath ?? ""),
+        path.dirname(bundle.coverage.evidencePath ?? ""),
         "coverage-does-not-exist.json"
       ),
     };
     const evaluation = evaluateP1dReports(
-      {
-        schemaVersion: P1D_REPORT_SCHEMA_VERSION,
-        tier: validTierReport(),
-        coverage: forgedCoverage,
-        periodic: validPeriodicReport(),
-      },
-      { coverageEvidence: trustedCoverage }
+      { ...bundle, coverage: forgedCoverage },
+      options
     );
 
     expect(evaluation.ok).toBe(false);
