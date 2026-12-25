@@ -11,6 +11,7 @@ import { compareText, stableStringify } from "../harness/stable.js";
 import {
   isLaneFindingList,
   laneCaseCount,
+  messageOf,
   readLaneBody,
   readLaneFindings,
 } from "../lanes.js";
@@ -532,20 +533,54 @@ function matchesSelection(
   );
 }
 
-/** 动态选择只能复核形状；原始变更与发现清单由 resolveTierPlan 负责。 */
-function invalidPlanField(plan: TierPlan) {
-  if (plan.ok !== true) {
-    return "ok";
+/** 按初始长度复制自有元素，不允许缺项由原型或自定义迭代器补齐。 */
+function readSelection(values: readonly string[]) {
+  if (!Array.isArray(values)) return null;
+  const count = values.length;
+  if (!Number.isSafeInteger(count) || count < 0) return null;
+  const entries: string[] = [];
+  for (let index = 0; index < count; index++) {
+    if (!Object.hasOwn(values, index)) return null;
+    const entry = values[index];
+    if (typeof entry !== "string") return null;
+    entries.push(entry);
   }
-  const definition = getTierDefinition(plan.tier);
-  if (!definition) {
-    return "tier";
-  }
-  if (
-    !Array.isArray(plan.lanes) ||
-    !matchesSelection(plan.lanes, definition.lanes)
-  ) {
-    return "lanes";
+  return entries;
+}
+
+type TierRunPolicy = Pick<
+  TestTierDefinition,
+  "tier" | "lanes" | "coverageRequired"
+>;
+
+/** 校验完成后只传递注册策略和已核对的 lane 顺序，不再读取调用方的计划。 */
+function readRunPolicy(
+  plan: TierPlan,
+  definition: TestTierDefinition | null
+): TierRunPolicy | LaneFinding[] {
+  const invalid = (field: keyof TierPlan, empty = false): LaneFinding[] => {
+    const tier = definition?.tier ?? "unknown";
+    return [
+      {
+        severity: "error",
+        code: empty ? "tier-empty-lanes" : "tier-plan-invalid",
+        message: empty
+          ? `tier ${tier} selects no lanes`
+          : `tier ${tier} has an invalid plan field: ${field}`,
+        evidence: { field },
+      },
+    ];
+  };
+
+  const findings = readLaneFindings(plan.findings);
+  if (!findings) return invalid("findings");
+  if (findings.length > 0) return findings;
+  if (plan.ok !== true) return invalid("ok");
+  if (!definition) return invalid("tier");
+
+  const lanes = readSelection(plan.lanes);
+  if (!lanes || !matchesSelection(lanes, definition.lanes)) {
+    return invalid("lanes", lanes?.length === 0);
   }
   for (const field of [
     "coverageRequired",
@@ -553,41 +588,24 @@ function invalidPlanField(plan: TierPlan) {
     "nightly",
     "slowTestThresholdMs",
   ] as const) {
-    if (plan[field] !== definition[field]) {
-      return field;
-    }
+    if (plan[field] !== definition[field]) return invalid(field);
   }
-  if (
-    !validTestSelection(plan.testFiles) ||
-    (typeof definition.testFiles !== "string" &&
-      !matchesSelection(plan.testFiles, definition.testFiles))
-  ) {
-    return "testFiles";
-  }
-  return null;
-}
 
-function runPlanFindings(plan: TierPlan): LaneFinding[] {
-  if (Array.isArray(plan.findings) && plan.findings.length > 0) {
-    return [...plan.findings];
+  // 动态选择只能复核形状；原始变更与发现清单由 resolveTierPlan 负责。
+  const files = readSelection(plan.testFiles);
+  if (
+    !files ||
+    !validTestSelection(files) ||
+    (typeof definition.testFiles !== "string" &&
+      !matchesSelection(files, definition.testFiles))
+  ) {
+    return invalid("testFiles");
   }
-  const field = Array.isArray(plan.findings)
-    ? invalidPlanField(plan)
-    : "findings";
-  if (!field) {
-    return [];
-  }
-  const empty = field === "lanes" && plan.lanes?.length === 0;
-  return [
-    {
-      severity: "error",
-      code: empty ? "tier-empty-lanes" : "tier-plan-invalid",
-      message: empty
-        ? `tier ${plan.tier ?? "unknown"} selects no lanes`
-        : `tier ${plan.tier ?? "unknown"} has an invalid plan field: ${field}`,
-      evidence: { field },
-    },
-  ];
+  return {
+    tier: definition.tier,
+    lanes,
+    coverageRequired: definition.coverageRequired,
+  };
 }
 
 /** `validateTierRun` 读取的最小 lane 运行形状。 */
@@ -680,7 +698,7 @@ function telemetryMismatch(
 }
 
 function validateTierCoverage(
-  plan: TierPlan,
+  plan: TierRunPolicy,
   coverage: TierCoverageEvidence | null | undefined,
   findings: LaneFinding[]
 ) {
@@ -719,31 +737,11 @@ function validateTierCoverage(
  * coverage / RSS 遥测全部 fail-closed。诊断信息只记录，不改变失败判定。
  */
 function validateTierRunInternal(
-  plan: TierPlan,
+  plan: TierRunPolicy,
   run: TierLaneRun,
   coverage?: TierCoverageEvidence | null
 ): TierReport {
-  const findings = runPlanFindings(plan);
-  if (findings.length > 0) {
-    // 计划无效时没有可采信的执行范围，不把提交的记录计入通过数。
-    return {
-      ok: false,
-      tier: plan.tier,
-      findings,
-      lanes: [],
-      summary: {
-        total: 0,
-        passed: 0,
-        failed: 0,
-        skipped: 0,
-        cases: 0,
-        seed: null,
-        coverage: null,
-        rssBytes: null,
-      },
-    };
-  }
-
+  const findings: LaneFinding[] = [];
   const expectedLaneIds = new Set(plan.lanes);
   const byId = new Map<string, LaneResult>();
 
@@ -753,7 +751,7 @@ function validateTierRunInternal(
       findings.push({
         severity: "error",
         code: "tier-unexpected-lane-result",
-        message: `tier ${plan.tier ?? "unknown"} emitted an unselected lane result: ${id}`,
+        message: `tier ${plan.tier} emitted an unselected lane result: ${id}`,
         file: id,
         evidence: { expectedLanes: plan.lanes },
       });
@@ -763,7 +761,7 @@ function validateTierRunInternal(
       findings.push({
         severity: "error",
         code: "tier-duplicate-lane-result",
-        message: `tier ${plan.tier ?? "unknown"} emitted duplicate lane result: ${id}`,
+        message: `tier ${plan.tier} emitted duplicate lane result: ${id}`,
         file: id,
       });
       continue;
@@ -779,7 +777,7 @@ function validateTierRunInternal(
       findings.push({
         severity: "error",
         code: "tier-unexpected-telemetry",
-        message: `tier ${plan.tier ?? "unknown"} emitted telemetry for an unselected lane: ${entry.laneId}`,
+        message: `tier ${plan.tier} emitted telemetry for an unselected lane: ${entry.laneId}`,
         file: entry.laneId,
         evidence: { expectedLanes: plan.lanes },
       });
@@ -789,7 +787,7 @@ function validateTierRunInternal(
       findings.push({
         severity: "error",
         code: "tier-duplicate-telemetry",
-        message: `tier ${plan.tier ?? "unknown"} emitted duplicate telemetry: ${entry.laneId}`,
+        message: `tier ${plan.tier} emitted duplicate telemetry: ${entry.laneId}`,
         file: entry.laneId,
       });
       continue;
@@ -802,7 +800,7 @@ function validateTierRunInternal(
     findings.push({
       severity: "error",
       code: "tier-missing-lane",
-      message: `tier ${plan.tier ?? "unknown"} is missing lane: ${missing}`,
+      message: `tier ${plan.tier} is missing lane: ${missing}`,
       file: missing,
     });
   }
@@ -997,35 +995,15 @@ function validateTierRunInternal(
   return tierReports.record(report);
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch values are untrusted JavaScript throwables at this fail-closed boundary
-function invalidTierRunReport(plan: TierPlan, error: unknown): TierReport {
-  let tier: TestTier | null = null;
-  let message = "unknown validation error";
-
-  try {
-    if (isTestTier(plan?.tier ?? "")) {
-      tier = plan.tier;
-    }
-  } catch {
-    // Keep the failure report available even when the plan accessor is hostile.
-  }
-
-  try {
-    message = error instanceof Error ? error.message : String(error);
-  } catch {
-    // Keep the stable fallback message.
-  }
-
+/** 计划不成立或运行数据不可读时，没有可采信的执行范围。 */
+function rejectedTierRun(
+  tier: TestTier | null,
+  findings: LaneFinding[]
+): TierReport {
   return {
     ok: false,
     tier,
-    findings: [
-      {
-        severity: "error",
-        code: "tier-run-invalid",
-        message: `tier run validation threw: ${message}`,
-      },
-    ],
+    findings,
     lanes: [],
     summary: {
       total: 0,
@@ -1046,10 +1024,22 @@ export function validateTierRun(
   run: TierLaneRun,
   coverage?: TierCoverageEvidence | null
 ): TierReport {
+  let tier: TestTier | null = null;
   try {
-    return validateTierRunInternal(plan, run, coverage);
+    const definition = getTierDefinition(plan.tier);
+    tier = definition?.tier ?? null;
+    const policy = readRunPolicy(plan, definition);
+    return Array.isArray(policy)
+      ? rejectedTierRun(tier, policy)
+      : validateTierRunInternal(policy, run, coverage);
   } catch (error) {
-    return invalidTierRunReport(plan, error);
+    return rejectedTierRun(tier, [
+      {
+        severity: "error",
+        code: "tier-run-invalid",
+        message: `tier run validation threw: ${messageOf(error)}`,
+      },
+    ]);
   }
 }
 

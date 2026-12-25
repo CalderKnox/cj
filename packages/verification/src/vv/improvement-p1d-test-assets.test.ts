@@ -1124,6 +1124,142 @@ describe("tier planning and telemetry", () => {
     }
   });
 
+  it("checks coverage against the policy that passed plan validation", () => {
+    const { plan, run } = tierRunFixture();
+    let reads = 0;
+    const report = validateTierRun(
+      {
+        ...plan,
+        get coverageRequired() {
+          return ++reads === 1;
+        },
+      },
+      run
+    );
+
+    expect(report).toMatchObject({
+      ok: false,
+      findings: [{ code: "tier-coverage-missing" }],
+      summary: { total: plan.lanes.length, coverage: null },
+    });
+    expect(reads).toBe(1);
+  });
+
+  it("retains the checked lane order when reading results mutates the plan", () => {
+    const { plan, run } = tierRunFixture();
+    const lanes = plan.lanes.toReversed();
+    const report = validateTierRun(
+      { ...plan, lanes },
+      {
+        ...run,
+        get lanes() {
+          lanes.length = 0;
+          return [];
+        },
+      },
+      { ok: true }
+    );
+
+    expect(report.ok).toBe(false);
+    expect(report.summary).toMatchObject({
+      total: plan.lanes.length,
+      passed: 0,
+    });
+    expect(report.findings.map(({ code, file }) => [code, file])).toEqual(
+      plan.lanes.toReversed().map((id) => ["tier-lane-not-run", id])
+    );
+  });
+
+  it("uses one reading of each plan field on both success and run failure", () => {
+    const { plan, run } = tierRunFixture();
+    for (const broken of [false, true]) {
+      const seen = new Set<PropertyKey>();
+      const once = new Proxy(plan, {
+        get(target, key) {
+          if (seen.has(key)) throw new Error(`reread ${String(key)}`);
+          seen.add(key);
+          return Reflect.get(target, key);
+        },
+      });
+      const input = broken
+        ? Object.defineProperty({ ...run }, "lanes", {
+            get() {
+              throw new Error("unreadable results");
+            },
+          })
+        : run;
+      const report = validateTierRun(once, input, { ok: true });
+
+      expect(report).toMatchObject({ ok: !broken, tier: plan.tier });
+
+      if (broken) {
+        expect(report.findings).toMatchObject([
+          {
+            code: "tier-run-invalid",
+            message: expect.stringContaining("unreadable results"),
+          },
+        ]);
+      }
+    }
+  });
+
+  it("preserves a rejected plan's first diagnosis without consulting run data", () => {
+    const { plan, run } = tierRunFixture();
+    const diagnostic = {
+      severity: "error" as const,
+      code: "blocked",
+      message: "no tests",
+    };
+    let reads = 0;
+    const report = validateTierRun(
+      {
+        ...plan,
+        get findings() {
+          return ++reads === 1 ? [diagnostic] : [];
+        },
+      },
+      run,
+      { ok: true }
+    );
+
+    expect(report).toMatchObject({
+      ok: false,
+      findings: [diagnostic],
+      summary: { total: 0 },
+    });
+    expect(reads).toBe(1);
+  });
+
+  it("rejects incomplete plan lists even when iteration hides their gaps", () => {
+    const { plan, run } = tierRunFixture();
+    const lanes = [...plan.lanes];
+    Reflect.deleteProperty(lanes, 0);
+    Object.setPrototypeOf(lanes, plan.lanes);
+    const testFiles = ["valid.test.ts", "unread.test.ts"];
+    Object.defineProperty(testFiles, 0, {
+      get() {
+        testFiles.length = 1;
+        return "valid.test.ts";
+      },
+    });
+
+    for (const [field, value] of Object.entries({
+      lanes,
+      testFiles,
+      findings: sparseFindings,
+    })) {
+      const report = validateTierRun({ ...plan, [field]: value }, run, {
+        ok: true,
+      });
+
+      expect(report, field).toMatchObject({
+        ok: false,
+        findings: [{ code: "tier-plan-invalid", evidence: { field } }],
+        summary: { total: 0 },
+      });
+    }
+  });
+
   it("rejects a failed or weakened plan even when all its selected lanes pass", () => {
     const plan = resolveTierPlan({
       tier: "nightly-real-corpus",

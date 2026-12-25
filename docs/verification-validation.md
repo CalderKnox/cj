@@ -538,7 +538,15 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 - **分层与选择规则**：`packages/verification/src/vv/test-lanes/tiers.ts` 定义 `fast-smoke`、`changed-file`、`full-vv` 与 `nightly-real-corpus`。`selectChangedTestFiles()` 先裁剪路径空白、转换 Windows 分隔符、去掉 `./` 并拒绝绝对路径 / `..` 逃逸，再按精确发现路径、分隔符明确的文件名主干（`-` / `_` / `.`）和有边界的源码 token 确定性映射受影响测试，避免 `target.ts` 误匹配 `targeted.test.ts` 或 `targeted` 标识符；直接变更的测试文件只有在发现集合中才会被选中。
 - **计划决定能否执行**：`resolveTierPlan()` 拒绝未知 tier、空 lane 和空选择。它一次读取每个路径，把规范化候选与非法路径分开。发现清单有非法路径时报告 `tier-invalid-test-selection`。只有 `changed-file` 读取变更清单；其中出现绝对路径、盘符、`..` 或 NUL 时，先报告 `tier-invalid-changed-selection` 和排序后的 `evidence.changedFiles`，不读取测试源码。
 - **映射不完整时不执行**：变更清单为空、全部未命中、部分未命中分别报告 `tier-empty-changed-files`、`tier-no-changed-tests`、`tier-unmapped-changes`，部分未命中时保留排序后的 `unmappedFiles`。任何失败计划均返回空 `testFiles`。`selectChangedTestFiles()` 只返回候选并集；需要 `full-vv` 时由调用方明确选择。
-- **执行前提**：`validateTierRun()` 只汇总通过且无 finding 的计划。它按只读注册表核对 lane 集合（顺序不限）、是否要求覆盖率、真实语料与夜间运行标记、慢测阈值及固定 smoke 文件。测试选择必须非空、无重复，且均为规范化的 `.test.ts` 路径。动态选择的完整性仍由 `resolveTierPlan()` 根据原始变更与发现清单判断；仅有计划不能证明文件已执行。
+
+#### 哪份计划决定验收范围
+
+**只有注册策略与提交的计划一致，才开始核对运行记录。** `validateTierRun()` 先保留计划已有的诊断。计划未通过、有诊断或字段不合规时，不读取运行记录，报告的 `summary.total` 为 0。这不同于计划有效但缺少执行结果：后者仍以计划中的 lane 数为总数。
+
+1. **核对策略。** 逐项比较 lane 集合（顺序不限）、覆盖率要求、真实语料与夜间运行标记、慢测阈值及固定 smoke 文件。lane 和测试列表按初始长度读取自有元素，不接受空位。测试选择必须非空、无重复，且均为规范化的 `.test.ts` 路径。
+2. **固定范围。** 通过后只保留注册表中的 tier、覆盖率要求和已核对的 lane 顺序。后续输入即使改写原计划，也不能减少必跑项、取消覆盖率要求或改变报告归属。
+3. **区分计划与执行。** 动态选择的完整性由 `resolveTierPlan()` 根据原始变更与发现清单判断。计划本身不能证明文件已执行，仍须核对以下两类记录。
+
 - **原始执行证据**：`validateTierRun()` 按 lane ID 配对，不依赖记录顺序或对象身份。每条选中 lane 都须通过且有正数 case；结果和独立遥测必须各有一条。缺失、重复、未选中、失败或 skip 均拒绝。时长允许非负有限小数，计数、seed 和 RSS 按整数校验；RSS 必须为正，fuzz / property 必须有 seed。要求覆盖率时每条 lane 必须有 `coverage === true`，其他 tier 仅接受布尔值或 `null`。
 - **遥测一致性**：独立遥测须与结果的 `durationMs`、case 数、`skipped`（缺省 0）和已声明的 `coverageOk` 一致。执行器和校验器按 `cases` → `programs` → `tests` → `checked` → `executed` 取首个非负有限数；显式 0 不能用后续字段补足。若结果内嵌 `telemetry`，其七个字段须与独立记录逐项相等，不重新采样 RSS 或推断 seed。
 

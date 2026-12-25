@@ -31,7 +31,7 @@
 
 ### 本地 P1-D：从变更清单到报告
 
-**P1-D 汇总尚未接入 `pnpm vv` 或 CI。** 它校验调用方指定的报告，不证明原始输入真实，也不证明三个报告来自同一批执行。详见 [P1-D 契约](docs/verification-validation.md#101-测试资产分层与覆盖策略p1-d)。
+**先确定必跑范围，再判断运行证据是否足够。** `validateTierRun()` 按[已核对的计划](docs/verification-validation.md#哪份计划决定验收范围)验收，避免读取运行记录时清空 lane 列表、取消必需的覆盖率或丢失原始计划诊断。P1-D 汇总只校验调用方指定的报告，尚未接入 `pnpm vv` 或 CI；它不证明原始输入真实或三份报告来自同一批执行。
 
 1. **计划覆盖全部变更。** `changed-file` 统一处理首尾空白、Windows 分隔符和 `./`，拒绝绝对路径、盘符与 `..` 路径段。`tier-invalid-changed-selection` 指向 `evidence.changedFiles`，`tier-invalid-test-selection` 指向测试清单。只有精确的发现路径、带分隔符的文件名主干或有边界的源码标记才能命中；`target` 不匹配 `targeted`。直接变更的测试必须在发现清单内。部分未命中时保留 `unmappedFiles` 并返回空执行列表，不自动改跑 `full-vv`。
 2. **lane 裁决与计数使用同一份结果。** `validateTierRun()` 按首次读取的结果 ID 配对，按已校验的状态计数。无效结果计入 `failed`，不再把自报的 `pass` 或 `skip` 计入通过或跳过。缺失、重复、未选中的记录和遥测不一致仍会让 tier 失败。需要覆盖率时，每条 lane 必须报告 `coverage: true`。排查见[计划与执行](docs/vv-runbook.md#71-计划与执行)。

@@ -122,7 +122,7 @@
 - `selectChangedTestFiles()` 统一裁剪空白、转换 Windows 分隔符、去掉 `./` 并拒绝绝对路径 / `..` 逃逸，只接受精确发现路径、分隔符明确的文件名主干（`-` / `_` / `.`）和有边界的源码 token；直接变更的测试文件必须属于发现集合。
 - `resolveTierPlan()` 对 changed-file 计划逐项检查映射：全量未命中报告 `tier-no-changed-tests`，部分未命中报告 `tier-unmapped-changes` 并清空执行列表。候选 helper 不会自动回退或执行 `full-vv`；调用方在拒绝后必须明确选择完整运行。
 - **先排查路径**：`tier-invalid-changed-selection` 查 `evidence.changedFiles`，`tier-invalid-test-selection` 查 `evidence.testFiles`。从仓库根目录重新生成相对路径，排除绝对路径、盘符和 `..`；测试文件还须以 `.test.ts` 结尾。不要只删掉报错的变更再运行：其他文件命中测试不能证明这项变更已覆盖。
-- **再核对计划**：`tier-plan-invalid` 指向与注册定义不符的 `evidence.field` 或未通过的计划。保留原始变更，重新调用 `resolveTierPlan()`，不要手改 lane 列表或关闭覆盖率。计划无效时，不汇总提交的执行记录。
+- **再核对计划**：`tier-plan-invalid` 的 `evidence.field` 指向不合规字段。先查原始计划的 `findings`，再核对注册策略和列表是否缺项。保留原始变更，重新调用 `resolveTierPlan()`。计划被拒时 `summary.total` 为 0，不表示没有必跑项。校验通过后改写原计划也不会改变[本次验收范围](verification-validation.md#哪份计划决定验收范围)。
 - **再核对执行**：`validateTierRun()` 要求所选 lane 全部通过且有 case，拒绝重复或未选中的结果和遥测、缺失 / 失败 / skip lane、缺失 seed / RSS、非法数值和不通过的汇总覆盖率。要求覆盖率的 tier 中，每条 lane 的 `coverage` 必须为 `true`。
 - **解释计数**：先看 `report.ok`，再按 `file` 定位 lane。`tier-lane-failed` 和 `tier-lane-skipped` 分别表示有效的失败和跳过记录。`tier-lane-result-invalid` 表示结果体无法读取或不符合契约，即使自报 `pass` 或 `skip` 也计入 `failed`。检查 `status`、`summary`、`findings`、`checks` 和 `error`。若三项计数之和小于 `total`，先查 `tier-lane-not-run`。
 - **排查读取异常**：`tier-run-invalid` 表示整次运行无法汇总，例如读取结果 ID 时抛出异常。保留 `message` 和原始 finding，检查 getter / Proxy，再重跑生产者。finding 的 `line`、数值型 `expected`、`actual` 必须是有限数字；不要用 JSON 序列化后的 `null` 替代 `NaN` 或 `±Infinity` 继续汇总。
