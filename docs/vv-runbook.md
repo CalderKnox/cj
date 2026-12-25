@@ -106,7 +106,7 @@
 ## 7. 分层测试、覆盖率与诊断证据（P1-D）
 
 - 分层定义在 `packages/verification/src/vv/test-lanes/tiers.ts`：`fast-smoke`、`changed-file`、`full-vv`、`nightly-real-corpus`。
-- `selectChangedTestFiles()` 统一裁剪空白、转换 Windows 分隔符并去掉 `./`，只接受精确发现路径、分隔符明确的文件名主干（`-` / `_` / `.`）和有边界的源码 token；直接变更的测试文件必须属于发现集合。
+- `selectChangedTestFiles()` 统一裁剪空白、转换 Windows 分隔符、去掉 `./` 并拒绝绝对路径 / `..` 逃逸，只接受精确发现路径、分隔符明确的文件名主干（`-` / `_` / `.`）和有边界的源码 token；直接变更的测试文件必须属于发现集合。
 - `resolveTierPlan()` 对 changed-file 计划逐项检查映射：全量未命中报告 `tier-no-changed-tests`，部分未命中报告 `tier-unmapped-changes` 并清空执行列表。候选 helper 不会自动回退或执行 `full-vv`；调用方在拒绝后必须明确选择完整运行。
 - **先排查计划**：`tier-invalid-test-selection` 表示选择中混入非测试文件；检查发现清单。`tier-plan-invalid` 指向与注册定义不符的 `evidence.field` 或未通过的计划。保留原始变更，重新调用 `resolveTierPlan()`，不要手改 lane 列表或关闭覆盖率。计划无效时，不汇总提交的执行记录。
 - **再核对执行**：`validateTierRun()` 要求所选 lane 全部通过且有 case，拒绝重复或未选中的结果和遥测、缺失 / 失败 / skip lane、缺失 seed / RSS、非法数值和不通过的汇总覆盖率。要求覆盖率的 tier 中，每条 lane 的 `coverage` 必须为 `true`。

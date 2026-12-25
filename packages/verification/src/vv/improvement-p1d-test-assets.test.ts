@@ -834,6 +834,32 @@ describe("tier planning and telemetry", () => {
     );
   });
 
+  it("rejects absolute and traversal test paths before repository reads", () => {
+    const repoRoot = makeTempDir();
+    const absoluteTest = path.join(repoRoot, "absolute.test.ts");
+    fs.writeFileSync(absoluteTest, "const target = true;\n");
+
+    expect(
+      selectChangedTestFiles(["target.ts"], [absoluteTest], { repoRoot })
+    ).toEqual([]);
+    expect(
+      selectChangedTestFiles(["target.ts"], ["../absolute.test.ts"], {
+        repoRoot,
+      })
+    ).toEqual([]);
+
+    const plan = resolveTierPlan({
+      tier: "full-vv",
+      discoveredTestFiles: [absoluteTest, "../absolute.test.ts"],
+    });
+
+    expect(plan.ok).toBe(false);
+    expect(plan.testFiles).toEqual([]);
+    expect(plan.findings).toContainEqual(
+      expect.objectContaining({ code: "tier-invalid-test-selection" })
+    );
+  });
+
   it("matches complete, delimited stems anywhere in a test name", () => {
     const matches = ["a-target-b", "target.case", "target", "vv_target"].map(
       (stem) => `${stem}.test.ts`

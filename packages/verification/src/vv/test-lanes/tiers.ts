@@ -5,6 +5,7 @@ import path from "node:path";
 
 import type { JsonObject, JsonSerializable } from "@cj/engine/hash.js";
 
+import { normalizeRepoRelativePath } from "../config.js";
 import { createReportSnapshots } from "../harness/report-snapshots.js";
 import { compareText, stableStringify } from "../harness/stable.js";
 import { isLaneFindingList, laneCaseCount, readLaneBody } from "../lanes.js";
@@ -128,13 +129,7 @@ export function getTierDefinition(tier: string | null | undefined) {
 }
 
 function normalizeRepoPath(value: string) {
-  let normalized = value.trim().replaceAll("\\", "/");
-
-  while (normalized.startsWith("./")) {
-    normalized = normalized.slice(2);
-  }
-
-  return normalized;
+  return normalizeRepoRelativePath(value.trim()) ?? "";
 }
 
 function isTestFile(value: string) {
@@ -401,7 +396,25 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
   }
 
   const findings = validateDefinition(definition);
-  const discovered = normalizedPaths(input.discoveredTestFiles ?? []);
+  const discoveredInput = input.discoveredTestFiles ?? [];
+  const invalidDiscovered = discoveredInput
+    .filter(
+      (file) =>
+        typeof file === "string" &&
+        file.trim() !== "" &&
+        normalizeRepoPath(file) === ""
+    )
+    .map((file) => String(file).trim())
+    .sort(compareText);
+  if (invalidDiscovered.length > 0) {
+    findings.push({
+      severity: "error",
+      code: "tier-invalid-test-selection",
+      message: `tier ${definition.tier} received non-repository-relative test paths`,
+      evidence: { testFiles: invalidDiscovered },
+    });
+  }
+  const discovered = normalizedPaths(discoveredInput);
   let testFiles: readonly string[] = [];
 
   if (definition.testFiles === "all") {
@@ -463,6 +476,10 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
       message: `tier ${definition.tier} selected a non-test file`,
       evidence: { testFiles },
     });
+    testFiles = [];
+  }
+
+  if (invalidDiscovered.length > 0) {
     testFiles = [];
   }
 
