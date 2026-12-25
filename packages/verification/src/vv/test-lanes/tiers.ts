@@ -1247,14 +1247,36 @@ function evaluatePeriodicGateReport(
   const total = summary.total;
   const killed = summary.killed;
   const escaped = summary.escaped;
+  const invalidOriginals = summary.invalidOriginals;
+  const infrastructureFailures = summary.infrastructureFailures;
+  const notExecuted = summary.notExecuted;
   const killRate = summary.killRate;
+  const executedKillRate = summary.executedKillRate;
+  const counts = summary.counts;
+  const countFields = [
+    "detected",
+    "notDetected",
+    "invalidOriginal",
+    "infrastructureFailure",
+    "noTests",
+    "timedOut",
+    "invalidReport",
+  ] as const;
 
   if (
     !isNonNegativeIntegerValue(total) ||
     !isNonNegativeIntegerValue(killed) ||
     !Array.isArray(escaped) ||
+    !Array.isArray(invalidOriginals) ||
+    !Array.isArray(infrastructureFailures) ||
+    !Array.isArray(notExecuted) ||
     (killRate !== null &&
-      (typeof killRate !== "number" || !Number.isFinite(killRate)))
+      (typeof killRate !== "number" || !Number.isFinite(killRate))) ||
+    (executedKillRate !== null &&
+      (typeof executedKillRate !== "number" ||
+        !Number.isFinite(executedKillRate))) ||
+    !isRecordValue(counts) ||
+    !countFields.every((field) => isNonNegativeIntegerValue(counts[field]))
   ) {
     pushReportInvalid(
       findings,
@@ -1284,7 +1306,23 @@ function evaluatePeriodicGateReport(
     return false;
   }
 
-  if (total <= 0 || killed !== total || escaped.length > 0 || killRate !== 1) {
+  if (
+    total <= 0 ||
+    killed !== total ||
+    escaped.length > 0 ||
+    invalidOriginals.length > 0 ||
+    infrastructureFailures.length > 0 ||
+    notExecuted.length > 0 ||
+    killRate !== 1 ||
+    executedKillRate !== 1 ||
+    counts.detected !== total ||
+    counts.notDetected !== 0 ||
+    counts.invalidOriginal !== 0 ||
+    counts.infrastructureFailure !== 0 ||
+    counts.noTests !== 0 ||
+    counts.timedOut !== 0 ||
+    counts.invalidReport !== 0
+  ) {
     pushReportInvalid(
       findings,
       "periodic",

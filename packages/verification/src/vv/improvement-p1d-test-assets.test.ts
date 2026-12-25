@@ -2405,6 +2405,59 @@ describe("unified P1-D report gate entry point", () => {
     );
   });
 
+  it("rejects periodic reports whose full-kill summary is internally contradictory", () => {
+    const periodic = validPeriodicReport();
+    const contradictory: readonly [string, object][] = [
+      [
+        "invalid original collection",
+        {
+          invalidOriginals: [mutationResult("mutant/invalid-original")],
+        },
+      ],
+      [
+        "infrastructure failure collection",
+        {
+          infrastructureFailures: [mutationResult("mutant/infrastructure")],
+        },
+      ],
+      [
+        "not executed collection",
+        { notExecuted: [mutationResult("mutant/not-executed")] },
+      ],
+      ["missing executed kill rate", { executedKillRate: null }],
+      [
+        "contradictory counters",
+        {
+          counts: {
+            ...periodic.summary.counts,
+            detected: 0,
+            invalidOriginal: 1,
+          },
+        },
+      ],
+    ];
+
+    for (const [label, summaryPatch] of contradictory) {
+      const evaluation = evaluateP1dReports({
+        schemaVersion: P1D_REPORT_SCHEMA_VERSION,
+        tier: validTierReport(),
+        coverage: validCoverageReport(),
+        periodic: {
+          ...periodic,
+          summary: { ...periodic.summary, ...summaryPatch },
+        },
+      });
+
+      expect(evaluation.ok, label).toBe(false);
+      expect(evaluation.gates.periodic, label).toBe(false);
+      expect(evaluation.findings, label).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: "p1d-periodic-report-invalid" }),
+        ])
+      );
+    }
+  });
+
   it("accepts complete tier lanes and rejects forged or inconsistent lane lists", () => {
     const tier = validTierReport();
     const definition = getTierDefinition("full-vv");

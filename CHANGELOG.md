@@ -13,7 +13,7 @@
 
 ### 本轮变更摘要
 
-**本轮在不改变公开 API、CLI 默认模式或 tier 定义的前提下，收紧 changed-file 测试映射的匹配边界、拒绝原始 tier 结果 / 遥测的重复与未选中记录、让显式 engine 报告 hash 锚点拒绝缺失值，并要求通过的 `accept` 证据目录完整包含五个必需上游阶段；同步更新文档与本体事实。** 文档阅读路径继续采用“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”的金字塔结构；`pnpm docs:check` 仍是 Markdown 变更的固定预检入口。
+**本轮在不改变公开 API、CLI 默认模式或 tier 定义的前提下，收紧 changed-file 测试映射的匹配边界、拒绝原始 tier 结果 / 遥测的重复与未选中记录、拒绝与 full-kill 结论矛盾的 periodic mutation 摘要、让显式 engine 报告 hash 锚点拒绝缺失值，并要求通过的 `accept` 证据目录完整包含五个必需上游阶段；同步更新文档与本体事实。** 文档阅读路径继续采用“目标与边界 → 架构与契约 → 证据与门禁 → 计划与历史”的金字塔结构；`pnpm docs:check` 仍是 Markdown 变更的固定预检入口。
 
 ### 交付影响
 
@@ -23,6 +23,7 @@
 | 文档一致性 | `docs:check` 集中运行文档链接、脚本、CLI 示例与状态登记检查 | 修改 Markdown 后运行 `pnpm docs:check` |
 | changed-file 映射 | 测试路径统一裁剪空白、转换 Windows 分隔符并去掉 `./`；精确路径、分隔符明确的主干和有边界的源码 token 才能命中，拒绝 `target` → `targeted` 这类子串误匹配；直接变更的测试文件必须属于发现集合；部分变更无法映射时拒绝整份计划并保留 `unmappedFiles` 证据 | 变更测试选择逻辑时运行 P1-D 定向测试；拒绝后由调用方明确选择 `full-vv`，不会由 selector 静默替换 |
 | tier 原始证据 | `validateTierRun()` 在汇总前拒绝重复或未选中的 lane result / telemetry，并保留首条记录用于诊断，避免后来的成功记录或额外 lane 记录覆盖、污染先前证据 | 发生重复或未选中记录时整份 tier report 失败；排查原始 lane 结果与遥测来源 |
+| periodic mutation 摘要 | P1-D periodic gate 对通过声明执行 full-kill 一致性校验：拒绝非空 escaped / invalidOriginals / infrastructureFailures / notExecuted、非 1 kill-rate、缺失或矛盾的分类计数 | 发生摘要矛盾时整份 P1-D bundle 失败；排查 mutation 原始运行分类与汇总生成路径 |
 | engine 报告锚点 | `verifyEngineReport()` 对显式 `expected*Hash` 锚点拒绝对应顶层 `null`，但无外部锚点的早期失败报告仍可保留缺失 hash | 需要绑定 probe set、配置或环境时传入显式期望值；锚点缺失会失败关闭 |
 | accept 证据前置条件 | `verifyEvidenceDir()` 对状态为 `pass` 的 `accept` artifact 派生五个必需上游阶段；即使 manifest、artifact 与链哈希自洽，缺少 `detect`、`test`、`verify`、`evaluate` 或 `confirm` 也失败关闭；部分运行的失败 accept 证据仍保留用于诊断 | 只把同一次连续六阶段运行的完整目录提交给验收；不要手工把 accept 产物单独重绑 |
 | 计划状态 | 状态登记表明确区分当前 HEAD、历史快照和残余限制，并记录当前 hosted 验证 | 计划复核先读 [`docs/status-registry.md`](docs/status-registry.md) |
@@ -31,7 +32,7 @@
 
 ### 契约与验证边界
 
-- 责任归属是 verification test-lane 规划、engine 报告验证与文档维护层；changed-file 映射收紧为有边界的路径、主干和 token 匹配，部分映射计划失败关闭；原始 tier 结果 / 遥测拒绝重复或未选中记录；显式 engine hash 锚点拒绝 `null`，不改变无锚点失败报告的缺失值契约；证据目录的 `accept` artifact 只有在状态为 `pass` 时才触发五个上游阶段的严格完整性要求，失败的部分运行仍保留为诊断证据。
+- 责任归属是 verification test-lane 规划、engine 报告验证与文档维护层；changed-file 映射收紧为有边界的路径、主干和 token 匹配，部分映射计划失败关闭；原始 tier 结果 / 遥测拒绝重复或未选中记录，periodic mutation 通过声明拒绝与 full-kill 摘要矛盾的残余集合、kill-rate 或 counts；显式 engine hash 锚点拒绝 `null`，不改变无锚点失败报告的缺失值契约；证据目录的 `accept` artifact 只有在状态为 `pass` 时才触发五个上游阶段的严格完整性要求，失败的部分运行仍保留为诊断证据。
 - 代码证据是 `packages/verification/src/vv/test-lanes/tiers.ts`、`packages/verification/src/engine/report.ts`、对应 improvement tests 和根 `package.json` 的 `docs:check` 脚本；本体事实同步登记在 `ontology/facts/cj-facts.ttl`。
 - 本节不预先宣称当前提交的本地套件、六阶段 V&V、兼容矩阵或 CodeQL 结果；这些结论必须绑定目标 SHA，并以实际检查结果为准。
 
