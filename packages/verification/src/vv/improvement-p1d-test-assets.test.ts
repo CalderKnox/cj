@@ -1575,6 +1575,94 @@ describe("tier planning and telemetry", () => {
     }
   });
 
+  it("counts the same lane status it validated, including failures and skips", () => {
+    const { plan, run } = tierRunFixture();
+    const [first, ...rest] = run.lanes;
+    if (!first) throw new Error("missing lane fixture");
+
+    for (const status of ["pass", "fail", "skip"] as const) {
+      let reads = 0;
+      const lane = {
+        ...first,
+        get status() {
+          if (++reads === 1) return status;
+          return status === "pass" ? ("fail" as const) : ("pass" as const);
+        },
+      };
+      const report = validateTierRun(
+        plan,
+        { ...run, lanes: [lane, ...rest] },
+        { ok: true }
+      );
+
+      expect(report.ok, status).toBe(status === "pass");
+
+      if (status !== "pass") {
+        expect(report.findings).toMatchObject([
+          {
+            code: status === "skip" ? "tier-lane-skipped" : "tier-lane-failed",
+            file: first.id,
+          },
+        ]);
+      }
+
+      expect(report.summary, status).toMatchObject({
+        passed: status === "pass" ? plan.lanes.length : rest.length,
+        failed: status === "fail" ? 1 : 0,
+        skipped: status === "skip" ? 1 : 0,
+      });
+      expect(reads).toBe(1);
+    }
+  });
+
+  it("does not reread a result id or count an invalid pass as passed", () => {
+    const { plan, run } = tierRunFixture();
+    const [first, ...rest] = run.lanes;
+    if (!first) throw new Error("missing lane fixture");
+    let reads = 0;
+    const lane = {
+      ...first,
+      get id() {
+        if (++reads > 1) throw new Error("lane id read twice");
+        return first.id;
+      },
+      error: { name: "LaneError", message: "not a valid pass" },
+    };
+    const report = validateTierRun(
+      plan,
+      { ...run, lanes: [lane, ...rest] },
+      { ok: true }
+    );
+
+    expect(report).toMatchObject({
+      ok: false,
+      findings: [{ code: "tier-lane-result-invalid", file: first.id }],
+      summary: { passed: rest.length, failed: 1, skipped: 0 },
+    });
+    expect(reads).toBe(1);
+  });
+
+  it("counts malformed failures and skips as invalid results", () => {
+    const { plan, run } = tierRunFixture();
+    const [first, ...rest] = run.lanes;
+    if (!first) throw new Error("missing lane fixture");
+
+    for (const status of ["fail", "skip"] as const) {
+      const lane = { ...first, status, findings: sparseFindings };
+      const report = validateTierRun(
+        plan,
+        { ...run, lanes: [lane, ...rest] },
+        { ok: true }
+      );
+
+      expect(report, status).toMatchObject({
+        ok: false,
+        findings: [{ code: "tier-lane-result-invalid", file: first.id }],
+        summary: { passed: rest.length, failed: 1, skipped: 0 },
+      });
+    }
+  });
+
   it("checks telemetry against the same summary that passed lane validation", () => {
     const { plan, run } = tierRunFixture();
     const first = run.lanes[0];

@@ -748,27 +748,28 @@ function validateTierRunInternal(
   const byId = new Map<string, LaneResult>();
 
   for (const lane of run.lanes) {
-    if (!expectedLaneIds.has(lane.id)) {
+    const { id } = lane;
+    if (!expectedLaneIds.has(id)) {
       findings.push({
         severity: "error",
         code: "tier-unexpected-lane-result",
-        message: `tier ${plan.tier ?? "unknown"} emitted an unselected lane result: ${lane.id}`,
-        file: lane.id,
+        message: `tier ${plan.tier ?? "unknown"} emitted an unselected lane result: ${id}`,
+        file: id,
         evidence: { expectedLanes: plan.lanes },
       });
     }
 
-    if (byId.has(lane.id)) {
+    if (byId.has(id)) {
       findings.push({
         severity: "error",
         code: "tier-duplicate-lane-result",
-        message: `tier ${plan.tier ?? "unknown"} emitted duplicate lane result: ${lane.id}`,
-        file: lane.id,
+        message: `tier ${plan.tier ?? "unknown"} emitted duplicate lane result: ${id}`,
+        file: id,
       });
       continue;
     }
 
-    byId.set(lane.id, lane);
+    byId.set(id, lane);
   }
 
   const telemetryById = new Map<string, LaneTelemetry>();
@@ -806,6 +807,7 @@ function validateTierRunInternal(
     });
   }
 
+  const counts = { pass: 0, fail: 0, skip: 0 };
   for (const laneId of plan.lanes) {
     const lane = byId.get(laneId);
     const telemetry = telemetryById.get(laneId);
@@ -820,18 +822,22 @@ function validateTierRunInternal(
       continue;
     }
 
-    if (lane.status === "pass") {
-      const normalized = readLaneBody(lane, "normalized");
-      if (typeof normalized === "string") {
-        findings.push({
-          severity: "error",
-          code: "tier-lane-result-invalid",
-          message: normalized,
-          file: laneId,
-        });
-        continue;
-      }
+    // 先规范化再计数，不能把自称通过的无效结果计入 passed。
+    const normalized = readLaneBody(lane, "normalized");
+    if (typeof normalized === "string") {
+      counts.fail++;
+      findings.push({
+        severity: "error",
+        code: "tier-lane-result-invalid",
+        message: normalized,
+        file: laneId,
+      });
+      continue;
+    }
 
+    const { status } = normalized;
+    counts[status]++;
+    if (status === "pass") {
       const mismatch = telemetry
         ? telemetryMismatch(lane, normalized.summary, telemetry)
         : null;
@@ -847,8 +853,8 @@ function validateTierRunInternal(
     } else {
       findings.push({
         severity: "error",
-        code: lane.status === "skip" ? "tier-lane-skipped" : "tier-lane-failed",
-        message: `selected lane ${laneId} finished with status ${lane.status}`,
+        code: status === "skip" ? "tier-lane-skipped" : "tier-lane-failed",
+        message: `selected lane ${laneId} finished with status ${status}`,
         file: laneId,
       });
     }
@@ -943,9 +949,6 @@ function validateTierRunInternal(
 
   const coverageOk = validateTierCoverage(plan, coverage, findings);
 
-  const results = plan.lanes
-    .map((laneId) => byId.get(laneId))
-    .filter((lane): lane is LaneResult => lane !== undefined);
   const telemetry = plan.lanes
     .map((laneId) => telemetryById.get(laneId))
     .filter((entry): entry is LaneTelemetry => entry !== undefined);
@@ -967,9 +970,9 @@ function validateTierRunInternal(
     lanes: telemetry,
     summary: {
       total: plan.lanes.length,
-      passed: results.filter((lane) => lane.status === "pass").length,
-      failed: results.filter((lane) => lane.status === "fail").length,
-      skipped: results.filter((lane) => lane.status === "skip").length,
+      passed: counts.pass,
+      failed: counts.fail,
+      skipped: counts.skip,
       cases: telemetry.reduce(
         (sum, entry) =>
           sum + (isFiniteNonNegativeInteger(entry.cases) ? entry.cases : 0),

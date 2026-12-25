@@ -3849,8 +3849,9 @@ cj:lanePassConsistencyInvariant a cj:Invariant ;
 
 cj:tierTelemetryFailClosedInvariant a cj:Invariant ;
     rdfs:label "test tiers fail closed on missing lanes, cases or telemetry"@en ;
-    rdfs:comment "validateTierRun() 按 lane ID 一一配对选中且通过的结果与遥测。独立记录须与耗时、case 数、跳过数、已声明的 coverageOk 及可选内嵌遥测一致。拒绝未选中、重复、缺失或 skip lane、零 case、缺失 fuzz / property seed、无效 RSS 和未满足的 coverage 要求。耗时可为非负有限小数；计数、seed、RSS 不可为小数。evaluateP1dReports() 另核对 lane 与汇总、finding 级别及 periodic full-kill 的残余集合、kill-rate 和分类 counts，当前未接入 CI / vv。"@zh ;
+    rdfs:comment "validateTierRun() 按首次读取的结果 ID 配对，每条选中 lane 只按首条结果的已校验状态生成诊断并计数。无效结果计入 failed，缺失不计数。通过的结果须与独立遥测的耗时、case 数、跳过数、已声明的 coverageOk 及可选内嵌遥测一致。拒绝未选中、重复、缺失、失败或 skip lane、零 case、缺失 fuzz / property seed、无效 RSS 和未满足的 coverage 要求。耗时可为非负有限小数；计数、seed、RSS 不可为小数。evaluateP1dReports() 另核对 lane 与汇总、finding 级别及 periodic full-kill 的残余集合、kill-rate 和分类 counts，当前未接入 CI / vv。"@zh ;
     cj:sourceFile "packages/verification/src/vv/test-lanes/tiers.ts" ;
+    cj:evidence "packages/verification/src/vv/improvement-p1d-test-assets.test.ts checks single reads of result IDs and statuses, aligned diagnostics and counts for pass / fail / skip, and failed counts for malformed results of all three statuses" ;
     cj:evidence "packages/verification/src/vv/lanes.ts shares laneCaseCount with the tier validator; packages/verification/src/vv/improvement-p1d-test-assets.test.ts covers reordered copies, count aliases, zero precedence, fractional durations, embedded field conflicts and smoke coverage type checks" ;
     cj:evidence "packages/verification/src/vv/improvement-p1d-test-assets.test.ts covers tier plan refusal, tier run telemetry / coverage / seed gaps, coverage-required lane telemetry null / false refusal, non-finite telemetry refusal, unknown finding severity refusal across all P1-D gates, periodic full-kill summary contradiction refusal and evaluateP1dReports bundle acceptance / refusal" ;
     cj:verifiedBy cj:testUnitLane ;

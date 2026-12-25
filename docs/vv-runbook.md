@@ -124,8 +124,8 @@
 - **先排查路径**：`tier-invalid-changed-selection` 查 `evidence.changedFiles`，`tier-invalid-test-selection` 查 `evidence.testFiles`。从仓库根目录重新生成相对路径，排除绝对路径、盘符和 `..`；测试文件还须以 `.test.ts` 结尾。不要只删掉报错的变更再运行：其他文件命中测试不能证明这项变更已覆盖。
 - **再核对计划**：`tier-plan-invalid` 指向与注册定义不符的 `evidence.field` 或未通过的计划。保留原始变更，重新调用 `resolveTierPlan()`，不要手改 lane 列表或关闭覆盖率。计划无效时，不汇总提交的执行记录。
 - **再核对执行**：`validateTierRun()` 要求所选 lane 全部通过且有 case，拒绝重复或未选中的结果和遥测、缺失 / 失败 / skip lane、缺失 seed / RSS、非法数值和不通过的汇总覆盖率。要求覆盖率的 tier 中，每条 lane 的 `coverage` 必须为 `true`。
-- **异常安全**：若出现 `tier-run-invalid` 或 `tier-lane-result-invalid`，先记录 `message` 和原始 finding，再重跑生产者。运行器会在校验后复用稳定快照；常见原因是结果对象的 getter / Proxy 抛异常或换值。finding 的 `line`、数值型 `expected`、`actual` 还必须是有限数字；出现 `NaN` 或 `±Infinity` 时保留原始失败证据，不要依赖 JSON 序列化后的 `null` 继续汇总。不要捕获后把状态改成 `pass`，也不要用序列化副本替代原始运行证据。
-- **区分失败与矛盾**：`tier-lane-failed` 表示 lane 未通过；`tier-lane-result-invalid` 表示它自称通过，但结果结构或诊断不符。按 `file` 定位 lane，核对 `summary`、`findings`、`checks` 和 `error`。
+- **解释计数**：先看 `report.ok`，再按 `file` 定位 lane。`tier-lane-failed` 和 `tier-lane-skipped` 分别表示有效的失败和跳过记录。`tier-lane-result-invalid` 表示结果体无法读取或不符合契约，即使自报 `pass` 或 `skip` 也计入 `failed`。检查 `status`、`summary`、`findings`、`checks` 和 `error`。若三项计数之和小于 `total`，先查 `tier-lane-not-run`。
+- **排查读取异常**：`tier-run-invalid` 表示整次运行无法汇总，例如读取结果 ID 时抛出异常。保留 `message` 和原始 finding，检查 getter / Proxy，再重跑生产者。finding 的 `line`、数值型 `expected`、`actual` 必须是有限数字；不要用 JSON 序列化后的 `null` 替代 `NaN` 或 `±Infinity` 继续汇总。
 - **核对覆盖率裁决**：遇到 `tier-coverage-failed`，先按[覆盖率判定表](verification-validation.md#覆盖率如何影响裁决)区分未达标和输入矛盾。再看同一报告中保留的诊断代码与阈值；若诊断列表无效，排查空位、中途删除或抛错的 getter。不要重读动态属性来推翻原结果。`fast-smoke` 通过也可能只表示未要求覆盖率，须另查 `summary.coverage`。
 - **定位遥测分歧**：`tier-telemetry-mismatch` 的 `file` 是 lane ID。先按 ID 找到 `run.telemetry` 中的记录，再看 `evidence.source`：`result` 表示与耗时或摘要冲突，`embedded` 表示与 `lane.telemetry` 冲突。按 `evidence.field` 核对原值。例如 `cases: 0, tests: 2` 仍是零次执行。修复采集逻辑后重跑，不要覆盖旧记录或重新采样 RSS。
 

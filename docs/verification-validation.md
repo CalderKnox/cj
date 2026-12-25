@@ -557,8 +557,11 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 
 #### lane 结果与报告要满足什么条件
 
-- **通过声明**：`runLane()` 与 `validateTierRun()` 共用结果校验规则。后者接收的规范化 lane 必须带 `summary` 和 `findings`；`pass` 不能包含 `error` 对象或错误级 finding。
-- **异常安全**：`runLane()` 在同一入口浅快照并校验结果字段，再用该快照生成遥测和汇总，避免 getter / Proxy 在校验后换值或抛异常；`validateTierRun()` 同样先快照规范化结果。异常转为失败 finding，不让验证器把异常传播成未记录的中断。`tier-run-invalid` 表示运行边界访问失败；`tier-lane-result-invalid` 表示某条 lane 不能被安全读取或不满足规范化结果契约。正常对象仍按同一结构校验。
+**lane 计数说明执行结果，`report.ok` 才说明整个 tier 是否通过。** 即使 `passed === total`，遥测不一致或缺少必需的覆盖率证据仍会让 tier 失败。
+
+- **配对与计数**：`validateTierRun()` 只读一次每条结果的 `id`，用它检查归属、识别重复并匹配计划。每条选中 lane 只取首条结果，按同一次校验得到的 `status` 生成诊断并计入 `passed`、`failed` 或 `skipped`。缺失结果不计入这三项，重复记录不重复计数。
+- **无效结果**：`runLane()` 与 `validateTierRun()` 共用结果校验规则。分层输入的三种状态都必须带 `summary` 和 `findings`；只有 `fail` 可以包含错误级 finding，`pass` 还不能包含 `error` 对象。结果体无法读取或不符合契约时，记录 `tier-lane-result-invalid` 并计入 `failed`，不采信原状态。
+- **读取异常**：`runLane()` 用校验过的浅快照生成遥测和汇总，避免 getter / Proxy 在校验后换值或抛异常。若 `validateTierRun()` 连结果 ID 都无法读取，就不能确定记录归属，返回 `tier-run-invalid`，不汇总本次运行。
 - **finding 数值稳定性**：finding 的 `line`、数值型 `expected` 和 `actual` 必须是有限数字；`NaN` 与 `±Infinity` 在验证边界直接拒绝，避免先被 JSON 序列化为 `null`、再以不同于已校验值的证据落盘。
 - **汇总结论**：运行器、分层输入和三个报告的 finding 列表均不得有空位，`code` 和 `message` 必须是字符串，severity 仅接受 `error` / `warn` / `warning` / `info`。periodic 声称通过时，`escaped`、`invalidOriginals`、`infrastructureFailures`、`notExecuted` 必须为空，`killRate` 与 `executedKillRate` 必须为 1，且 `counts` 必须与非零的 `total` 一致。
 
