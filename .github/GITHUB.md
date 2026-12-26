@@ -119,9 +119,11 @@
 npm trust github @calderknox/cj --repository CalderKnox/cj --file publish.yml --environment npm --allow-publish
 ```
 
-**预演和重试**：在 Actions → Publish npm → Run workflow 选择 `main`，输入最新稳定标签，默认勾选 `dry_run`。预演会校验来源、生成作用域包、检查 registry 并在隔离目录安装测试，但不申请发布身份。新版本才执行 `npm publish --dry-run`；同版本同 SHA-512 跳过发布，不同内容或降级则失败。正式补发时取消勾选。若发布后校验失败，先核对 npm 的 `latest` 与 `dist.integrity`，不要删除或移动 Git 标签。
+**发布成功但 `verify` 超时，只重跑失败的验证任务。** 它会复用原归档的 SHA-512，不申请发布身份。预演时在 Actions → Publish npm → Run workflow 选择 `main`，输入最新稳定标签，保留默认的 `dry_run`。确认需要补发新版本后才取消勾选。
 
-只有独立发布 job 拥有 `id-token: write`，使用 npm OIDC，不需要 `NPM_TOKEN`。它重新校验待上传包的 SHA-512，发布后复核 `latest` 的版本和完整性。GitHub 附件的校验和不能用来校验 npm 重新打包后的归档。
+`prepare` 和 `publish` 在各自执行时都查 registry，避免单独重跑 `publish` 时沿用过期的发布许可。只有 `publish` 拥有 `id-token: write`；它使用 npm OIDC，写入前重新校验下载归档的 SHA-512，不需要 `NPM_TOKEN`。比对对象是 **npm 作用域包**，不是 GitHub Release 的原始 tarball。
+
+**读懂 `verify` 日志**：每次查询都记录尝试次数、目标 `expected`、实际 `latest` 和目标版本的 `integrity`。查不到版本（`absent`）、网络不可用（`unknown`）或哈希已匹配（`match`）但 `latest` 仍旧时，最多查询 12 次，累计等待 470 秒，每次请求限时 10 秒。同版本哈希冲突（`conflict`）、无效元数据或 `latest` 已超前时立即停止。先核对来源与归档，不删除或移动 Git 标签，也不回退 `latest`。
 
 ### 本地预检
 

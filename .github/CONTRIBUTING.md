@@ -86,7 +86,7 @@
 3. 确认仓库的 `release` environment 已配置 **required reviewers** 与 `v*.*.*` 的 deployment tag 规则（这些保护规则只能在 GitHub 设置 / API 中配置，不在 YAML 里；`release.yml` 的 `environment: release` 依赖它们）。
 4. 推送 `vX.Y.Z` 标签。
 5. `.github/workflows/release.yml` 拆成只读 verify 与最小权限 publish：verify 复跑 V&V，按 `release-rebuild` 策略从标签提交重新构建并打包 tarball / SBOM / 校验和，写入并校验 artifact manifest（绑定 commit / tag、toolchain 与 V&V runId），上传 `vv-evidence-release` 证据工件，并从 tarball 安装后跑 CLI / 库入口冒烟；publish 先重新校验 artifact manifest，再持有 `contents:write` / `id-token:write` / `attestations:write`，证明来源、独立执行 `gh attestation verify` 校验 attestation 后创建 GitHub Release。
-6. 检查 [npm 分发](./GITHUB.md#npm-分发)：`publish.yml` 在 Release 成功后校验附件、重打作用域包并通过 OIDC 发布。npm 失败只重试分发，不移动标签。
+6. 核对 [npm 分发](./GITHUB.md#npm-分发)。只有 `verify` 超时时，单独重跑该任务。若目标版本的哈希冲突，停止并核对制品，不重复发布或移动标签。
 7. 所有远程 `uses:` 必须是 40 位 commit SHA；`node .github/scripts/check-action-pins.mjs` 在 CI 中强制该规则。
 
 ## 9. 行为准则

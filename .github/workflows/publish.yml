@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       dry_run:
-        description: Verify and smoke-test without publishing
+        description: Preview and smoke-test without publishing
         type: boolean
         default: true
 
@@ -87,30 +87,86 @@ jobs:
           COMMIT: ${{ steps.release.outputs.commit }}
         run: bash .github/scripts/pack-npm.sh
 
+      # Keep the same decision at both write gates without checking out code under OIDC.
       - name: Check registry before publishing
         id: check
         env:
+          MODE: plan
           VERSION: ${{ steps.release.outputs.version }}
           INTEGRITY: ${{ steps.pack.outputs.integrity }}
-        run: |
+        run: &registry_check |
           set -euo pipefail
-          archive="$RUNNER_TEMP/npm/calderknox-cj-$VERSION.tgz"
-          metadata=$(curl --fail --silent --show-error --retry 3 'https://registry.npmjs.org/@calderknox%2fcj')
-          jq -e '.name == "@calderknox/cj" and (.versions | type == "object")' <<< "$metadata" >/dev/null
-          if jq -e --arg v "$VERSION" '.versions | has($v)' <<< "$metadata" >/dev/null; then
-            jq -e --arg v "$VERSION" --arg hash "$INTEGRITY" '.versions[$v].dist.integrity == $hash' <<< "$metadata"
-            echo "Already published with matching integrity: $VERSION"
-            echo 'publish=false' >> "$GITHUB_OUTPUT"
-          else
-            latest=$(jq -er '.["dist-tags"].latest' <<< "$metadata")
-            [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Invalid npm latest'; exit 1; }
-            if [[ "$(printf '%s\n' "$latest" "$VERSION" | sort -V | tail -1)" != "$VERSION" || "$latest" == "$VERSION" ]]; then
+          stable='^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$'
+          if [[ ! "$VERSION" =~ $stable || ! "$INTEGRITY" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]]; then
+            echo '::error::Missing or invalid expected version or SHA-512'
+            exit 1
+          fi
+          case "$MODE" in
+            plan) delays=(0 2 4 8) ;;
+            # 470 s of backoff plus at most 12 requests of 10 s each.
+            verify) delays=(0 5 10 20 30 45 60 60 60 60 60 60) ;;
+            *) exit 1 ;;
+          esac
+          attempt=0
+          for delay in "${delays[@]}"; do
+            if (( delay )); then sleep "$delay"; fi
+            attempt=$((attempt + 1))
+            prefix="npm attempt=$attempt/${#delays[@]} expected=$VERSION"
+            if ! metadata=$(curl --fail --silent --show-error --max-time 10 \
+              -H 'Cache-Control: no-cache' 'https://registry.npmjs.org/@calderknox%2fcj'); then
+              echo "$prefix latest=unknown integrity=unknown registry=unavailable"
+              continue
+            fi
+
+            # Compare the target version, never the previous latest's bytes.
+            if ! snapshot=$(jq -ser --arg v "$VERSION" --arg hash "$INTEGRITY" '
+              select(length == 1) | .[0] |
+              select(.name == "@calderknox/cj" and (.versions | type == "object")) |
+              .["dist-tags"].latest as $latest |
+              select($latest == $v or .versions[$latest].version == $latest) |
+              (if (.versions | has($v) | not) then "absent"
+               elif .versions[$v].version != $v or (.versions[$v].dist.integrity | type != "string") then "invalid"
+               elif .versions[$v].dist.integrity == $hash then "match"
+               else "conflict" end) as $result |
+              [$latest, $result] | @tsv' <<< "$metadata"); then
+              echo "::error::$prefix latest=unknown integrity=unknown invalid registry metadata"
+              exit 1
+            fi
+            IFS=$'\t' read -r latest integrity <<< "$snapshot"
+            if [[ ! "$latest" =~ $stable ]]; then
+              echo "::error::$prefix latest=invalid integrity=$integrity"
+              exit 1
+            fi
+            echo "$prefix latest=$latest integrity=$integrity"
+            case "$integrity" in
+              match|absent) ;;
+              *) echo "::error::Invalid or conflicting npm archive for $VERSION"; exit 1 ;;
+            esac
+            if [[ "$(printf '%s\n' "$latest" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]]; then
               echo '::error::Refusing to move npm latest backwards'
               exit 1
             fi
-            npm publish "$archive" --access public --ignore-scripts --dry-run
-            echo 'publish=true' >> "$GITHUB_OUTPUT"
-          fi
+            if [[ "$MODE" == plan ]]; then
+              if [[ "$integrity" == match ]]; then
+                echo 'publish=false' >> "$GITHUB_OUTPUT"
+              elif [[ "$latest" != "$VERSION" ]]; then
+                echo 'publish=true' >> "$GITHUB_OUTPUT"
+              else
+                echo '::error::npm latest points to a missing version; refusing to publish'
+                exit 1
+              fi
+              exit 0
+            fi
+            if [[ "$latest" == "$VERSION" && "$integrity" == match ]]; then exit 0; fi
+          done
+          echo "::error::npm $MODE timed out for $VERSION; check registry state before retrying any write"
+          exit 1
+
+      - name: Preview the new version
+        if: steps.check.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: npm publish "$RUNNER_TEMP/npm/calderknox-cj-$VERSION.tgz" --access public --ignore-scripts --dry-run
 
       - name: Smoke-test the scoped CLI and API
         env:
@@ -139,6 +195,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: npm
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      INTEGRITY: ${{ needs.prepare.outputs.integrity }}
+      MODE: plan
     permissions:
       contents: read
       id-token: write
@@ -151,22 +211,31 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-package
-      - name: Publish and verify npm latest
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          INTEGRITY: ${{ needs.prepare.outputs.integrity }}
+      # A retry of just this job may inherit a stale publish=true from prepare.
+      - name: Recheck registry before writing
+        id: recheck
+        run: *registry_check
+      - name: Publish scoped archive
+        if: steps.recheck.outputs.publish == 'true'
         run: |
           set -euo pipefail
           archive="./calderknox-cj-$VERSION.tgz"
           actual=$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)
           [[ "sha512-$actual" == "$INTEGRITY" ]] || { echo '::error::npm archive integrity mismatch'; exit 1; }
           npm publish "$archive" --access public --ignore-scripts --provenance
-          for delay in 0 5 10 20 40; do
-            sleep "$delay"
-            if npm view @calderknox/cj@latest version dist.integrity --prefer-online --json --fetch-retries=0 |
-              jq -e --arg v "$VERSION" --arg hash "$INTEGRITY" '.version == $v and .["dist.integrity"] == $hash'; then
-              exit 0
-            fi
-          done
-          echo '::error::npm latest version or integrity does not match the verified archive'
-          exit 1
+
+  verify:
+    needs: [prepare, publish]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && (needs.publish.result == 'success' ||
+       (needs.publish.result == 'skipped' && needs.prepare.outputs.publish == 'false'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions: {}
+    steps:
+      - name: Verify npm version, integrity and latest
+        env:
+          MODE: verify
+          VERSION: ${{ needs.prepare.outputs.version }}
+          INTEGRITY: ${{ needs.prepare.outputs.integrity }}
+        run: *registry_check

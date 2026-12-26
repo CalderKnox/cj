@@ -141,7 +141,9 @@ function stepBlock(job: string, stepName: string) {
 
 function stepRun(job: string, stepName: string) {
   const lines = stepBlock(job, stepName).split("\n");
-  const runIndex = lines.findIndex((line) => /^\s*run:\s*\|/u.test(line));
+  const runIndex = lines.findIndex((line) =>
+    /^\s*run:\s*(?:&[\w-]+\s+)?\|/u.test(line)
+  );
 
   if (runIndex < 0) {
     throw new Error(`step ${stepName} has no block run script`);
@@ -212,7 +214,7 @@ function assertWorkflowStructure(relative: string) {
       blockIndent = null;
     }
 
-    if (/:\s*[|>][-+]?\s*$/u.test(line)) {
+    if (/:\s*(?:&[\w-]+\s+)?[|>][-+]?\s*$/u.test(line)) {
       blockIndent = leadingSpaces(line);
       continue;
     }
@@ -1056,63 +1058,230 @@ describe("npm publishing from a signed release", () => {
     expect(run({ REJECT: "cj-2.1.0.tgz" }).status).toBe(1);
   });
 
-  it("checks the downloaded npm archive before publishing and verifies latest afterwards", () => {
+  const version = "2.2.0";
+  const integrity = `sha512-${crypto.createHash("sha512").update("tested").digest("base64")}`;
+
+  it("rechecks the registry before an OIDC retry and isolates read-only verification", () => {
+    const verify = jobBlock(workflow, "verify");
+    const guard = stepBlock(prepare, "Check registry before publishing");
+
+    const preview = stepBlock(prepare, "Preview the new version");
+
+    expect(guard).toContain("run: &registry_check |");
+
+    expect(preview).toContain("if: steps.check.outputs.publish == 'true'");
+    expect(preview).toContain("--ignore-scripts --dry-run");
+    expect(guard).toContain("MODE: plan");
+    expect(publish).toContain("MODE: plan");
+    expect(publish).toContain("run: *registry_check");
+    expect(publish.indexOf("run: *registry_check")).toBeLessThan(
+      publish.indexOf("npm publish")
+    );
+    expect(stepBlock(publish, "Publish scoped archive")).toContain(
+      "if: steps.recheck.outputs.publish == 'true'"
+    );
+    expect(verify).toContain("needs: [prepare, publish]");
+    expect(verify).toContain("!cancelled()");
+    expect(verify).toContain("needs.prepare.result == 'success'");
+    expect(verify).toContain("needs.publish.result == 'success'");
+    expect(verify).toContain("needs.publish.result == 'skipped'");
+    expect(verify).toContain("needs.prepare.outputs.publish == 'false'");
+    expect(verify).toContain("permissions: {}");
+    expect(verify).toContain("MODE: verify");
+    expect(verify).toContain("run: *registry_check");
+    expect(verify).not.toMatch(/id-token|npm publish|environment: npm/u);
+  });
+
+  it("checks the downloaded archive before the only npm write", () => {
     const cwd = temporaryDirectory("cj-npm-oidc-");
-    const script = stepRun(publish, "Publish and verify npm latest");
-    const archive = "./calderknox-cj-2.2.0.tgz";
-    const integrity = `sha512-${crypto.createHash("sha512").update("tested").digest("base64")}`;
-    const run = (content: string, latest: string) => {
+    const script = stepRun(publish, "Publish scoped archive");
+    const archive = `./calderknox-cj-${version}.tgz`;
+    const run = (content: string) => {
       writeFile(path.join(cwd, archive), content);
       return runBash(
-        `sleep() { :; }
-         npm() {
-           case $1 in
-             publish) [[ $2 == '${archive}' ]] || return 2; echo published ;;
-             view) printf '{"version":"%s","dist.integrity":"%s"}' "$LATEST" "$INTEGRITY" ;;
-             *) return 2 ;;
-           esac
-         }
+        `npm() { [[ $1 == publish && $2 == '${archive}' ]] || return 2; echo published; }
          ${script}`,
-        { cwd, env: { INTEGRITY: integrity, LATEST: latest, VERSION: "2.2.0" } }
+        { cwd, env: { INTEGRITY: integrity, VERSION: version } }
       );
     };
 
-    const tampered = run("changed", "2.2.0");
+    const tampered = run("changed");
 
     expect(tampered.status).toBe(1);
     expect(tampered.stdout).not.toContain("published");
-    expect(run("tested", "2.1.0").status).toBe(1);
 
-    const success = run("tested", "2.2.0");
+    const success = run("tested");
 
     expect(success.status).toBe(0);
-    expect(success.stdout).toContain("published");
+    expect(success.stdout.trim()).toBe("published");
   });
 
-  it("previews only a new version, skips exact retries and rejects conflicts or downgrades", () => {
+  function registry(latest: string, hash?: string | null) {
+    return JSON.stringify({
+      name: "@calderknox/cj",
+      "dist-tags": { latest },
+      versions: {
+        ...(latest !== version && {
+          [latest]: { version: latest, dist: { integrity: "sha512-other" } },
+        }),
+        ...(hash !== undefined && {
+          [version]: { version, dist: { integrity: hash } },
+        }),
+      },
+    });
+  }
+
+  // Replay the actual shared workflow script, including its retry schedule, offline.
+  function checkRegistry(mode: "plan" | "verify", ...responses: string[]) {
     const cwd = temporaryDirectory("cj-npm-registry-");
+    const output = path.join(cwd, "output");
     const script = stepRun(prepare, "Check registry before publishing");
-    const run = (version: string, integrity = "sha512-ok") =>
-      runBash(
-        `curl() { echo '{"name":"@calderknox/cj","versions":{"2.1.0":{"dist":{"integrity":"sha512-ok"}}},"dist-tags":{"latest":"2.1.0"}}'; }
-       npm() { [[ $1 == publish && $2 == */calderknox-cj-2.2.0.tgz && $* == *--dry-run* ]]; }
-       ${script}
-       printf '%s' "$(<"$GITHUB_OUTPUT")"`,
+
+    for (const [index, response] of responses.entries()) {
+      writeFile(path.join(cwd, `response-${index}`), response);
+    }
+    writeFile(output, "");
+    const result = runBash(
+      `index=0
+       sleep() {
+         echo "sleep=$1"
+         if [[ -f response-$((index + 1)) ]]; then index=$((index + 1)); fi
+       }
+       npm() { echo 'unexpected npm call' >&2; return 2; }
+       curl() {
+         [[ -s response-$index ]] || return 28
+         printf '%s' "$(<"response-$index")"
+       }
+       ${script}`,
+      {
+        cwd,
+        env: {
+          GITHUB_OUTPUT: output,
+          MODE: mode,
+          VERSION: version,
+          INTEGRITY: integrity,
+        },
+      }
+    );
+
+    expect(result.stderr).not.toContain("unexpected npm call");
+
+    return { ...result, output: fs.readFileSync(output, "utf8").trim() };
+  }
+
+  const old = registry("2.1.0");
+  const lagging = registry("2.1.0", integrity);
+  const ready = registry(version, integrity);
+
+  it("requires the prepared version and SHA-512 before any registry request", () => {
+    const script = stepRun(prepare, "Check registry before publishing");
+
+    for (const env of [
+      { VERSION: "", INTEGRITY: integrity },
+      { VERSION: version, INTEGRITY: "sha512-short" },
+    ]) {
+      const result = runBash(
+        `curl() { return 2; }\nsleep() { :; }\n${script}`,
         {
-          cwd,
-          env: {
-            GITHUB_OUTPUT: path.join(cwd, `output-${version}`),
-            RUNNER_TEMP: cwd,
-            VERSION: version,
-            INTEGRITY: integrity,
-          },
+          env: { ...env, MODE: "plan" },
         }
       );
 
-    expect(run("2.2.0").stdout).toContain("publish=true");
-    expect(run("2.1.0").stdout).toContain("publish=false");
-    expect(run("2.1.0", "sha512-mismatch").status).toBe(1);
-    expect(run("2.0.0").status).toBe(1);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("invalid expected version or SHA-512");
+    }
+  });
+
+  it("only authorizes a missing newer version, never an exact retry or uncertain state", () => {
+    expect(checkRegistry("plan", old)).toMatchObject({
+      status: 0,
+      output: "publish=true",
+    });
+
+    for (const snapshot of [lagging, ready]) {
+      expect(checkRegistry("plan", snapshot)).toMatchObject({
+        status: 0,
+        output: "publish=false",
+      });
+    }
+    for (const snapshot of [
+      "",
+      "{}",
+      registry("2.10.0"),
+      registry(version),
+      registry(version, "wrong"),
+    ]) {
+      const result = checkRegistry("plan", snapshot);
+
+      expect(result.status).not.toBe(0);
+      expect(result.output).toBe("");
+    }
+  });
+
+  it("reports every observation and waits for both the target hash and latest", () => {
+    const result = checkRegistry("verify", "", old, lagging, ready);
+
+    expect(result.status).toBe(0);
+    expect(result.output).toBe("");
+    expect(result.stdout.match(/expected=2\.2\.0/gu)).toHaveLength(4);
+    expect(result.stdout).toContain("latest=unknown integrity=unknown");
+    expect(result.stdout).toContain("latest=2.1.0 integrity=absent");
+    expect(result.stdout).toContain("latest=2.1.0 integrity=match");
+    expect(result.stdout).toContain("latest=2.2.0 integrity=match");
+  });
+
+  it("blocks conflicting target bytes immediately even while latest lags", () => {
+    for (const latest of ["2.1.0", version]) {
+      const result = checkRegistry("verify", registry(latest, "wrong"), ready);
+
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toContain("integrity=conflict");
+      expect(result.stdout).not.toContain("sleep=");
+    }
+  });
+
+  it("rejects malformed metadata and newer tags without retrying or writing", () => {
+    for (const snapshot of [
+      registry(version, null),
+      registry(`${version} `, integrity),
+      registry("2.10.0", integrity),
+      ready + old,
+    ]) {
+      const result = checkRegistry("verify", snapshot, ready);
+
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).not.toContain("sleep=");
+      expect(result.output).toBe("");
+    }
+  });
+
+  it("accepts a registry that converges after the previous 75-second limit", () => {
+    const result = checkRegistry(
+      "verify",
+      old,
+      old,
+      lagging,
+      lagging,
+      lagging,
+      ready
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("sleep=45");
+    expect(result.stdout).toContain("latest=2.2.0 integrity=match");
+  });
+
+  it("bounds the propagation window and never promotes a stale latest to success", () => {
+    const result = checkRegistry("verify", lagging);
+    const seconds = [...result.stdout.matchAll(/sleep=(\d+)/gu)].reduce(
+      (sum, entry) => sum + Number(entry[1]),
+      0
+    );
+
+    expect(seconds).toBeGreaterThanOrEqual(300);
+    expect(seconds).toBeLessThanOrEqual(600);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toContain("timed out");
   });
 });
 
