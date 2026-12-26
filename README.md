@@ -12,7 +12,9 @@
 
 ## 使用
 
-在仓库根目录运行以下命令。前两种用法不执行输入，最后一种会在封闭运行时重放程序。
+**直接使用发布版**：安装作用域包 `npm install --global @calderknox/cj`，用 `cj --version` 确认版本。命令名是 `cj`，不要安装无作用域的同名包。版本差异见[升级说明](CHANGELOG.md)。
+
+**从源码运行**：在仓库根目录执行以下命令。前两种用法不执行输入，最后一种会在封闭运行时重放程序。
 
 ```bash
 pnpm install
@@ -222,5 +224,6 @@ CLI 模式的完整列表、选项组合、模式 × 选项兼容规则与示例
 | 判断局部改写是否成立 | [重建封闭范围](docs/reconstruction-closed-scope.md) | [Bundle 重建](docs/bundle-rebuild.md)的守卫与拒绝条件 |
 | 判断整份候选能否交付 | [还原规格](docs/restore-spec.md) | [引擎验证](docs/engine-verification.md)与 [clean 规格](docs/clean-spec.md) |
 | 审查仓库变更 | [贡献规则](AGENTS.md) | [开发命令](#开发命令)、[本体](ontology/README.md)与 [V&V 运行手册](docs/vv-runbook.md) |
+| 核对发布版与 npm 分发 | [版本变更](CHANGELOG.md) | [制品来源与工作流结果](.github/GITHUB.md#3-流水线触发到结果)及 [npm 验证与恢复](.github/GITHUB.md#npm-分发) |
 | 选择后续工作 | [状态登记表](docs/status-registry.md) | [全仓库改进计划 1](docs/improvement-plan-1-adaptive-cook.md)、[语义可靠性计划](docs/improvement-plan.md)与[历史残余](docs/historical-residuals.md) |
 | 评估升级影响 | [CHANGELOG](CHANGELOG.md) | 对应版本、提交与验收记录 |

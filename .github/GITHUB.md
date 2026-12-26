@@ -1,6 +1,6 @@
 # `.github/` — 协作入口与自动化契约
 
-**一句话结论：本目录不生产第二份事实，只把仓库已有的事实源翻译成 GitHub 能执行的入口、模板与门禁。**
+**交付分三个问题：提交是否通过验收，标签是否生成可信制品，用户能否从 npm 获取对应版本。** 先按[流水线结果](#3-流水线触发到结果)定位失败环节。若 GitHub Release 已发布而 npm 验证超时，直接看 [npm 分发](#npm-分发)，不要重推标签。
 
 - **人**从这里进入：报告问题、提交 PR、了解支持与安全流程。
 - **机器**从这里执行：`pnpm vv` 六阶段证据链、CodeQL、依赖审查、发布与来源证明。
@@ -17,7 +17,7 @@
 │                        CODEOWNERS · PR 模板 · Issue 表单
 │
 ├── 自动化层（机器）     CI（六阶段 V&V）· CD（非可发布候选制品）· Release（标签重建发布）
-│                        CodeQL · Dependency Review · setup-environment
+│                        Publish npm（作用域包分发与验证）· CodeQL · Dependency Review
 │
 └── 治理层（长期）       dependabot · release notes 分类 · Copilot 指令
 ```
@@ -27,7 +27,7 @@
 | 层 | 回答的问题 | 失败时发生什么 |
 | --- | --- | --- |
 | 协作层 | 人如何提出、讨论和提交变更？ | 模板与指南阻止信息不全的 issue / PR |
-| 自动化层 | 变更是否满足完成定义？ | 门禁失败即不可合并；发布失败即不产出 Release |
+| 自动化层 | 哪个提交、制品或版本通过了检查？ | 必需门禁失败时不合并；分发验证失败不撤销已创建的 Release |
 | 治理层 | 依赖、标签、发布说明和 AI 建议如何长期不漂移？ | Dependabot 开 PR；release 分类回落到 Other |
 
 ---
@@ -43,13 +43,31 @@
 
 ## 3. 流水线：触发到结果
 
-触发条件、产物与失败语义见各 workflow 自身。
+**一次成功只证明本阶段的结果。** 沿目标 SHA、发布标签和包版本依次核对，不用下游状态推断上游失败，也不用上游绿灯代替下游验证。
 
-**为什么六阶段要在一个 job 里跑？** `detect → test → verify → evaluate → confirm → accept` 共享累计 SHA-256 证据链；拆成六个进程会破坏链。`reusable-ci.yml` 在 PR / merge_group 上运行两条独立路径：Trusted V&V 在任何安装或候选代码执行前检出并验证 base `.trusted`，用 base 的验证器、全部非测试辅助模块、ontology schema / shapes、配置、基线、脚本 / actions、包清单与锁文件、构建 / 测试配置覆盖候选检出并清理嵌套 `node_modules` / 预置 `dist` 后运行一次 `pnpm vv`；Candidate V&V 原样检出候选提交，但工具链由可信 base 的 setup-environment action 经 `.trusted-candidate-setup` 检出并校验（HEAD / 干净 / ls-files 全 H / 无 exclude / 文件为普通文件）后安装（保留真实 `GITHUB_*` 命令文件），候选构建前将 setup 的 action.yml 存入步骤输出并删除检出目录，证据上传步骤结束后再恢复该文件供 runner 收尾，然后直接执行候选构建与 `packages/verification/dist/vv/cli.js all`（不调用候选 `vv` / `build` 脚本），其证据由独立 clean runner 下载并用 base 的 `.github/scripts/assert-stage.mjs` 逐阶段重算核验。每条路径运行前清空 `.vv`，运行后要求恰好一个时间戳与 manifest `runId` / `startedAt` 绑定本次调用的运行目录，候选运行步骤禁用 `GITHUB_ENV` / `GITHUB_PATH` 重定向；两条证据链分别上传、互不覆盖。`.github/scripts/assert-stage.mjs` 再从 `run-manifest.json` 独立重算并校验累计证据链，把 Trusted V&V 的每个阶段 artifact 映射成独立检查；`verify-evidence-run.mjs` 要求 manifest 按序声明全部六阶段且每个 artifact 与哈希链完整；gate 始终运行，必需路径失败时显式失败，不会以 skipped 放行，既保住证据链，又让 ruleset 可以逐阶段要求。`push` 到 main、`workflow_dispatch` 与未来的定时调用只运行一次完整 V&V。V&V 在同一 runner 进程内执行候选业务源码与测试；可信 base setup 隔离、运行步骤 `GITHUB_ENV` / `GITHUB_PATH` 禁用与 `PATH` 重置只降低误重定向风险，不是恶意代码安全沙箱；PR 工作流 YAML 仍由 CODEOWNERS / 分支保护约束。
+| 要确认什么 | 看哪个工作流 | 判断依据 |
+| --- | --- | --- |
+| 这次变更可以合并吗？ | CI、CodeQL 与分支要求的检查 | 目标 SHA 的必需检查全部通过，六阶段验收为 `ACCEPTED` |
+| `main` 可以打包吗？ | CD | 成功 CI 的证据与目标提交一致，候选制品通过校验；不用于发布 |
+| 这个标签已经发布吗？ | Release | 标签指向已验证提交，重新构建并验证来源后创建正式 Release |
+| npm 分发完成了吗？ | Publish npm | `verify` 同时确认目标版本的 SHA-512 和 `latest`；[超时或冲突的处理](#npm-分发)不同 |
 
-**为什么 CD 不发布？** 合并只代表“可交付”。发布需要一个显式、不可歧义的版本标签，并在发布前对同一提交重新跑 V&V、生成 SBOM 与来源证明。两件事分开，回滚边界才清楚。
+### CI：一次运行形成证据，独立门禁核对结论
 
-**P0-B 契约：CD 产出不可发布候选，Release 重建发布。** `.github/workflows/cd.yml` 只打包已有成功 CI 的 main 提交（`workflow_dispatch` 必须显式给出 40 位 SHA 与 CI run id，不回退 `github.sha`），在安装 / 构建前校验 CI provenance 与未过期 `vv-evidence-trusted`（要求完整六阶段证据链），写出并校验 `dist/artifact-manifest.json`（绑定 commit、tag/ref、包版本、lockfile、tarball / SBOM hash、toolchain 与 V&V runId）；上传的 `cj-release-candidate-*` 明确**不可发布**，不生成 provenance attestation。`.github/workflows/release.yml` 采用 `release-rebuild` 策略：从标签提交重新构建并重跑六阶段 V&V，上传 `vv-evidence-release` 证据工件，**从不下载或提升 CD 候选**；publish job 检出已验证的 commit 并校验 HEAD，重新校验 artifact manifest，生成 provenance attestation 后独立执行 `gh attestation verify`，验证失败即不创建 Release。workflow 与脚本由离线 contract 测试覆盖，边界见 [历史残余](../docs/historical-residuals.md)。
+`detect → test → verify → evaluate → confirm → accept` 共享一条累计 SHA-256 证据链。`reusable-ci.yml` 将六阶段放在一次运行中，再用独立任务逐阶段核对。推送到 `main` 或手动触发时只运行一次完整 V&V；PR 和 merge group 还要区分两条证据链：
+
+- **Trusted V&V：候选能否通过基准版本的检查？** 在安装或执行候选代码前校验 `.trusted` 检出，用基准提交的验证器、非测试辅助模块、本体 schema / shapes、配置、基线、脚本、Actions、包清单、锁文件和构建测试配置覆盖对应路径，并清理预置的 `node_modules` 和 `dist`，再运行 `pnpm vv`。
+- **Candidate V&V：候选自身的流程能否成立？** 保留候选源码，用经过校验的基准 `setup-environment` 安装工具链。安装后暂存并移走 `.trusted-candidate-setup` 的 action 清单，直接构建并执行 `packages/verification/dist/vv/cli.js all`，上传证据后恢复清单供 runner 收尾。独立的干净 runner 用基准提交的 `assert-stage.mjs` 复核候选证据。
+
+两条路径各自清空 `.vv`、生成并上传独立证据。`verify-evidence-run.mjs` 要求恰好一个与本次调用时间、manifest 和 `runId` 一致的完整目录；`assert-stage.mjs` 重算证据链并核对阶段结果。必需路径失败或缺失时，门禁不得以跳过代替通过。
+
+**隔离边界**：限制候选步骤写入 `GITHUB_ENV`、`GITHUB_PATH` 并重置 `PATH`，能减少误重定向，但同一 runner 仍执行候选源码和测试。这不是恶意代码沙箱；工作流本身仍需 CODEOWNERS 审查和分支保护。详见 [CI 集成](../docs/verification-validation.md#9-ci-集成)。
+
+### 发布：按制品追溯来源
+
+1. **CD 只生成候选。** `cd.yml` 校验 `main` 提交的成功 CI 和未过期的 `vv-evidence-trusted`，再构建、核对 `dist/artifact-manifest.json`。手动运行必须显式传入 40 位 SHA 和 CI run ID。`cj-release-candidate-*` 不生成发布来源证明，也不能直接发布。
+2. **Release 从标签重建。** `release.yml` 不提升 CD 候选。它重跑 V&V，上传 `vv-evidence-release`，按已验证的提交重新核对清单。只有生成来源证明并独立通过 `gh attestation verify` 后，才创建 GitHub Release。
+3. **npm 验证作用域包。** `publish.yml` 从已验证的 Release 附件生成 `@calderknox/cj`。只有注册表的 `latest` 指向目标版本，且该版本的 SHA-512 匹配作用域包，才能确认分发。清单字段和证据保留要求见 [V&V 运行手册](../docs/vv-runbook.md#11-cd--release-provenancep0-b)。
 
 ---
 
@@ -66,7 +84,8 @@
 | 基线 / 阈值变更的原因 | PR 描述的“### 基线 / 阈值变更原因”一节（`PULL_REQUEST_TEMPLATE.md`） | `reusable-ci.yml` 的 `baseline-rationale` job 调用 `.github/scripts/assert-baseline-rationale.mjs`，脚本从 base 提交读取，覆盖 `packages/verification/src/vv/baselines/`、`packages/verification/src/vv/config.json`、`packages/verification/src/vv/config.ts` 与 `packages/verification/src/analysis/loc-budget.test.ts` |
 | 阶段 artifact 文件名 | `packages/verification/src/vv/stage-order.json`（`.github/scripts/assert-stage.mjs` 从中派生） | gate 直接调用该脚本 |
 | CD / release provenance 与 artifact manifest | `.github/workflows/cd.yml` / `.github/workflows/release.yml` 与 `.github/scripts/write-artifact-manifest.mjs` / `.github/scripts/assert-artifact-manifest.mjs` | 策略与字段由脚本和离线 contract 测试校验，运行手册只解释不复制 |
-| Node / pnpm / open-ontologies 版本 | `.github/actions/setup-environment/action.yml`（权威） | 所有需要 Node/pnpm 的工作流复用该 action；CodeQL 与 Dependency Review 只使用官方 action。`reusable-ci.yml` 的默认输入必须与 action.yml 保持一致 |
+| npm 作用域包与分发结果 | `.github/scripts/pack-npm.sh` 与 `.github/workflows/publish.yml` | 重打包脚本计算预期 SHA-512，`verify` 与注册表比对；[恢复指南](#npm-分发)说明如何处理差异 |
+| Node / pnpm / open-ontologies 版本 | `.github/actions/setup-environment/action.yml`（权威） | `reusable-ci.yml` 的默认输入与该 action 保持一致。npm 的发布任务复用 `prepare` 解析出的 Node 版本，不检出仓库；CodeQL 与 Dependency Review 只使用官方 action |
 | 发布说明分类 | `.github/release.yml` | `release.yml` 使用 `--generate-notes` |
 | 变更日志 | [CHANGELOG.md](../CHANGELOG.md) | Release 不替代人工变更日志 |
 
@@ -86,7 +105,7 @@
 
 工作流本身的改动准则：
 
-1. **最小权限**：默认 `contents: read`；只有 Release 拿 `contents: write` 与证明权限，例外是 `dependency-review.yml` 的 `pull-requests: write` 与 `codeql.yml` 的 `security-events: write`。
+1. **最小权限**：默认 `contents: read`。只有 Release 的发布任务可写入仓库内容和来源证明。Publish npm 中只有 `publish` 可申请 OIDC 令牌，`verify` 不申请任何仓库权限。其他写权限限于 `dependency-review.yml` 的 `pull-requests: write` 与 `codeql.yml` 的 `security-events: write`。
 2. **必须有超时**：每个执行 job 都要有时限（reusable workflow 的调用方 job 由被调用 job 约束）。
 3. **必须有并发组**：PR 与 main 的新推送取消旧运行；发布不取消。
 4. **不吞错**：V&V、打包、发布步骤不得使用 `continue-on-error`。
@@ -120,12 +139,12 @@
 | 目的 | 选项 | 执行范围 |
 | --- | --- | --- |
 | 核对线上版本 | 勾选 `verify_only` | 比对目标哈希与 `latest`，跳过安装、预演和发布 |
-| 发布预演 | 仅勾选 `dry_run`（默认） | 隔离安装并冒烟测试；仅新版本执行 `npm publish --dry-run` |
+| 发布预演 | 仅勾选 `dry_run`（默认） | 隔离安装并冒烟测试；新版本只预演，不验证线上可用性；已存在且哈希一致的版本仍执行 `verify` |
 | 正式补发 | 两项都不勾选 | 同版本同哈希跳过写入；只允许发布尚不存在且比 `latest` 更新的版本 |
 
 #### 根据日志处理失败
 
-每次查询都记录尝试次数、目标 `expected`、实际 `latest` 和目标版本的 `integrity`。比对对象是 **npm 作用域包**，不是 GitHub Release 的原始 tarball。
+每次查询都记录尝试次数、目标 `expected`、实际 `latest` 和目标版本的 `integrity`。比对对象是 **npm 作用域包**，不是 GitHub Release 的原始 tarball。下表适用于只读 `verify`；写入前若查询失败或结果矛盾，不能据此认定版本不存在。
 
 | 观测结果 | 结论与操作 |
 | --- | --- |

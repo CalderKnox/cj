@@ -1,6 +1,6 @@
 # 文档总览
 
-**判断一份输出能否替换原程序，看这次运行的审计与观测范围；判断 cj 的变更能否合并，看目标提交的验收与 CI。** 两个问题需要不同的证据。历史计划和旧报告只能解释当时的决策。
+**先明确要验证的对象。** 一份输出能否替换原程序，看本次审计和观测范围；仓库变更能否合并，看目标提交的验收与 CI；发布版能否通过 npm 获取，看注册表中的版本和制品完整性。历史计划和旧报告只能解释当时的决策。
 
 ## 按问题找答案
 
@@ -9,7 +9,8 @@
 | 能否在不执行输入的情况下完成任务？ | [根 README](../README.md#使用) | [程序指南](program-guide.md)与 [CLI 参数组合](cli.md) |
 | 这份输出能否替换原程序？ | [解读审计结果](../README.md#如何解读结果) | [重放规范](restore-spec.md)、[clean 规格](clean-spec.md)与[引擎观测范围](engine-verification.md) |
 | 这次改动需要哪些验证？ | [仓库规则](../AGENTS.md)与[贡献指南](../.github/CONTRIBUTING.md) | [本体事实](../ontology/README.md)与 [V&V 判据](verification-validation.md) |
-| 哪一次运行支持交付结论？ | [V&V 运行手册](vv-runbook.md) | 目标提交的 CI、同一 runId 的六阶段产物与最终裁决 |
+| 哪一次运行支持合并结论？ | [V&V 运行手册](vv-runbook.md) | 目标提交的 CI、同一 runId 的六阶段产物与最终裁决 |
+| GitHub 已发布，npm 需要补发吗？ | [分发与恢复](../.github/GITHUB.md#npm-分发) | [交付证据](verification-validation.md#92-共享-provenance工具边界与发布策略p0-b)中的目标版本、作用域包 SHA-512 与 `latest` |
 | 从已发布版本升级要改什么？ | [变更日志](../CHANGELOG.md) | 对应版本的迁移说明；[状态登记表](status-registry.md)用于追溯历史 |
 
 ## 阅读路径

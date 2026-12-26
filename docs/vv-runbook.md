@@ -11,6 +11,7 @@
 | `accept` 返回 `REJECTED` | 本次验收未通过 | 从失败的 criterion 回查最早失败阶段，按 §5 归因；不要刷新基线来消除错误 |
 | 干净工作树的本地六阶段通过 | 该提交在本次配置、语料和工具链下通过本地验收 | 保留整份目录；另查目标 SHA 的 hosted CI |
 | 目标 SHA 的 hosted CI 成功 | 该次事件要求的检查通过 | 记录 CI 链接；发布前另查 §1.1 的产物来源要求 |
+| GitHub Release 已发布，npm `verify` 超时 | GitHub 附件已发布，尚未确认 npm 的 `latest` 与制品是否一致 | 先[只重跑验证](../.github/GITHUB.md#npm-分发)，不要重推标签或再次上传 |
 
 [阶段判据](verification-validation.md)解释为什么通过或拒绝；[引擎验证](engine-verification.md)界定重放能证明哪些行为。历史运行见[计划状态登记表](status-registry.md)，不能替代当前证据。
 
@@ -53,10 +54,13 @@
 
 ### 1.1 CD / release provenance（P0-B）
 
+**按交付对象核对证据。** CD 候选、GitHub Release 附件和 npm 作用域包不是同一份归档。CD 只验证候选；Release 从标签重建；npm 根据经过来源验证的 Release 附件重打包。跨阶段应核对版本、提交和来源，不能直接比较不同归档的哈希。
+
 - **CD provenance**：`.github/workflows/cd.yml` 仅打包已成功 CI 的 main 提交；`workflow_dispatch` 必须显式提供 40 位 commit SHA 与 CI run id（不回退到 `github.sha`），并在安装 / 构建候选前通过 `.github/scripts/fetch-ci-provenance.mjs` 与 `.github/scripts/verify-ci-provenance.mjs` 校验 main tip、checkout HEAD、API `head_sha`、workflow / branch / event、期望的 `repository` 与 `head_repository`、artifact `workflow_run.id` 与未过期 `vv-evidence-trusted` artifact，且用共享脚本（完整 manifest schema + `--expected-commit`）核验证据运行。
 - **release-rebuild 策略**：`.github/workflows/release.yml` 从 tag 重新构建并重跑 V&V，不提升 CD 候选 artifact，并上传 `vv-evidence-release` 证据工件；tag 版本 / HEAD / `GITHUB_SHA` / `origin/main` 可达性在任何 setup 或仓库脚本执行前用 runner 自带 node 与 git 校验；publish job 检出已验证的 commit（不是可变 tag ref）并校验 HEAD 一致后才继续。
 - **artifact manifest**：`.github/scripts/write-artifact-manifest.mjs` / `.github/scripts/assert-artifact-manifest.mjs` 绑定并校验 `dist/artifact-manifest.json`（schemaVersion=1：commit / ref / tag / repository、包版本、lockfile、tarball / SBOM hash 与大小、toolchain、V&V runId、CI run id、精确文件集合），并按期望值核对 repository、Node / pnpm / platform / arch toolchain 与 open-ontologies version / SHA-256（CD candidate 不得声称 open-ontologies 绑定）；attestation 生成后独立 `gh attestation verify` 才发布。
-- **共享校验与覆盖范围**：`.github/scripts/assert-stage.mjs` 与共享脚本都执行完整 manifest schema 与阶段 evidence schema 校验。上述 workflow 与脚本由离线测试覆盖，本变更未在 hosted runner 执行。
+- **npm 分发**：以 `prepare` 计算的作用域包 SHA-512 为准。保留本次运行链接、目标版本和 `verify` 最后一次观测。若同版本哈希冲突，停止并核对附件及重打包过程；若只有 `latest` 落后，按[恢复指南](../.github/GITHUB.md#npm-分发)重查。
+- **证据边界**：离线测试验证工作流和脚本的判断逻辑，实际交付结论要查对应的托管运行。CI 与 CD 还会通过 `.github/scripts/assert-stage.mjs` 和共享校验脚本核对阶段证据与 manifest。
 
 ## 2. 干净与 dirty 工作树
 
