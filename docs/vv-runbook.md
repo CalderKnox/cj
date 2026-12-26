@@ -118,7 +118,7 @@
 
 ### 7.1 计划与执行
 
-**先查输入清单，不要用候选测试的数量判断覆盖是否完整。** 按[分层选择规则](verification-validation.md#从变更清单到执行证据)选择 tier，使用 `resolveTierPlan()` 生成可执行计划。`selectChangedTestFiles()` 只能帮助排查候选匹配。
+**先查输入清单，不要用候选测试的数量判断覆盖是否完整。** 按[分层选择规则](verification-validation.md#从变更清单到执行证据)选择 tier，使用 `resolveTierPlan()` 生成可执行计划。`selectChangedTestFiles()` 只能帮助排查候选匹配；只要任一输入清单不完整，它就返回空列表，不能把合法前缀交给后续执行。
 
 | 首个诊断 | 检查什么 | 如何恢复 |
 | --- | --- | --- |

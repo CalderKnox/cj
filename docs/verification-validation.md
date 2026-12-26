@@ -534,7 +534,7 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 
 #### 从变更清单到执行证据
 
-**先验证整份清单，再匹配测试。** `resolveTierPlan()` 决定计划能否执行，`selectChangedTestFiles()` 只返回候选并集。候选非空不能证明每项变更都有对应测试。`packages/verification/src/vv/test-lanes/tiers.ts` 定义以下四种范围：
+**先验证整份清单，再匹配测试。** `resolveTierPlan()` 决定计划能否执行，`selectChangedTestFiles()` 只返回候选并集；但两者都拒绝不完整的输入清单。候选非空不能证明每项变更都有对应测试。`packages/verification/src/vv/test-lanes/tiers.ts` 定义以下四种范围：
 
 | tier                  | 选择依据                           | 覆盖率要求 |
 | --------------------- | ---------------------------------- | ---------- |
@@ -543,7 +543,7 @@ node packages/verification/dist/vv/cli.js test        # 测试套件
 | `full-vv`             | 发现清单中的全部测试               | 必需       |
 | `nightly-real-corpus` | 全部测试，并要求真实语料和夜间标记 | 必需       |
 
-1. **检查输入。** 发现清单只接受仓库相对的 `.test.ts` 文件；只有 `changed-file` 读取变更清单，其中可包含源码等非测试文件。两类路径都裁剪首尾空白、统一分隔符并去掉 `./`，拒绝空白、绝对路径、盘符、`..` 路径段与 NUL。任一清单缺项或含无效路径时，计划在读取测试源码前失败，分别报告 `tier-invalid-test-selection` 或 `tier-invalid-changed-selection`。
+1. **检查输入。** 发现清单只接受仓库相对的 `.test.ts` 文件；只有 `changed-file` 读取变更清单，其中可包含源码等非测试文件。两类路径都裁剪首尾空白、统一分隔符并去掉 `./`，拒绝空白、绝对路径、盘符、`..` 路径段与 NUL。任一清单缺项或含无效路径时，计划在读取测试源码前失败，分别报告 `tier-invalid-test-selection` 或 `tier-invalid-changed-selection`；直接调用候选 helper 也返回空列表，不保留合法前缀。
 2. **匹配候选。** 直接变更的测试必须精确命中发现路径。其他变更按有分隔符（`-` / `_` / `.`）的文件名主干或有边界的源码 token 匹配，`target.ts` 不匹配 `targeted.test.ts` 或 `targeted` 标识符。候选匹配不读取非测试文件。
 3. **核对完整性。** 变更清单为空、全部未命中、部分未命中分别报告 `tier-empty-changed-files`、`tier-no-changed-tests`、`tier-unmapped-changes`。部分未命中时保留排序后的 `unmappedFiles`。任何失败计划均返回空 `testFiles`，不自动回退到 `full-vv`。
 

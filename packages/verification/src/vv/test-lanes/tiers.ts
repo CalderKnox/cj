@@ -250,21 +250,25 @@ function classifyRepoPaths(
 ) {
   const valid = new Set<string>();
   const files = readSelection(paths);
-  if (!files) return { ok: false, valid, invalid: null };
+  if (!files) return { ok: false, valid, invalid: null, nonTest: [] };
 
   const invalid: string[] = [];
+  const nonTest: string[] = [];
   for (const file of files) {
     const normalized = normalizeRepoPath(file);
-    if (normalized && (kind === "change" || isTestFile(normalized))) {
-      valid.add(normalized);
-    } else {
+    if (!normalized) {
       invalid.push(file.trim());
+    } else if (kind === "test" && !isTestFile(normalized)) {
+      nonTest.push(file.trim());
+    } else {
+      valid.add(normalized);
     }
   }
   return {
     ok: invalid.length === 0,
     valid,
     invalid: invalid.sort(compareText),
+    nonTest: nonTest.sort(compareText),
   };
 }
 
@@ -321,11 +325,14 @@ export function selectChangedTestFiles(
   discoveredTestFiles: readonly string[],
   options: { readonly repoRoot?: string } = {}
 ) {
-  return mapChangedTests(
-    classifyRepoPaths("change", changedFiles).valid,
-    classifyRepoPaths("test", discoveredTestFiles).valid,
-    options.repoRoot
-  ).testFiles;
+  const changes = classifyRepoPaths("change", changedFiles);
+  const discovered = classifyRepoPaths("test", discoveredTestFiles);
+  if (!changes.ok || !discovered.ok) {
+    return [];
+  }
+
+  return mapChangedTests(changes.valid, discovered.valid, options.repoRoot)
+    .testFiles;
 }
 
 /** `resolveTierPlan` 的输入。 */
@@ -421,12 +428,16 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
 
   const findings = validateDefinition(definition);
   const discovery = classifyRepoPaths("test", input.discoveredTestFiles);
-  if (!discovery.ok) {
+  const invalidDiscovery =
+    discovery.invalid === null
+      ? null
+      : [...discovery.invalid, ...discovery.nonTest].sort(compareText);
+  if (!discovery.ok || discovery.nonTest.length > 0) {
     findings.push({
       severity: "error",
       code: "tier-invalid-test-selection",
       message: `tier ${definition.tier} requires a complete list of repository-relative .test.ts paths`,
-      evidence: { testFiles: discovery.invalid },
+      evidence: { testFiles: invalidDiscovery },
     });
   }
   let testFiles: readonly string[] = [];
@@ -434,7 +445,11 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
   if (definition.testFiles === "all") {
     testFiles = [...discovery.valid].sort(compareText);
 
-    if (discovery.ok && testFiles.length === 0) {
+    if (
+      discovery.ok &&
+      discovery.nonTest.length === 0 &&
+      testFiles.length === 0
+    ) {
       findings.push({
         severity: "error",
         code: "tier-empty-test-selection",
@@ -456,7 +471,7 @@ export function resolveTierPlan(input: TierPlanInput): TierPlan {
         code: "tier-empty-changed-files",
         message: `tier ${definition.tier} requires at least one changed file`,
       });
-    } else if (discovery.ok) {
+    } else if (discovery.ok && discovery.nonTest.length === 0) {
       const mapping = mapChangedTests(
         changes.valid,
         discovery.valid,

@@ -834,6 +834,17 @@ describe("tier planning and telemetry", () => {
     );
   });
 
+  it("rejects malformed helper inventories instead of returning partial candidates", () => {
+    const test = "packages/verification/src/vv/target.test.ts";
+    const validChanges = ["packages/verification/src/vv/target.ts"];
+    const invalidChanges = [...validChanges, "../outside.ts"];
+    const validTests = [test];
+    const invalidTests = [...validTests, "../outside.test.ts"];
+
+    expect(selectChangedTestFiles(invalidChanges, validTests)).toEqual([]);
+    expect(selectChangedTestFiles(validChanges, invalidTests)).toEqual([]);
+  });
+
   it("limits candidate matching to discovered test files", () => {
     const repoRoot = makeTempDir();
     fs.writeFileSync(path.join(repoRoot, "notes.md"), "target\n");
