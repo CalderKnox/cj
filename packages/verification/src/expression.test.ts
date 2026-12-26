@@ -1,10 +1,15 @@
+import { generate } from "@babel/generator";
+import { stringLiteral } from "@babel/types";
 import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 import { deobfuscate } from "cj";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { normalize, execute } from "./fixture-execution.js";
-import { stringSource } from "./string-source.js";
+
+function stringSource(value: string) {
+  return generate(stringLiteral(value)).code;
+}
 
 function transform(code: string, options: DeobfuscateOptions = {}) {
   return normalize(deobfuscate(code, options));

@@ -1,10 +1,11 @@
 import vm from "node:vm";
 
+import { generate } from "@babel/generator";
+import { stringLiteral } from "@babel/types";
 import { rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
 
 import { normalize } from "../fixture-execution.js";
-import { stringSource } from "../string-source.js";
 
 const TRIAL = { transforms: { scalarPropagation: true } };
 
@@ -144,7 +145,7 @@ function serializeArgument(argument: CallArg) {
   }
 
   return typeof argument === "string"
-    ? stringSource(argument)
+    ? generate(stringLiteral(argument)).code
     : String(argument);
 }
 

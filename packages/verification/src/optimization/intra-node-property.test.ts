@@ -1,9 +1,9 @@
 import vm from "node:vm";
 
+import { generate } from "@babel/generator";
+import { stringLiteral } from "@babel/types";
 import { rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
-
-import { stringSource } from "../string-source.js";
 
 const TRIAL = { transforms: { scalarPropagation: true } };
 const VALUES = [
@@ -175,7 +175,7 @@ const serializeArgument: SerializeObservedArgument = (value) => {
   }
 
   if (typeof value === "string") {
-    return stringSource(value);
+    return generate(stringLiteral(value)).code;
   }
 
   if (typeof value === "bigint") {
@@ -201,7 +201,10 @@ const serializeArgument: SerializeObservedArgument = (value) => {
   );
 
   return `({${keys
-    .map((key) => `[${stringSource(key)}]:${serializeArgument(record[key])}`)
+    .map(
+      (key) =>
+        `[${generate(stringLiteral(key)).code}]:${serializeArgument(record[key])}`
+    )
     .join(",")}})`;
 };
 

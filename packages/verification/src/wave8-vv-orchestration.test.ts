@@ -1373,7 +1373,7 @@ describe("markdown report escaping and partial stages", () => {
       verdict: "ACCEPTED | **forged**\n## injected",
       criteria: [
         {
-          id: "criterion|id\\|\\\\*\rnext<&>",
+          id: "criterion|id\\|\\\\*\r\nnext<&>",
           status: "pass",
           detail: "value | **bold**\n## injected detail",
         },
