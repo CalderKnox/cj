@@ -11,7 +11,7 @@ cj:cjProject a cj:Project ;
     rdfs:label "cj"@en ;
     rdfs:comment "基于 Babel 的 TypeScript monorepo：发布包 cj 通过单向依赖组合 core、engine、analysis 与 restore；默认入口仍是 clean。"@zh ;
     cj:sourceFile "packages/cj/package.json" ;
-    cj:version "2.1.1" ;
+    cj:version "2.1.2" ;
     cj:packageType "module" ;
     cj:binName "cj" ;
     cj:hasEntryPoint cj:cliEntry , cj:libraryEntry , cj:vvEntry ;
@@ -3677,7 +3677,7 @@ cj:cliEvidenceComponent a cj:Component ;
 
 cj:publicInternalPackagePolicyComponent a cj:Component ;
     rdfs:label "public facade / internal package version policy"@en ;
-    rdfs:comment "公共 / 内部包边界（P1-F）：packages/cj 是稳定 facade，版本 2.1.1，exports 仅暴露 .、./cli.js 与 ./package.json；@cj/core、@cj/engine、@cj/analysis、@cj/restore、@cj/verification 为 private 0.0.0 内部包，wildcard @cj/* exports 视为 internal/experimental 而非 semver 承诺；docs/cli.md 记录该策略，API baseline 保持不变。"@zh ;
+    rdfs:comment "公共 / 内部包边界（P1-F）：packages/cj 是稳定 facade，版本 2.1.2，exports 仅暴露 .、./cli.js 与 ./package.json；@cj/core、@cj/engine、@cj/analysis、@cj/restore、@cj/verification 为 private 0.0.0 内部包，wildcard @cj/* exports 视为 internal/experimental 而非 semver 承诺；docs/cli.md 记录该策略，API baseline 保持不变。"@zh ;
     cj:sourceFile "packages/cj/package.json" ;
     cj:evidence "packages/verification/src/improvement-p1f-boundary.test.ts covers facade exports, internal private 0.0.0 wildcard exports and API baseline compatibility / refusal" ;
     cj:documentedIn cj:cliDoc .

@@ -1,6 +1,6 @@
 {
   "name": "cj",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "Fail-closed JavaScript deobfuscator with rebuild, closed-runtime restore and verified clean",
   "keywords": [
     "ast",

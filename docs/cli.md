@@ -300,9 +300,9 @@ pnpm cj -- target.js --deobfuscate --event-log events.jsonl
 
 ### 7.4 包边界与版本策略
 
-**要点：`cj` 是唯一稳定 facade（`2.1.1`）；内部 workspace 包保持 `0.0.0`，wildcard exports 属于 internal/experimental；`api.json` 基线无需刷新。**
+**要点：`cj` 是唯一稳定 facade（`2.1.2`）；内部 workspace 包保持 `0.0.0`，wildcard exports 属于 internal/experimental；`api.json` 基线无需刷新。**
 
-- `packages/cj` 是稳定 facade：版本 `2.1.1`（semver），`packages/cj/package.json` 的 exports 只暴露 `.`、`cli.js` 与 `package.json` 子路径，不暴露内部 CLI 模块（如 `cli/options`、`cli/adapters`、`cli/diagnostics`）。仓库内测试通过 vitest alias 与 ambient 声明访问内部模块，这些路径不是公共 API。
+- `packages/cj` 是稳定 facade：版本 `2.1.2`（semver），`packages/cj/package.json` 的 exports 只暴露 `.`、`cli.js` 与 `package.json` 子路径，不暴露内部 CLI 模块（如 `cli/options`、`cli/adapters`、`cli/diagnostics`）。仓库内测试通过 vitest alias 与 ambient 声明访问内部模块，这些路径不是公共 API。
 - `@cj/core`、`@cj/engine`、`@cj/analysis`、`@cj/restore`、`@cj/verification` 均为 `private: true` 的内部 workspace 包，版本 `0.0.0`；它们的 wildcard `@cj/*` exports 是 internal/experimental，不承诺 semver、可在不通知外部消费者的情况下调整。建议后续将 wildcard 收紧为显式子路径映射（需要修改各 `package.json` 与 `tsconfig.json`，本工作包按所有权不直接编辑）。
 - 版本策略：发布只递增 `packages/cj/package.json` 与 `CHANGELOG.md`；内部包保持 `0.0.0`，不随 facade 版本漂移。公共错误/版本契约目前由内部 `@cj/core` 实现并通过 CLI 行为体现，`cj` 根导出表面保持不变，`api.json` 基线无需刷新。
 
