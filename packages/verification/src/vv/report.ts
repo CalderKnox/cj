@@ -592,9 +592,8 @@ function escapeMarkdown(value: string) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll("\\", "\\\\")
-    .replaceAll(/([`*_[\]|])/g, "\\$1")
-    .replaceAll(/\r?\n/g, " ");
+    .replaceAll(/([\\`*_[\]|])/g, "\\$1")
+    .replaceAll(/\r\n?|\n/g, " ");
 }
 
 function cell(value: JsonSerializable | string | undefined) {

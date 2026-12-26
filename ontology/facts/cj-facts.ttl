@@ -749,7 +749,7 @@ cj:transformerModule a cj:TransformerModule ;
 
 cj:vvSuiteModule a cj:VvSuiteModule ;
     rdfs:label "packages/verification/src/vv"@en ;
-    rdfs:comment "仓库级 V&V 框架；不是发布库 API。packages/verification/src/vv/config.ts 的 CONFIG_RULES 同时声明允许的配置键与校验顺序；validateSection 先拒绝未知键，再逐项校验。vv/cli.ts 用 STAGE_ORDER 校验阶段命令；vv/report.ts 按同一顺序呈现已有阶段并标注缺失的验收结果。"@zh ;
+    rdfs:comment "仓库级 V&V 框架；不是发布库 API。packages/verification/src/vv/config.ts 的 CONFIG_RULES 同时声明允许的配置键与校验顺序；validateSection 先拒绝未知键，再逐项校验。vv/cli.ts 用 STAGE_ORDER 校验阶段命令；vv/report.ts 按同一顺序呈现已有阶段并标注缺失的验收结果，反斜杠与 Markdown 定界符一次转义，行分隔符 CR/LF 归为空格。packages/verification/src/string-source.ts 用 Babel 字符串字面量生成验证脚本中的字符串数据。"@zh ;
     cj:sourceFile "packages/verification/src/vv/index.ts" ;
     cj:modulePath "packages/verification/src/vv" ;
     cj:dependsOn cj:libraryModule , cj:cliModule ;

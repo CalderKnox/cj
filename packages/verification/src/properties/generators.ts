@@ -3,6 +3,8 @@
 import type { CollectedConstraint } from "@cj/analysis/constraints.js";
 import fc from "fast-check";
 
+import { stringSource } from "../string-source.js";
+
 /** 每条性质的固定随机种子（32 位非负整数）。 */
 export const PROPERTY_SEEDS = {
   observableEquivalence: 0x5e_ed01,
@@ -286,8 +288,8 @@ export function renderAsyncAttributionCase(input: AsyncAttributionCase): {
   readonly expectation: AsyncAttributionExpectation;
 } {
   const { kind, messageA, messageB, catchWhich, count } = input;
-  const a = JSON.stringify(messageA);
-  const b = JSON.stringify(messageB);
+  const a = stringSource(messageA);
+  const b = stringSource(messageB);
   const firstCatch = catchWhich === "first";
 
   switch (kind) {

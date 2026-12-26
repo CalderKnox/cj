@@ -120,6 +120,8 @@ node packages/verification/dist/vv/cli.js all --json
 
 ## 4. 证据目录与链式哈希
 
+Markdown 报告中的文本字段将 CR、LF 或 CRLF 归为空格，并同时转义反斜杠与 Markdown 定界符。验证脚本中动态生成的字符串通过 Babel 字符串字面量输出；这只适用于独立 JavaScript 源码，不适用于内联 HTML。
+
 ```
 .vv/reports/<run-id>/
   run-manifest.json   # 语料 / 配置 / 环境 / git / 工作树内容 hash / 每个 case 的输入绑定

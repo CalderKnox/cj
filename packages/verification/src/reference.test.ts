@@ -337,8 +337,7 @@ describe("literal tables: global-scope mutation hazards", () => {
   });
 
   it("does not fold top-level tables reachable from the Function constructor", () => {
-    const inner = 'table = ["b"];';
-    const code = `var table = ["a"]; new Function(${JSON.stringify(inner)})(); var out = table[0]; out;`;
+    const code = `var table = ["a"]; new Function('table = ["b"];')(); var out = table[0]; out;`;
 
     const output = deobfuscate(code);
 

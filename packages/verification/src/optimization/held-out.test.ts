@@ -4,6 +4,7 @@ import { rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
 
 import { normalize } from "../fixture-execution.js";
+import { stringSource } from "../string-source.js";
 
 const TRIAL = { transforms: { scalarPropagation: true } };
 
@@ -142,7 +143,9 @@ function serializeArgument(argument: CallArg) {
     return Object.is(argument, -0) ? "-0" : String(argument);
   }
 
-  return JSON.stringify(argument);
+  return typeof argument === "string"
+    ? stringSource(argument)
+    : String(argument);
 }
 
 function observe(code: string, call: HeldOutCall) {

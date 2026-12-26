@@ -3,6 +3,8 @@ import vm from "node:vm";
 import { rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
 
+import { stringSource } from "../string-source.js";
+
 const TRIAL = { transforms: { scalarPropagation: true } };
 const VALUES = [
   "0",
@@ -173,7 +175,7 @@ const serializeArgument: SerializeObservedArgument = (value) => {
   }
 
   if (typeof value === "string") {
-    return JSON.stringify(value);
+    return stringSource(value);
   }
 
   if (typeof value === "bigint") {
@@ -199,7 +201,7 @@ const serializeArgument: SerializeObservedArgument = (value) => {
   );
 
   return `({${keys
-    .map((key) => `${JSON.stringify(key)}:${serializeArgument(record[key])}`)
+    .map((key) => `[${stringSource(key)}]:${serializeArgument(record[key])}`)
     .join(",")}})`;
 };
 
