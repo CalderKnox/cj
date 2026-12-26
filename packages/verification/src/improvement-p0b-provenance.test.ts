@@ -1092,6 +1092,31 @@ describe("npm publishing from a signed release", () => {
     expect(verify).not.toMatch(/id-token|npm publish|environment: npm/u);
   });
 
+  it("permits manual verification without running the publishing path", () => {
+    const verify = jobBlock(workflow, "verify");
+    const disabled = "if: ${{ !inputs.verify_only }}";
+
+    expect(workflow).toMatch(
+      /verify_only:\n +description: [^\n]+\n +type: boolean\n +default: false/u
+    );
+    expect(stepBlock(prepare, "Check registry before publishing")).toContain(
+      disabled
+    );
+    expect(stepBlock(prepare, "Smoke-test the scoped CLI and API")).toContain(
+      disabled
+    );
+    expect(
+      stepBlock(prepare, "Pack scoped CLI from verified release")
+    ).not.toContain("if:");
+    expect(publish).toContain("!inputs.dry_run && !inputs.verify_only");
+    expect(verify).toContain(
+      "needs.publish.result == 'skipped' && (inputs.verify_only ||"
+    );
+    expect(verify).toContain(
+      "INTEGRITY: ${{ needs.prepare.outputs.integrity }}"
+    );
+  });
+
   it("checks the downloaded archive before the only npm write", () => {
     const cwd = temporaryDirectory("cj-npm-oidc-");
     const script = stepRun(publish, "Publish scoped archive");

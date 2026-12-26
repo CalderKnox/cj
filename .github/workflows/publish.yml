@@ -15,6 +15,10 @@ on:
         description: Preview and smoke-test without publishing
         type: boolean
         default: true
+      verify_only:
+        description: Only verify the signed release against npm (overrides dry_run)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -90,6 +94,7 @@ jobs:
       # Keep the same decision at both write gates without checking out code under OIDC.
       - name: Check registry before publishing
         id: check
+        if: ${{ !inputs.verify_only }}
         env:
           MODE: plan
           VERSION: ${{ steps.release.outputs.version }}
@@ -159,7 +164,7 @@ jobs:
             fi
             if [[ "$latest" == "$VERSION" && "$integrity" == match ]]; then exit 0; fi
           done
-          echo "::error::npm $MODE timed out for $VERSION; check registry state before retrying any write"
+          echo "::error::npm $MODE timed out for $VERSION; check the registry with verify_only before publishing again"
           exit 1
 
       - name: Preview the new version
@@ -169,6 +174,7 @@ jobs:
         run: npm publish "$RUNNER_TEMP/npm/calderknox-cj-$VERSION.tgz" --access public --ignore-scripts --dry-run
 
       - name: Smoke-test the scoped CLI and API
+        if: ${{ !inputs.verify_only }}
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
@@ -191,7 +197,7 @@ jobs:
 
   publish:
     needs: prepare
-    if: needs.prepare.outputs.publish == 'true' && !inputs.dry_run
+    if: needs.prepare.outputs.publish == 'true' && !inputs.dry_run && !inputs.verify_only
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: npm
@@ -228,7 +234,7 @@ jobs:
     needs: [prepare, publish]
     if: >-
       !cancelled() && needs.prepare.result == 'success' && (needs.publish.result == 'success' ||
-       (needs.publish.result == 'skipped' && needs.prepare.outputs.publish == 'false'))
+       (needs.publish.result == 'skipped' && (inputs.verify_only || needs.prepare.outputs.publish == 'false')))
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions: {}

@@ -111,19 +111,39 @@
 
 ### npm 分发
 
+**先判断需要重跑哪个任务。** 如果 `publish` 已成功而 `verify` 超时，只重跑 `verify`，复用该次运行的预期 SHA-512。如果旧运行没有独立的 `verify`（如 `v2.1.2`），从 `main` 新建 `verify_only` 运行。它会重新验证最新稳定 Release 的来源并重打作用域包，不会再次发布，也不会改写旧运行的结论。
+
+#### 选择运行方式
+
+在 Actions → Publish npm → Run workflow 选择 `main`，输入最新稳定标签。`verify_only` 优先于 `dry_run`。
+
+| 目的 | 选项 | 执行范围 |
+| --- | --- | --- |
+| 核对线上版本 | 勾选 `verify_only` | 比对目标哈希与 `latest`，跳过安装、预演和发布 |
+| 发布预演 | 仅勾选 `dry_run`（默认） | 隔离安装并冒烟测试；仅新版本执行 `npm publish --dry-run` |
+| 正式补发 | 两项都不勾选 | 同版本同哈希跳过写入；只允许发布尚不存在且比 `latest` 更新的版本 |
+
+#### 根据日志处理失败
+
+每次查询都记录尝试次数、目标 `expected`、实际 `latest` 和目标版本的 `integrity`。比对对象是 **npm 作用域包**，不是 GitHub Release 的原始 tarball。
+
+| 观测结果 | 结论与操作 |
+| --- | --- |
+| `match` 且 `latest` 等于目标版本 | 分发验证通过，无需补发 |
+| `absent`、`unknown` 或 `match` 但 `latest` 落后 | 版本暂不可见、查询失败或标签滞后。最多查询 12 次，累计等待 470 秒，每次请求限时 10 秒；超时后先只重跑验证 |
+| `conflict`、元数据无效或 `latest` 已超前 | 立即停止。核对来源、版本和归档；不移动 Git 标签，不回退 `latest` |
+
+#### 自动触发与首次配置
+
 `publish.yml` 监听 `Release` 工作流成功完成，不依赖 `GITHUB_TOKEN` 创建发布页后再次触发 `release` 事件。只处理最新的正式 Release。安装命令是 `npm install --global @calderknox/cj`；不要安装无作用域的同名包。
+
+正式分发时，`prepare` 和 `publish` 分别查询注册表，避免重跑时沿用过期的发布许可。只有 `publish` 拥有 `id-token: write`，使用 npm OIDC，写入前重新校验下载归档的 SHA-512，不需要 `NPM_TOKEN`。
 
 **首次启用**：把工作流合并到 `main`，在 GitHub 配置 `npm` environment，仅允许 `main` 部署。在 npm 的 `@calderknox/cj` 设置中配置 GitHub Actions Trusted Publisher：仓库 `CalderKnox/cj`、文件名 `publish.yml`、环境 `npm`，允许直接 `npm publish`。也可先运行 `npm trust list @calderknox/cj`，确认没有现存配置后再执行：
 
 ```bash
 npm trust github @calderknox/cj --repository CalderKnox/cj --file publish.yml --environment npm --allow-publish
 ```
-
-**发布成功但 `verify` 超时，只重跑失败的验证任务。** 它会复用原归档的 SHA-512，不申请发布身份。预演时在 Actions → Publish npm → Run workflow 选择 `main`，输入最新稳定标签，保留默认的 `dry_run`。确认需要补发新版本后才取消勾选。
-
-`prepare` 和 `publish` 在各自执行时都查 registry，避免单独重跑 `publish` 时沿用过期的发布许可。只有 `publish` 拥有 `id-token: write`；它使用 npm OIDC，写入前重新校验下载归档的 SHA-512，不需要 `NPM_TOKEN`。比对对象是 **npm 作用域包**，不是 GitHub Release 的原始 tarball。
-
-**读懂 `verify` 日志**：每次查询都记录尝试次数、目标 `expected`、实际 `latest` 和目标版本的 `integrity`。查不到版本（`absent`）、网络不可用（`unknown`）或哈希已匹配（`match`）但 `latest` 仍旧时，最多查询 12 次，累计等待 470 秒，每次请求限时 10 秒。同版本哈希冲突（`conflict`）、无效元数据或 `latest` 已超前时立即停止。先核对来源与归档，不删除或移动 Git 标签，也不回退 `latest`。
 
 ### 本地预检
 

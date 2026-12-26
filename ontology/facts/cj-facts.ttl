@@ -3492,9 +3492,9 @@ cj:releaseRebuildPolicyComponent a cj:Component ;
 
 cj:npmDistributionComponent a cj:Component ;
     rdfs:label "npm distribution from GitHub Release"@en ;
-    rdfs:comment "publish.yml 校验最新稳定 Release 的标签、提交与附件来源证明，调用 .github/scripts/pack-npm.sh 生成 @calderknox/cj；仅独立 OIDC job 可在复查注册表后写入通过安装测试与归档校验的新版本。同版本同 SHA-512 跳过写入；独立只读 verify 任务核对目标版本完整性与 latest，传播延迟有界重试，冲突立即失败，可单独重跑验证。"@zh ;
+    rdfs:comment "publish.yml 校验最新稳定 Release 的标签、提交与附件来源证明，调用 .github/scripts/pack-npm.sh 生成 @calderknox/cj；仅独立 OIDC job 可在复查注册表后写入通过安装测试与归档校验的新版本。同版本同 SHA-512 跳过写入；独立只读 verify 任务核对目标版本完整性与 latest，传播延迟有界重试，冲突立即失败。手动 verify_only 复用来源校验与重打包，不进入发布任务。"@zh ;
     cj:sourceFile ".github/workflows/publish.yml" ;
-    cj:evidence "packages/verification/src/improvement-p0b-provenance.test.ts checks release identity, individual attestations, OIDC isolation, idempotent registry checks, delayed latest, immediate integrity conflicts and bounded read-only retries" ;
+    cj:evidence "packages/verification/src/improvement-p0b-provenance.test.ts checks release identity, individual attestations, OIDC isolation, idempotent registry checks, delayed latest, immediate integrity conflicts, bounded read-only retries and manual verify_only isolation" ;
     cj:documentedIn cj:verificationValidationDoc .
 
 cj:runtimeBoundaryContractComponent a cj:EngineRuntimeComponent ;
