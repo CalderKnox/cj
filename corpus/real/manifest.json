@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-11T21:56:40.371Z",
+  "generatedAt": "2026-12-26T20:07:53.952Z",
   "maxBytes": 409600,
   "minBytes": 512,
   "entries": [
@@ -285,24 +285,24 @@
       "licenseExpression": "MIT"
     },
     {
-      "id": "chartist@0.11.4",
+      "id": "chartist@2.4.0",
       "package": "chartist",
-      "version": "0.11.4",
+      "version": "2.4.0",
       "license": "MIT",
-      "licenseSource": "https://registry.npmjs.org/chartist/0.11.4",
-      "resolvedPath": "dist/chartist.js",
-      "resolvedVia": "browser",
+      "licenseExpression": "MIT OR WTFPL",
+      "licenseSource": "https://registry.npmjs.org/chartist/2.4.0",
+      "resolvedPath": "dist/index.umd.js",
+      "resolvedVia": "unpkg",
       "source": {
         "kind": "npm-dist",
-        "url": "https://cdn.jsdelivr.net/npm/chartist@0.11.4/dist/chartist.js",
-        "registryUrl": "https://registry.npmjs.org/chartist/0.11.4",
-        "fetchedAt": "2026-12-11T21:40:40.937Z"
+        "url": "https://cdn.jsdelivr.net/npm/chartist@2.4.0/dist/index.umd.js",
+        "registryUrl": "https://registry.npmjs.org/chartist/2.4.0",
+        "fetchedAt": "2026-12-26T20:07:53.929Z"
       },
-      "file": "bundles/chartist@0.11.4.js",
-      "sha256": "3729fc702400af74c396dc1010d0bbbdb1d068b2b2f71baaf31a27d8135980f9",
-      "bytes": 178767,
-      "notes": null,
-      "licenseExpression": "MIT OR WTFPL"
+      "file": "bundles/chartist@2.4.0.js",
+      "sha256": "4d2daaaf12d3d8020d699cb1806bf3a30270f2022b1851b8ffb229f61e5dd0a3",
+      "bytes": 78310,
+      "notes": null
     },
     {
       "id": "clipboard@2.0.11",

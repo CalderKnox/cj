@@ -131,7 +131,20 @@ pnpm reconstruct:real
 
 机器可读输出包含 `corpusHash`、`configHash`、`metrics` 与逐条 `results`； 第八轮起 `corpusHash` 绑定 manifest 的 schema / generatedAt / 字节范围、每个条目的规范化元数据与经重新校验的 sha256 / bytes、排序后的 failures、`limit` 与完整运行配置，`configHash` 绑定该配置（replays、timer horizon、timeout、execute 与 limit）。
 
+### Chartist 语料更新（2026-12-26 UTC）
+
+针对 #18，仅将 Chartist 0.11.4 换为 [2.4.0 官方发布包](https://registry.npmjs.org/chartist/2.4.0)。上游 `extend` 在递归与赋值前跳过目标原型链上的键。使用 `node scripts/fetch-real-corpus.mjs --only chartist` 取得原始 UMD，并比对 npm 包的 SHA-512 `dist.integrity` 及包内 `dist/index.umd.js` 的逐字节内容。选用 MIT，见[上游许可](../corpus/real/chartist-LICENSE-MIT.txt)。样本从 178,767 降至 78,310 字节，SHA-256 为 `4d2daaaf12d3d8020d699cb1806bf3a30270f2022b1851b8ffb229f61e5dd0a3`；原始文件未经改写。其余 105 条及 28 条抓取失败记录不变。
+
+同一实现 `e8d97d2b` 分别读取原清单和新清单，按上面的 `--execute` 命令写入两个独立输出文件（不覆盖历史快照）。两次均通过，`configHash` 均为 `dfb6febc62fc759635a60e93c63bc032a5c8076294cf6349baa02043b31ac6bf`。`corpusHash` 从 `9c37ea47afb1c86cc38f67401b6f162022a6336213ef6fa9b36572d8a9c6501f` 变为 `992607abda7619723e4eadc33bb5788905571b276bebe11f6e9ca1a9bfdfce13`。
+
+- 两侧 106 个样本均通过大小与 SHA-256 校验，101 个可执行、5 个 ES 模块、0 个解析失败、0 个运行时错误；6 类 family、4 类包装。两侧 verified 与 recovered 均为 99/101，PrismJS 与 Turbolinks 均为 `reverted/inconclusive`。
+- 105 条非 Chartist 结果完全一致。Chartist 仍为 `jsconfuser/umd`、`verified/equivalent` 且输出有变化。静态 accepts 从 24,019 变为 23,706，rejects 从 179,218 变为 180,185，差异全部来自替换样本，不能解释为引擎性能变化。
+
+本次未更新的告警：Marked 18.4.4 仍有无 `i` 标志的段落中断规则（#19–21）及仅匹配 `-->` 的注释终止规则（#22），markdown-it 15.2.1 仍按 `-->` 终止注释（#23），Moment 2.31.0 的 `unescapeFormat` 仍只替换首个反斜杠（#28）。Zepto 1.2.0（#24、#25、#29）、Bluebird 3.7.2（#26）与 Numeral 2.0.6（#27）均已是核查时 npm 的最新稳定版。保留这些版本并不表示它们适合作为应用的输入清理器。
+
 ## 5. 基线（2026-12-12）
+
+以下两个快照均为历史 ES6 对照，使用 Chartist 0.11.4。复现该对照时请使用提交 `e8d97d2b` 的语料和清单；不要把仅更换一侧语料产生的差异归因于改写能力。
 
 下表的时间标签取本地日期；产物的 `generatedAt` 是 UTC（`2026-12-11T22:15:44.650Z`）。
 
@@ -151,7 +164,7 @@ pnpm reconstruct:real
 
 `verified` 高并不表示还原深度高：真实 bundle 的绝大多数输入已经能在封闭
 运行时中等价；本基准的区分度来自 `accepts`、accept 直方图与拒绝码。逐条结果
-保存在 `corpus/real/baseline-before.json`（三个 ES6 加宽提交之前的状态）与 `corpus/real/baseline.json`（当前）。两份由同一份测量代码产出，因此可以直接
+保存在 `corpus/real/baseline-before.json`（三个 ES6 加宽提交之前的状态）与 `corpus/real/baseline.json`（当时加宽后）。两份由同一份测量代码产出，因此可以直接
 对比；只回退实现而不回退测量入口才不会把 schema 差异误认为指标差异：
 
 ```bash
