@@ -1,9 +1,14 @@
 /* oxlint-disable eslint/default-case, jsdoc-js/require-jsdoc, sonarjs/no-inconsistent-returns, anti-slop/no-known-value-widening, sonarjs/max-union-size, landmines/no-explicit-return-types -- generated domain samples are small discriminated unions rendered exhaustively; extra JSDoc on every field adds no contract value */
 
+import { generate } from "@babel/generator";
+import { stringLiteral } from "@babel/types";
 import type { CollectedConstraint } from "@cj/analysis/constraints.js";
 import fc from "fast-check";
 
-import { stringSource } from "../string-source.js";
+/** Emit one string literal for standalone verification scripts, not HTML. */
+export function stringSource(value: string) {
+  return generate(stringLiteral(value)).code;
+}
 
 /** 每条性质的固定随机种子（32 位非负整数）。 */
 export const PROPERTY_SEEDS = {
