@@ -1,9 +1,10 @@
 # Changelog
 
-**最新发布版是 [2.1.2]。** 安装或升级时按下表复核对应版本；从源码构建时另看[未发布变更](#unreleased)和[完整差异][Unreleased]。维护者排查交付异常时，先区分 [GitHub Release 与 npm 分发](.github/GITHUB.md#3-流水线触发到结果)。
+**最新发布版是 [2.1.3]。** 安装或升级时按下表复核对应版本；从源码构建时另看[未发布变更](#unreleased)和[完整差异][Unreleased]。维护者排查交付异常时，先区分 [GitHub Release 与 npm 分发](.github/GITHUB.md#3-流水线触发到结果)。
 
 | 升级路径          | 优先复核                                                |
 | ----------------- | ------------------------------------------------------- |
+| `2.1.2` → `2.1.3` | [npm 验证与报告转义](#213---2026-12-28)                 |
 | `2.1.1` → `2.1.2` | [依赖更新、测试范围与验收证据](#212---2026-12-26)       |
 | `2.1.0` → `2.1.1` | [npm 分发和来源证明修复](#211---2026-12-24)             |
 | `2.0.1` → `2.1.0` | [自动化参数、改写范围和验收证据](#210---2026-12-23)     |
@@ -11,6 +12,12 @@
 | 更早版本          | [2.0.0](#200---2026-12-10) · [1.0.0](#100---2026-12-07) |
 
 ## [Unreleased]
+
+暂无未发布变更。
+
+## [2.1.3] - 2026-12-28
+
+公开 API 和 CLI 默认行为保持不变。验证工具修复了报告文本和生成的 JavaScript 字面量的转义问题，更新了 Chartist 2.4.0 测试样本及对应基线，并升级了构建和检查工具。[查看完整差异](https://github.com/CalderKnox/cj/compare/v2.1.2...v2.1.3)
 
 **npm 验证超时不代表发布失败。** 使用 `@calderknox/cj` 的用户无需调整安装命令。维护者应先看失败的是写入还是验证，再按[分发指南](.github/GITHUB.md#npm-分发)处理。
 
@@ -1415,7 +1422,8 @@
 | 2 | 2026-12-02 19:24:49 | `8fd81d7` | `c75fcc0..8fd81d7`（68） | 迁移 `quickjs-wasi`、MECE 分析引擎、rebuild/restore/clean 平台、全量测试与 V&V 扩展 |
 | 1 | 2026-12-01 21:18:44 | `c75fcc0` | `3e5337b..c75fcc0`（17） | 项目初始化、核心 Babel 去混淆流水线、隔离执行引擎、六阶段 V&V 与 CI 门禁 |
 
-[Unreleased]: https://github.com/CalderKnox/cj/compare/v2.1.2...HEAD
+[Unreleased]: https://github.com/CalderKnox/cj/compare/v2.1.3...HEAD
+[2.1.3]: https://github.com/CalderKnox/cj/releases/tag/v2.1.3
 [2.1.2]: https://github.com/CalderKnox/cj/releases/tag/v2.1.2
 [2.1.1]: https://github.com/CalderKnox/cj/releases/tag/v2.1.1
 [2.1.0]: https://github.com/CalderKnox/cj/releases/tag/v2.1.0
