@@ -2,6 +2,7 @@ import traverseModule from "@babel/traverse";
 import { deobfuscate } from "cj";
 import fc from "fast-check";
 
+import { stringSource } from "../../properties/generators.js";
 import { execute } from "../harness/execute.js";
 import { parseCode } from "../harness/static-analysis.js";
 import type { LaneFinding } from "../lanes.js";
@@ -143,7 +144,7 @@ export const propertyLane = {
               fc.string({ maxLength: 20 }),
               fc.string({ maxLength: 20 }),
               (a, b) => {
-                const code = `(function () { return ${JSON.stringify(a)} + ${JSON.stringify(b)}; })();`;
+                const code = `(function () { return ${stringSource(a)} + ${stringSource(b)}; })();`;
 
                 return matchesExpected(
                   "string-concatenation",
@@ -164,7 +165,7 @@ export const propertyLane = {
               fc.nat(),
               (table, rawIndex) => {
                 const index = rawIndex % table.length;
-                const code = `(function () { var t = ${JSON.stringify(table)}; return t.length + ":" + t[${index}]; })();`;
+                const code = `(function () { var t = [${table.join(",")}]; return t.length + ":" + t[${index}]; })();`;
 
                 return matchesExpected(
                   "literal-table",

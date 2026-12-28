@@ -1,3 +1,5 @@
+import { generate } from "@babel/generator";
+import { stringLiteral } from "@babel/types";
 import type { DeobfuscateOptions } from "@cj/restore/deobfuscate.js";
 import { deobfuscate } from "cj";
 import fc from "fast-check";
@@ -5,11 +7,21 @@ import { describe, expect, it } from "vitest";
 
 import { normalize, execute } from "./fixture-execution.js";
 
+function stringSource(value: string) {
+  return generate(stringLiteral(value)).code;
+}
+
 function transform(code: string, options: DeobfuscateOptions = {}) {
   return normalize(deobfuscate(code, options));
 }
 
 describe("constant folding", () => {
+  it("keeps quotes, line separators and lone surrogates in a single literal", () => {
+    const value = '"; throw 1; //\\\n\u2028\u2029\uD800';
+
+    expect(execute(`(${stringSource(value)});`)).toEqual({ ok: true, value });
+  });
+
   it("folds arithmetic, shifts, bitwise and exponentiation", () => {
     expect(
       transform("var a = 0x10 * 2, b = 1 << 4, c = 2 ** 3, d = 12 & 10;")
@@ -55,9 +67,7 @@ describe("constant folding", () => {
           maxLength: 5,
         }),
         (pieces) => {
-          const terms = pieces
-            .map((piece) => JSON.stringify(piece))
-            .join(" + ");
+          const terms = pieces.map(stringSource).join(" + ");
           const code = `(function (x) { return x + ${terms}; })("pre");`;
           const output = deobfuscate(code);
 

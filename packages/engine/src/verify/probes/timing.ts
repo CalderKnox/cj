@@ -298,7 +298,7 @@ export const timingProbes = [
     id: "random.deterministic",
     category: "timing",
     description: "Math.random 与种子化 PRNG 完全一致",
-    code: `(function () { var samples = [Math.random(), Math.random(), Math.random()]; console.log(${JSON.stringify(RANDOM_TOKEN)} + samples.join(",")); return 0; })()`,
+    code: `(function () { var samples = [Math.random(), Math.random(), Math.random()]; console.log("__cj_probe_random:" + samples.join(",")); return 0; })()`,
     check(_value, context) {
       const samples = parseNumberList(logPayload(context.logs, RANDOM_TOKEN));
 
@@ -314,7 +314,7 @@ export const timingProbes = [
     id: "crypto.random",
     category: "timing",
     description: "crypto.getRandomValues 与熵流完全一致",
-    code: `(function () { var bytes = crypto.getRandomValues(new Uint8Array(8)); console.log(${JSON.stringify(CRYPTO_TOKEN)} + bytes.join(",")); return 0; })()`,
+    code: `(function () { var bytes = crypto.getRandomValues(new Uint8Array(8)); console.log("__cj_probe_crypto:" + bytes.join(",")); return 0; })()`,
     check(_value, context) {
       const samples = parseNumberList(logPayload(context.logs, CRYPTO_TOKEN));
 
@@ -336,7 +336,7 @@ export const timingProbes = [
     id: "crypto.uuid",
     category: "timing",
     description: "crypto.randomUUID 生成与种子熵流一致的 v4 UUID",
-    code: `(function () { var value = crypto.randomUUID(); console.log(${JSON.stringify(UUID_TOKEN)} + value); return 0; })()`,
+    code: `(function () { var value = crypto.randomUUID(); console.log("__cj_probe_uuid:" + value); return 0; })()`,
     check(_value, context) {
       const value = logPayload(context.logs, UUID_TOKEN);
 

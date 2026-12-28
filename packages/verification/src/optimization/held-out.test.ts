@@ -1,5 +1,7 @@
 import vm from "node:vm";
 
+import { generate } from "@babel/generator";
+import { stringLiteral } from "@babel/types";
 import { rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
 
@@ -142,7 +144,9 @@ function serializeArgument(argument: CallArg) {
     return Object.is(argument, -0) ? "-0" : String(argument);
   }
 
-  return JSON.stringify(argument);
+  return typeof argument === "string"
+    ? generate(stringLiteral(argument)).code
+    : String(argument);
 }
 
 function observe(code: string, call: HeldOutCall) {

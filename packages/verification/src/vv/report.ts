@@ -38,8 +38,8 @@ export function renderMarkdown({
   lines.push(
     "# cj Verification & Validation Report",
     "",
-    `- Run: \`${cell(manifest?.runId ?? "unknown")}\``,
-    `- Command: \`${cell(manifest?.command ?? "unknown")}\``,
+    `- Run: ${cell(manifest?.runId ?? "unknown")}`,
+    `- Command: ${cell(manifest?.command ?? "unknown")}`,
     `- Started: ${cell(manifest?.startedAt ?? "unknown")}`
   );
 
@@ -110,7 +110,7 @@ export function renderMarkdown({
     "- Each artifact binds `meta.configHash` and `meta.corpusHash`.",
     "- The chain hash is `sha256(previousChain + ':' + payloadHash)`."
   );
-  lines.push(`- Output directory: \`${outDir ?? "."}\``, "");
+  lines.push(`- Output directory: ${cell(outDir ?? ".")}`, "");
 
   return lines.join("\n");
 }
@@ -592,9 +592,8 @@ function escapeMarkdown(value: string) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll("\\", "\\\\")
-    .replaceAll(/([`*_[\]|])/g, "\\$1")
-    .replaceAll(/\r?\n/g, " ");
+    .replaceAll(/([\\`*_[\]|])/g, "\\$1")
+    .replaceAll(/\r\n?|\n/g, " ");
 }
 
 function cell(value: JsonSerializable | string | undefined) {

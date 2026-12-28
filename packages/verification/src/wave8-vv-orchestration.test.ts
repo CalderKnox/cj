@@ -1373,7 +1373,7 @@ describe("markdown report escaping and partial stages", () => {
       verdict: "ACCEPTED | **forged**\n## injected",
       criteria: [
         {
-          id: "criterion|id",
+          id: "criterion|id\\|\\\\*\r\nnext<&>",
           status: "pass",
           detail: "value | **bold**\n## injected detail",
         },
@@ -1390,7 +1390,10 @@ describe("markdown report escaping and partial stages", () => {
     expect(markdown).toContain("Partial run: skipped confirm");
     expect(markdown).toContain("| 确认 confirm | SKIPPED |");
     expect(markdown).toContain("Verdict: **ACCEPTED \\| \\*\\*forged\\*\\*");
-    expect(markdown).toContain("criterion\\|id");
+    expect(markdown).toContain(
+      String.raw`criterion\|id\\\|\\\\\* next&lt;&amp;&gt;`
+    );
+    expect(markdown).not.toContain("\r");
     expect(markdown).not.toContain("ACCEPTED | **forged**\n");
     expect(markdown).not.toContain("value | **bold**\n");
   });

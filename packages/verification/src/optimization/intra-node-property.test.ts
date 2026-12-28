@@ -1,5 +1,7 @@
 import vm from "node:vm";
 
+import { generate } from "@babel/generator";
+import { stringLiteral } from "@babel/types";
 import { rebuildBundle } from "cj";
 import { describe, expect, it } from "vitest";
 
@@ -173,7 +175,7 @@ const serializeArgument: SerializeObservedArgument = (value) => {
   }
 
   if (typeof value === "string") {
-    return JSON.stringify(value);
+    return generate(stringLiteral(value)).code;
   }
 
   if (typeof value === "bigint") {
@@ -199,7 +201,10 @@ const serializeArgument: SerializeObservedArgument = (value) => {
   );
 
   return `({${keys
-    .map((key) => `${JSON.stringify(key)}:${serializeArgument(record[key])}`)
+    .map(
+      (key) =>
+        `[${generate(stringLiteral(key)).code}]:${serializeArgument(record[key])}`
+    )
     .join(",")}})`;
 };
 
