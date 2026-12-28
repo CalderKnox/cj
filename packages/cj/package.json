@@ -54,7 +54,7 @@
     "@babel/parser": "^8.1.9",
     "@babel/traverse": "^8.1.8",
     "@babel/types": "^8.1.8",
-    "oxlint": "^1.98.0",
+    "oxlint": "^1.99.0",
     "quickjs-wasi": "^3.10.0"
   },
   "devDependencies": {
