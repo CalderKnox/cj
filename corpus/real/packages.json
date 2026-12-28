@@ -133,7 +133,7 @@
     { "name": "scrollreveal", "version": "4.0.9" },
     { "name": "typed.js", "version": "2.1.0" },
     { "name": "tsparticles", "version": "3.7.1" },
-    { "name": "chartist", "version": "0.11.4" },
+    { "name": "chartist", "version": "2.4.0" },
     { "name": "raphael", "version": "2.3.0" },
     { "name": "snap.svg", "version": "0.5.1" },
     { "name": "two.js", "version": "2.0.0" },
