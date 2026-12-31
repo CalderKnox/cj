@@ -131,6 +131,14 @@ pnpm reconstruct:real
 
 机器可读输出包含 `corpusHash`、`configHash`、`metrics` 与逐条 `results`； 第八轮起 `corpusHash` 绑定 manifest 的 schema / generatedAt / 字节范围、每个条目的规范化元数据与经重新校验的 sha256 / bytes、排序后的 failures、`limit` 与完整运行配置，`configHash` 绑定该配置（replays、timer horizon、timeout、execute 与 limit）。
 
+### Marked 表格中断回归（2026-12-31 UTC）
+
+针对 #20，使用 `node scripts/fetch-real-corpus.mjs --only marked` 将 12.0.2 换为 [18.4.5 官方发行包](https://registry.npmjs.org/marked/18.4.5)。核验 npm tarball 的 SHA-512 `dist.integrity` 后，逐字节比对包内 [UMD 文件](https://cdn.jsdelivr.net/npm/marked@18.4.5/lib/marked.umd.js) 与 jsDelivr 样本。原始 UMD 共 75,312 字节，SHA-256 为 `f87bccdf9b1d7003932eccc61bf8c1057ffa480122c341ef2daaa6c8c2bc21b3`，附[发行包许可](../corpus/real/marked-LICENSE.txt)。其余 105 项与 28 项抓取失败记录保持不变。
+
+[语料测试](../packages/verification/src/reconstruction/real-corpus.test.ts) 在独立 QuickJS VM 中检查词法结果。旧版将行首大写或混合大小写的 script 标签计为 GFM 表格数据行。新版在三种大小写下都结束表格并产生 HTML token，单元格内带前缀的标签仍保留在数据行。该文件原有 21 项测试，新增 1 项后 Vitest JSON 实测 22 项，逐文件下限由 20 提至 22。
+
+该结论只覆盖表格中断。普通段落和 GFM 段落在 18.4.5 仍会吞入行首大写标签（#19、#21）。Marked 的内联注释（#22）和 markdown-it 14.5.0、15.3.0 的块注释（#23）仍只按 `-->` 结束。Moment 2.31.0 的 `unescapeFormat` 仍只替换第一个反斜杠（#28）。Zepto 1.2.0（#24、#25、#29）、Bluebird 3.7.2（#26）、Numeral 2.0.6（#27）已是 npm 最新稳定版。不得从告警路径变化推断这些行为已修复。
+
 ### Chartist 语料更新（2026-12-26 UTC）
 
 针对 #18，仅将 Chartist 0.11.4 换为 [2.4.0 官方发布包](https://registry.npmjs.org/chartist/2.4.0)。上游 `extend` 在递归与赋值前跳过目标原型链上的键。使用 `node scripts/fetch-real-corpus.mjs --only chartist` 取得原始 UMD，并比对 npm 包的 SHA-512 `dist.integrity` 及包内 `dist/index.umd.js` 的逐字节内容。选用 MIT，见[上游许可](../corpus/real/chartist-LICENSE-MIT.txt)。样本从 178,767 降至 78,310 字节，SHA-256 为 `4d2daaaf12d3d8020d699cb1806bf3a30270f2022b1851b8ffb229f61e5dd0a3`；原始文件未经改写。其余 105 条及 28 条抓取失败记录不变。

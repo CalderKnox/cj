@@ -63,7 +63,7 @@
     { "name": "quill", "version": "2.0.3" },
     { "name": "codemirror", "version": "5.65.18" },
     { "name": "prismjs", "version": "1.29.0" },
-    { "name": "marked", "version": "12.0.2" },
+    { "name": "marked", "version": "18.4.5" },
     { "name": "lottie-web", "version": "5.12.2" },
     { "name": "apexcharts", "version": "4.3.0" },
     { "name": "tween.js", "version": "23.1.2" },

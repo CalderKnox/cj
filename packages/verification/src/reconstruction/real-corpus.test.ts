@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { createQuickJSVM } from "@cj/engine/quickjs-wasi.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -17,6 +18,7 @@ import {
   loadRealCorpus,
   measureRealBundle,
   parseBundle,
+  readBundleSource,
   summarizeRealResults,
 } from "./real-corpus.js";
 import type { RealBundleResult } from "./real-corpus.js";
@@ -84,6 +86,39 @@ function synthetic(
 }
 
 describe("real-bundle corpus provenance", () => {
+  it("interrupts Marked GFM tables at script blocks regardless of case", async () => {
+    const entry = loadRealCorpus(ROOT).entries.find(
+      (item) => item.package === "marked"
+    );
+    if (!entry) throw new Error("Missing Marked corpus entry");
+    const source = readBundleSource(ROOT, entry);
+    const vm = await createQuickJSVM();
+    try {
+      vm.evalCode(source).dispose();
+      const tokenize = (line: string) => {
+        const input = JSON.stringify(`a | b\n---|---\n${line}\n`);
+        const result = vm.evalCode(
+          `JSON.stringify(marked.lexer(${input}).map(t => [t.type, t.rows?.length]))`
+        );
+        try {
+          return JSON.parse(result.toString());
+        } finally {
+          result.dispose();
+        }
+      };
+      for (const tag of ["<script>", "<SCRIPT>", "<ScRiPt>"]) {
+        expect(tokenize(tag)).toEqual([
+          ["table", 0],
+          ["html", null],
+        ]);
+      }
+
+      expect(tokenize("text <SCRIPT> | data")).toEqual([["table", 1]]);
+    } finally {
+      vm.dispose();
+    }
+  });
+
   it("retains at least 100 bundles with recorded licenses and hashes", () => {
     const manifest = loadRealCorpus(ROOT);
 

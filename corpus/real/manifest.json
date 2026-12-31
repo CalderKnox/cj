@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-26T20:07:53.952Z",
+  "generatedAt": "2026-12-31T19:17:01.679Z",
   "maxBytes": 409600,
   "minBytes": 512,
   "entries": [
@@ -1125,22 +1125,22 @@
       "licenseExpression": "MIT"
     },
     {
-      "id": "marked@12.0.2",
+      "id": "marked@18.4.5",
       "package": "marked",
-      "version": "12.0.2",
+      "version": "18.4.5",
       "license": "MIT",
-      "licenseSource": "https://registry.npmjs.org/marked/12.0.2",
+      "licenseSource": "https://registry.npmjs.org/marked/18.4.5",
       "resolvedPath": "lib/marked.umd.js",
       "resolvedVia": "browser",
       "source": {
         "kind": "npm-dist",
-        "url": "https://cdn.jsdelivr.net/npm/marked@12.0.2/lib/marked.umd.js",
-        "registryUrl": "https://registry.npmjs.org/marked/12.0.2",
-        "fetchedAt": "2026-12-11T21:40:30.014Z"
+        "url": "https://cdn.jsdelivr.net/npm/marked@18.4.5/lib/marked.umd.js",
+        "registryUrl": "https://registry.npmjs.org/marked/18.4.5",
+        "fetchedAt": "2026-12-31T19:17:01.660Z"
       },
-      "file": "bundles/marked@12.0.2.js",
-      "sha256": "27ade2eccd4d58ab5edeb4f046eae71f204979547c4575fa11e294332d30a291",
-      "bytes": 100510,
+      "file": "bundles/marked@18.4.5.js",
+      "sha256": "f87bccdf9b1d7003932eccc61bf8c1057ffa480122c341ef2daaa6c8c2bc21b3",
+      "bytes": 75312,
       "notes": null,
       "licenseExpression": "MIT"
     },
