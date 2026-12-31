@@ -137,6 +137,8 @@ pnpm reconstruct:real
 
 [语料测试](../packages/verification/src/reconstruction/real-corpus.test.ts) 在独立 QuickJS VM 中检查词法结果。旧版将行首大写或混合大小写的 script 标签计为 GFM 表格数据行。新版在三种大小写下都结束表格并产生 HTML token，单元格内带前缀的标签仍保留在数据行。该文件原有 21 项测试，新增 1 项后 Vitest JSON 实测 22 项，逐文件下限由 20 提至 22。
 
+官方 UMD 已压缩。[CodeQL 作业](../.github/workflows/codeql.yml) 启用[提取器的压缩文件选项](https://github.com/github/codeql/blob/main/javascript/extractor/src/com/semmle/js/extractor/EnvironmentVariables.java) `CODEQL_EXTRACTOR_JAVASCRIPT_ALLOW_MINIFIED_FILES`。核验合并预览时，应检查提取日志中该文件未被跳过。
+
 该结论只覆盖表格中断。普通段落和 GFM 段落在 18.4.5 仍会吞入行首大写标签（#19、#21）。Marked 的内联注释（#22）和 markdown-it 14.5.0、15.3.0 的块注释（#23）仍只按 `-->` 结束。Moment 2.31.0 的 `unescapeFormat` 仍只替换第一个反斜杠（#28）。Zepto 1.2.0（#24、#25、#29）、Bluebird 3.7.2（#26）、Numeral 2.0.6（#27）已是 npm 最新稳定版。不得从告警路径变化推断这些行为已修复。
 
 ### Chartist 语料更新（2026-12-26 UTC）
