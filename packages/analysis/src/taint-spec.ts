@@ -147,6 +147,7 @@ function normalizePatterns(
     return [...fallback];
   }
 
+  const iterableMessage = `createTaintSpec() option ${label} must be an iterable of strings`;
   if (
     typeof value === "string" ||
     typeof value !== "object" ||
@@ -154,9 +155,7 @@ function normalizePatterns(
     // its iterator slot without trusting the caller-supplied type contract.
     typeof (value as Iterable<unknown>)[Symbol.iterator] !== "function"
   ) {
-    throw new TypeError(
-      `createTaintSpec() option ${label} must be an iterable of strings`
-    );
+    throw new TypeError(iterableMessage);
   }
 
   const patterns: string[] = [];
@@ -167,10 +166,7 @@ function normalizePatterns(
     // SAFETY: the iterator probe above established a callable Symbol.iterator.
     iterator = (value as Iterable<unknown>)[Symbol.iterator]();
   } catch (error) {
-    throw new TypeError(
-      `createTaintSpec() option ${label} must be an iterable of strings`,
-      { cause: error }
-    );
+    throw new TypeError(iterableMessage, { cause: error });
   }
 
   for (;;) {
