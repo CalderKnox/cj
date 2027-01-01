@@ -1701,8 +1701,11 @@ function verifiedProvenance(testCase: ProvenanceSourceCase) {
 
   try {
     configHash = sha256(stableStringify(testCase.config));
-  } catch {
-    throw new Error(`benchmark case ${testCase.id} config is not serializable`);
+  } catch (error) {
+    throw new Error(
+      `benchmark case ${testCase.id} config is not serializable`,
+      { cause: error }
+    );
   }
 
   const provided = testCase.provenance;

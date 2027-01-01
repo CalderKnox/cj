@@ -609,8 +609,8 @@ async function readJsonResponse(response, maxBytes) {
 
   try {
     return JSON.parse(bytes.toString("utf8"));
-  } catch {
-    throw new Error("invalid-json");
+  } catch (error) {
+    throw new Error("invalid-json", { cause: error });
   }
 }
 
@@ -1142,8 +1142,8 @@ async function readPreviousManifest() {
   let parsed;
   try {
     parsed = JSON.parse(raw);
-  } catch {
-    throw new Error("manifest.json is not valid JSON");
+  } catch (error) {
+    throw new Error("manifest.json is not valid JSON", { cause: error });
   }
   return validateManifest(parsed);
 }

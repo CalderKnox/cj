@@ -273,8 +273,8 @@ function readViewFields(
       buffer = intrinsics.dataViewBuffer(value);
       byteOffset = intrinsics.dataViewByteOffset(value);
       byteLength = intrinsics.dataViewByteLength(value);
-    } catch {
-      throw new TypeError(message);
+    } catch (error) {
+      throw new TypeError(message, { cause: error });
     }
   }
 
@@ -293,8 +293,8 @@ function readViewFields(
 
   try {
     bytes = intrinsics.createBytes(buffer, byteOffset, byteLength);
-  } catch {
-    throw new TypeError(message);
+  } catch (error) {
+    throw new TypeError(message, { cause: error });
   }
 
   if (bytes.byteLength !== byteLength) {
@@ -316,8 +316,8 @@ function toBytes(data: GuestValue, intrinsics: CryptoIntrinsics) {
 
   try {
     byteLength = intrinsics.bufferByteLength(data);
-  } catch {
-    throw new TypeError(message);
+  } catch (error) {
+    throw new TypeError(message, { cause: error });
   }
 
   if (
@@ -330,8 +330,8 @@ function toBytes(data: GuestValue, intrinsics: CryptoIntrinsics) {
 
   try {
     return intrinsics.createBytes(data as ArrayBufferLike, 0, byteLength);
-  } catch {
-    throw new TypeError(message);
+  } catch (error) {
+    throw new TypeError(message, { cause: error });
   }
 }
 

@@ -166,9 +166,10 @@ function normalizePatterns(
   try {
     // SAFETY: the iterator probe above established a callable Symbol.iterator.
     iterator = (value as Iterable<unknown>)[Symbol.iterator]();
-  } catch {
+  } catch (error) {
     throw new TypeError(
-      `createTaintSpec() option ${label} must be an iterable of strings`
+      `createTaintSpec() option ${label} must be an iterable of strings`,
+      { cause: error }
     );
   }
 

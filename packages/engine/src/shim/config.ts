@@ -712,15 +712,15 @@ function assertDataProperties(
       ...Object.getOwnPropertyNames(target),
       ...Object.getOwnPropertySymbols(target),
     ];
-  } catch {
-    throw new Error(`${field} must be a plain object`);
+  } catch (error) {
+    throw new Error(`${field} must be a plain object`, { cause: error });
   }
   for (const name of names) {
     let descriptor: PropertyDescriptor | undefined;
     try {
       descriptor = Object.getOwnPropertyDescriptor(target, name);
-    } catch {
-      throw new Error(`${field} must be a plain object`);
+    } catch (error) {
+      throw new Error(`${field} must be a plain object`, { cause: error });
     }
     if (!descriptor || !("value" in descriptor)) {
       throw new Error(`${field}.${String(name)} must be a data property`);
@@ -799,8 +799,8 @@ function cloneArray(value: readonly JsonSerializable[], field: string) {
   let prototype: object | null;
   try {
     prototype = Object.getPrototypeOf(value);
-  } catch {
-    throw new Error(`${field} must be a plain array`);
+  } catch (error) {
+    throw new Error(`${field} must be a plain array`, { cause: error });
   }
   if (prototype !== Array.prototype) {
     throw new Error(`${field} must be a plain array`);
@@ -852,10 +852,8 @@ function normalizeLocation(
   if (typeof href !== "string" || href.length === 0) {
     throw new Error("config.location.href must be a non-empty string");
   }
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
+  const url = URL.parse(href);
+  if (!url) {
     throw new Error("config.location.href must be a valid URL");
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
@@ -1207,10 +1205,8 @@ function validateDocument(documentConfig: JsonObject) {
 
 function validateLocation(locationConfig: JsonObject) {
   const href = requireString(locationConfig.href, "config.location.href", true);
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
+  const url = URL.parse(href);
+  if (!url) {
     throw new Error("config.location.href must be a valid URL");
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {

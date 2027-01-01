@@ -87,8 +87,10 @@ function readReportCounts(file: string, cwd: string) {
 
   try {
     parsed = JSON.parse(raw);
-  } catch {
-    throw new Error(`vitest report is not valid JSON: ${file}`);
+  } catch (error) {
+    throw new Error(`vitest report is not valid JSON: ${file}`, {
+      cause: error,
+    });
   }
 
   // SAFETY: JSON.parse output is validated by parseVitestFileCounts before

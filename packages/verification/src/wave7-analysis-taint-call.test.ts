@@ -333,6 +333,18 @@ describe("wave7 taint entry state and spec validation", () => {
     expect(() => createTaintSpec({ sinks: [1 as never] })).toThrow(TypeError);
     expect(() => createTaintSpec({ sanitizers: [""] })).toThrow(TypeError);
 
+    const cause = new Error("iterator failed");
+    const sinks = new Set<string>();
+    Object.defineProperty(sinks, Symbol.iterator, {
+      value() {
+        throw cause;
+      },
+    });
+
+    expect(() => createTaintSpec({ sinks })).toThrow(
+      expect.objectContaining({ name: "TypeError", cause })
+    );
+
     // SAFETY: vm evaluation returns a real cross-realm Set instance.
     const crossRealmSet = vm.runInNewContext(
       "new Set(['customSink'])"
