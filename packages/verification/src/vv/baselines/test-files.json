@@ -59,6 +59,7 @@
     "packages/verification/src/analysis/wave6-cpg-insight.test.ts": 22,
     "packages/verification/src/array-projections.test.ts": 5,
     "packages/verification/src/baseline-rationale.test.ts": 23,
+    "packages/verification/src/built-cli.test.ts": 6,
     "packages/verification/src/ci-workflow-contract.test.ts": 13,
     "packages/verification/src/cli.test.ts": 20,
     "packages/verification/src/cli/adapters.test.ts": 3,
