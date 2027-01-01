@@ -67,9 +67,10 @@ export function installCore(
 
   try {
     Object.setPrototypeOf(g, windowProto);
-  } catch {
+  } catch (error) {
     throw new Error(
-      "core bootstrap failed: setPrototypeOf(globalThis, Window.prototype)"
+      "core bootstrap failed: setPrototypeOf(globalThis, Window.prototype)",
+      { cause: error }
     );
   }
 
@@ -129,8 +130,10 @@ export function installCore(
       enumerable: false,
       configurable: true,
     });
-  } catch {
-    throw new Error("core bootstrap failed: define globalThis.constructor");
+  } catch (error) {
+    throw new Error("core bootstrap failed: define globalThis.constructor", {
+      cause: error,
+    });
   }
   verifyProductionDescriptor(
     g,

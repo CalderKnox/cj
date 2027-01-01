@@ -227,8 +227,10 @@ export function saveFailureArtifact(input: {
 
   try {
     rootReal = fs.realpathSync(lexicalRoot);
-  } catch {
-    throw new Error(`failure evidence cwd is not accessible: ${lexicalRoot}`);
+  } catch (error) {
+    throw new Error(`failure evidence cwd is not accessible: ${lexicalRoot}`, {
+      cause: error,
+    });
   }
 
   if (!fs.statSync(rootReal).isDirectory()) {

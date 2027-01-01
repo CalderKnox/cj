@@ -3221,7 +3221,7 @@ cj:coreGlobalsHardeningComponent a cj:Component ;
 
 cj:analysisIrHardeningComponent a cj:Component ;
     rdfs:label "analysis taint / IR / lattice seventh-round hardening"@en ;
-    rdfs:comment "taint 分隔符归一化、安全 sanitizer 白名单、递归 seeds 合并与边校验、entryState 校验、call boundary 失效；lattice 边/入口校验与 bottom；op-ast 保守 mayBeObject；IR lift/digest/print 形状与循环校验；DUG 绑定身份过滤；reference-path 过滤空洞。"@zh ;
+    rdfs:comment "taint 分隔符归一化、模式迭代器创建失败时以 TypeError.cause 保留原始错误、安全 sanitizer 白名单、递归 seeds 合并与边校验、entryState 校验、call boundary 失效；lattice 边/入口校验与 bottom；op-ast 保守 mayBeObject；IR lift/digest/print 形状与循环校验；DUG 绑定身份过滤；reference-path 过滤空洞。"@zh ;
     cj:sourceFile "packages/analysis/src/taint-spec.ts" ;
     cj:evidence "packages/verification/src/wave7-analysis-taint-call.test.ts and wave7-analysis-ir.test.ts cover fail-closed and acceptance cases" ;
     cj:documentedIn cj:programAnalysisDoc , cj:analysisIrDoc .

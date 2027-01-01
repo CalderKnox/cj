@@ -1553,8 +1553,10 @@ function assertContainedEvidenceDir(cwd: string, outDir: string) {
     if (!fs.statSync(cwdReal).isDirectory()) {
       throw new Error("not a directory");
     }
-  } catch {
-    throw new Error(`Invalid cwd for evidence directory: ${cwd}`);
+  } catch (error) {
+    throw new Error(`Invalid cwd for evidence directory: ${cwd}`, {
+      cause: error,
+    });
   }
 
   let current = cwdResolved;

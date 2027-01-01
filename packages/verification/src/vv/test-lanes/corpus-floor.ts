@@ -610,8 +610,10 @@ function readExistingFloor(cwd: string) {
 
   try {
     parsed = JSON.parse(raw);
-  } catch {
-    throw new Error("existing test baseline is not valid JSON");
+  } catch (error) {
+    throw new Error("existing test baseline is not valid JSON", {
+      cause: error,
+    });
   }
 
   if (!isRecord(parsed)) {
