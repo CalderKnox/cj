@@ -30,6 +30,43 @@ it("ships the manifest version", () => {
   );
 });
 
+it("resolves the assigned function value, not a subsequent property read", () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "cj-call-"));
+  try {
+    const analyze = (code: string) => {
+      fs.writeFileSync(path.join(cwd, "input.js"), code);
+
+      expect(invoke(cwd, ["input.js", "--analyze", "-o", "result"])).toBe("");
+
+      return JSON.parse(fs.readFileSync(path.join(cwd, "result"), "utf8"))
+        .callgraph;
+    };
+    for (const op of ["||=", "&&=", "??=", "+="]) {
+      const graph = analyze(`let f = () => 1; (f ${op} () => 2)();`);
+
+      expect(graph.calls).toMatchObject([
+        { resolved: [], reasonCode: "call/unsupported" },
+      ]);
+    }
+    for (const code of [
+      "let f; (f = function hit(){})();",
+      "const o = { set f(v) {} }; (o.f = () => 1)();",
+    ]) {
+      const graph = analyze(code);
+
+      expect(graph.calls).toMatchObject([
+        {
+          resolution: "iife",
+          resolved: [graph.functions.at(-1).id],
+          reasonCode: null,
+        },
+      ]);
+    }
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+}, 20_000);
+
 it.each([
   ["analysis", ["--analyze"]],
   ["insight", ["--analyze", "--insight"]],

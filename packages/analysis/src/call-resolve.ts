@@ -125,17 +125,7 @@ function resolveCallWithinBudget(
     return unresolved("missing-callee", CALL_REASON_CODES.UNSUPPORTED);
   }
 
-  const kind =
-    callee?.calleeKind ??
-    (calleePath.isIdentifier()
-      ? "identifier"
-      : calleePath.node.type === "OptionalMemberExpression"
-        ? "optional-member"
-        : calleePath.isMemberExpression()
-          ? "member"
-          : calleePath.node.type === "Super"
-            ? "super"
-            : "expression");
+  const kind = callee?.calleeKind;
 
   if (
     callee?.optional ||
@@ -155,26 +145,25 @@ function resolveCallWithinBudget(
     return resolvedAs("iife", [calleePath.node], context);
   }
 
-  if (kind === "identifier" && t.isIdentifier(calleePath.node)) {
-    return resolveIdentifierCallee(
-      // SAFETY: the enclosing `t.isIdentifier` guard narrows this callee node.
-      calleePath as NodePath<t.Identifier>,
-      context,
-      budget
-    );
+  // 普通赋值正常完成时返回右值，不会回读属性；逻辑赋值可能短路。
+  const target = calleePath.node;
+  if (
+    callPath.node.type === "CallExpression" &&
+    t.isAssignmentExpression(target, { operator: "=" }) &&
+    isExpressionFunction(target.right)
+  ) {
+    return resolvedAs("iife", [target.right], context);
+  }
+
+  if ((kind == null || kind === "identifier") && calleePath.isIdentifier()) {
+    return resolveIdentifierCallee(calleePath, context, budget);
   }
 
   if (
-    (kind === "member" || kind === "optional-member") &&
-    (t.isMemberExpression(calleePath.node) ||
-      t.isOptionalMemberExpression(calleePath.node))
+    (kind == null || kind === "member" || kind === "optional-member") &&
+    calleePath.isMemberExpression()
   ) {
-    return resolveMethodCallee(
-      // SAFETY: the enclosing member-expression guards narrow this callee node.
-      calleePath as NodePath<t.MemberExpression | t.OptionalMemberExpression>,
-      context,
-      budget
-    );
+    return resolveMethodCallee(calleePath, context, budget);
   }
 
   return unresolved("unsupported-callee", CALL_REASON_CODES.UNSUPPORTED);
