@@ -78,7 +78,15 @@ describe("public facade and internal package boundary", () => {
     const exportsMap = manifest.exports ?? {};
 
     expect(manifest.name).toBe("cj");
-    expect(manifest.version).toBe("2.1.4");
+
+    // Trusted PR checks restore both manifests and ontology schema from base.
+    const schema = fs.readFileSync(
+      path.join(root, "ontology/schema/cj-ontology.ttl"),
+      "utf-8"
+    );
+
+    expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/u);
+    expect(schema).toContain(`owl:versionInfo "${manifest.version}"`);
     expect(Object.keys(exportsMap).sort()).toEqual([
       ".",
       "./cli.js",
