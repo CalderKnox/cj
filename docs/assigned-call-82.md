@@ -64,4 +64,4 @@ Artifact excerpts (`callgraph.calls`): both start `resolution: unresolved, reaso
 - abortcontroller-polyfill c42 → fn24 (34 → 35 resolved).
 - Held-out validator c201 → fn5, `_getRequireWildcardCache` (98 → 99 resolved).
 
-Both still degraded. date-fns and json5 remain blocked by function-constructor. Local 894 tests passed in 57 files; no same-runId six-stage acceptance or hosted CI evidence.
+Both still degraded. date-fns and json5 remain blocked by function-constructor. The focused run passed 894 tests in 57 files. On `c3c9ea1`, `pnpm vv` passed detect, test, verify, evaluate, confirm and accept under `2027-01-01T18-50-52-946Z`: 5,547/5,547 tests across 271 files, 230 verification checks passed and two skipped, 16/16 acceptance checks passed without waivers. This local result is separate from the hosted checks on PR #88.
