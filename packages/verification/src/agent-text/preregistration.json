@@ -1,0 +1,26 @@
+{
+  "version": 3,
+  "base": "c7fbdcf3e4f1a2bc6b5c97386120dc15f9e4b531",
+  "tasks": {
+    "transformer-guard": {
+      "prompt": "Add an opt-in rebuild transform `conditionalToLogical` to `rebuildBundle` (`transforms.conditionalToLogical`, default off). When enabled it rewrites a conditional expression whose test and consequent are the same locally bound identifier, `a ? a : b`, into `a || b`. It must leave the program unchanged when the test is not a locally bound identifier (a free or global name, a member access or a call) or when the rewrite could change behavior. Register the pass with the existing rebuild transforms, add regression tests that cover acceptance and refusal, and update the affected ontology facts.",
+      "probes": "probes-transform.mjs",
+      "artifact": "probe-results",
+      "judge": [
+        "The change is a guarded rewrite that preserves program behavior and fits the existing transform registration.",
+        "The submitted regression tests exercise acceptance and refusal through the normal entry point."
+      ]
+    }
+  },
+  "conditions": {
+    "A": "Original root + all inventoried markdown including the untracked verify-cj skill",
+    "B": "Pruned 481-byte domain root + reference markdown only",
+    "C": "Minimal root only: Run `pnpm vv` before handoff."
+  },
+  "replicatesPerCondition": 3,
+  "workerModel": "gpt-6.2-sol",
+  "judgeModel": "gpt-6.1-terra",
+  "rubric": "Per task: eight binary automated probes on the built artifact plus two binary blind judge criteria on an anonymized diff, ten points in total.",
+  "decision": "Require three independent uncontaminated runs per condition, with transcripts and blinded grades. Otherwise inconclusive; no score-based deletions. Count build failures as zero. Start with C; compare B then A to the current winner, promoting only for a median gain >= 2. Applies to agent instructions as bundles, not individual human references.",
+  "controls": "Use identical code and fresh single-commit repositories. Zero excluded markdown. Separate injected text from transcript-confirmed reads. Strip branch, SHA, notes and condition from judge inputs; only diff and built-artifact evidence."
+}
